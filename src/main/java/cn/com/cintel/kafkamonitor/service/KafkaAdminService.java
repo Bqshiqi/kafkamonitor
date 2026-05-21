@@ -92,6 +92,7 @@ public class KafkaAdminService {
             props.put("sasl.jaas.config", cluster.getSaslJaasConfig());
         }
         
+        applyTimeoutDefaults(props);
         return props;
     }
     
@@ -128,7 +129,24 @@ public class KafkaAdminService {
             props.put("sasl.jaas.config", security.getJaasConfig());
         }
         
+        applyTimeoutDefaults(props);
         return props;
+    }
+    
+    /**
+     * 应用 AdminClient 通用超时默认值，防止离线节点导致请求无限阻塞
+     */
+    private void applyTimeoutDefaults(Properties props) {
+        // 默认 API 超时 15 秒（所有 AdminClient 操作的默认超时）
+        props.putIfAbsent(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "15000");
+        // 单次请求超时 10 秒
+        props.putIfAbsent(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000");
+        // 最多重试 2 次（默认 Integer.MAX_VALUE，离线时无限重试）
+        props.putIfAbsent(AdminClientConfig.RETRIES_CONFIG, "2");
+        // 连接超时 5 秒
+        props.putIfAbsent("socket.connection.setup.timeout.ms", "5000");
+        // 连接最大空闲 5 分钟
+        props.putIfAbsent("connections.max.idle.ms", "300000");
     }
     
     /**

@@ -256,74 +256,111 @@ public class KafkaClusterManager {
     /**
      * 获取所有Topic列表
      */
-    public List<TopicInfo> listTopics(String clusterName, boolean includeInternal) 
-            throws ExecutionException, InterruptedException {
+    public List<TopicInfo> listTopics(String clusterName, boolean includeInternal) {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
         ListTopicsOptions options = new ListTopicsOptions();
         options.listInternal(includeInternal);
+        options.timeoutMs(10000);
         
-        ListTopicsResult result = adminClient.listTopics(options);
-        Set<String> topicNames = result.names().get();
-        
-        return topicNames.stream()
-                .map(name -> TopicInfo.builder().name(name).build())
-                .collect(Collectors.toList());
+        try {
+            ListTopicsResult result = adminClient.listTopics(options);
+            Set<String> topicNames = result.names().get(10, TimeUnit.SECONDS);
+            return topicNames.stream()
+                    .map(name -> TopicInfo.builder().name(name).build())
+                    .collect(Collectors.toList());
+        } catch (TimeoutException e) {
+            log.warn("获取 Topic 列表超时，集群可能部分节点离线: {}", e.getMessage());
+            return Collections.emptyList();
+        } catch (Exception e) {
+            log.warn("获取 Topic 列表失败: {}", e.getMessage());
+            return Collections.emptyList();
+        }
     }
     
     /**
      * 获取Topic详细信息
      */
-    public TopicInfo getTopicDetail(String clusterName, String topicName) 
-            throws ExecutionException, InterruptedException {
+    public TopicInfo getTopicDetail(String clusterName, String topicName) {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
+        int timeoutSec = 10;
         
-        // 获取分区信息
-        DescribeTopicsResult describeResult = adminClient.describeTopics(Collections.singletonList(topicName));
-        TopicDescription description = describeResult.topicNameValues().get(topicName).get();
-        
-        List<TopicInfo.PartitionInfo> partitionInfos = description.partitions().stream()
-                .map(partition -> {
-                    TopicPartition tp = new TopicPartition(topicName, partition.partition());
-                    
-                    // 获取offset信息
-                    Map<TopicPartition, Long> beginningOffsets;
-                    Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> endOffsets;
-                    try {
-                        beginningOffsets = adminClient.listOffsets(Collections.singletonMap(tp, OffsetSpec.earliest())).all().get()
-                                .entrySet().stream()
-                                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().offset()));
-                        endOffsets = adminClient.listOffsets(Collections.singletonMap(tp, OffsetSpec.latest())).all().get();
-                    } catch (Exception e) {
-                        throw new RuntimeException("Failed to get offsets", e);
+        try {
+            // 获取分区信息
+            DescribeTopicsResult describeResult = adminClient.describeTopics(
+                    Collections.singletonList(topicName),
+                    new DescribeTopicsOptions().timeoutMs(timeoutSec * 1000));
+            TopicDescription description = describeResult.topicNameValues()
+                    .get(topicName).get(timeoutSec, TimeUnit.SECONDS);
+            
+            List<TopicInfo.PartitionInfo> partitionInfos = description.partitions().stream()
+                    .map(partition -> {
+                        TopicPartition tp = new TopicPartition(topicName, partition.partition());
+                        
+                        long earliestOffset = 0L;
+                        long latestOffset = 0L;
+                        try {
+                            Map<TopicPartition, Long> beginningOffsets = adminClient.listOffsets(
+                                    Collections.singletonMap(tp, OffsetSpec.earliest()))
+                                    .all().get(5, TimeUnit.SECONDS)
+                                    .entrySet().stream()
+                                    .collect(Collectors.toMap(Map.Entry::getKey,
+                                            e -> e.getValue().offset()));
+                            earliestOffset = beginningOffsets.getOrDefault(tp, 0L);
+                            
+                            Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> endOffsets =
+                                    adminClient.listOffsets(
+                                            Collections.singletonMap(tp, OffsetSpec.latest()))
+                                            .all().get(5, TimeUnit.SECONDS);
+                            if (endOffsets.containsKey(tp)) {
+                                latestOffset = endOffsets.get(tp).offset();
+                            }
+                        } catch (TimeoutException e) {
+                            log.debug("分区 {}-{} offset 获取超时（可能离线）: {}", topicName, partition.partition(), e.getMessage());
+                        } catch (Exception e) {
+                            log.debug("分区 {}-{} offset 获取失败: {}", topicName, partition.partition(), e.getMessage());
+                        }
+                        
+                        return TopicInfo.PartitionInfo.builder()
+                                .partition(partition.partition())
+                                .leader(partition.leader() != null ? partition.leader().id() : -1)
+                                .replicas(partition.replicas().stream().map(Node::id).collect(Collectors.toList()))
+                                .isr(partition.isr().stream().map(Node::id).collect(Collectors.toList()))
+                                .earliestOffset(earliestOffset)
+                                .latestOffset(latestOffset)
+                                .build();
+                    })
+                    .collect(Collectors.toList());
+            
+            // 获取配置信息
+            ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topicName);
+            Map<String, String> configs = new HashMap<>();
+            try {
+                DescribeConfigsResult configResult = adminClient.describeConfigs(
+                        Collections.singletonList(resource),
+                        new DescribeConfigsOptions().timeoutMs(5000));
+                Config config = configResult.all().get(5, TimeUnit.SECONDS).get(resource);
+                if (config != null) {
+                    for (ConfigEntry entry : config.entries()) {
+                        configs.put(entry.name(), entry.value());
                     }
-                    
-                    return TopicInfo.PartitionInfo.builder()
-                            .partition(partition.partition())
-                            .leader(partition.leader() != null ? partition.leader().id() : -1)
-                            .replicas(partition.replicas().stream().map(Node::id).collect(Collectors.toList()))
-                            .isr(partition.isr().stream().map(Node::id).collect(Collectors.toList()))
-                            .earliestOffset(beginningOffsets.getOrDefault(tp, 0L))
-                            .latestOffset(endOffsets.containsKey(tp) ? endOffsets.get(tp).offset() : 0L)
-                            .build();
-                })
-                .collect(Collectors.toList());
-        
-        // 获取配置信息
-        ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topicName);
-        DescribeConfigsResult configResult = adminClient.describeConfigs(Collections.singletonList(resource));
-        Config config = configResult.all().get().get(resource);
-        
-        Map<String, String> configs = new HashMap<>();
-        for (ConfigEntry entry : config.entries()) {
-            configs.put(entry.name(), entry.value());
+                }
+            } catch (Exception e) {
+                log.debug("Topic {} 配置获取失败: {}", topicName, e.getMessage());
+            }
+            
+            return TopicInfo.builder()
+                    .name(topicName)
+                    .internal(description.isInternal())
+                    .partitions(partitionInfos)
+                    .configs(configs)
+                    .build();
+        } catch (TimeoutException e) {
+            log.warn("获取 Topic {} 详情超时: {}", topicName, e.getMessage());
+            return TopicInfo.builder().name(topicName).build();
+        } catch (Exception e) {
+            log.warn("获取 Topic {} 详情失败: {}", topicName, e.getMessage());
+            return TopicInfo.builder().name(topicName).build();
         }
-        
-        return TopicInfo.builder()
-                .name(topicName)
-                .internal(description.isInternal())
-                .partitions(partitionInfos)
-                .configs(configs)
-                .build();
     }
     
     /**

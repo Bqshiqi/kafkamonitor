@@ -49,7 +49,7 @@ async function loadBrokers() {
             return;
         }
         showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/brokers`);
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/brokers`);
         const data = await response.json();
 
         if (data.success) {
@@ -124,7 +124,7 @@ async function loadTopics() {
             return;
         }
         showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/topics`);
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics`);
         const data = await response.json();
 
         if (data.success) {
@@ -151,7 +151,8 @@ async function loadTopics() {
             // 遍历每个Topic获取详情
             for (const topic of data.data) {
                 try {
-                    const detailResponse = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topic.name)}`);
+                    const detailResponse = await fetchWithTimeout(
+                        `${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topic.name)}`);
                     const detailData = await detailResponse.json();
 
                     if (detailData.success) {
@@ -213,7 +214,7 @@ async function loadTopics() {
 // 查看Topic详情
 async function viewTopicDetail(topicName) {
     try {
-        const response = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
         const data = await response.json();
 
         if (data.success) {
@@ -429,7 +430,7 @@ async function loadConsumerGroups() {
             return;
         }
         showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/consumer-groups`);
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups`);
         const data = await response.json();
 
         if (data.success) {
@@ -454,7 +455,7 @@ async function loadConsumerGroups() {
 
             for (const group of data.data) {
                 try {
-                    const detailResponse = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(group.groupId)}`);
+                    const detailResponse = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(group.groupId)}`);
                     const detailData = await detailResponse.json();
 
                     if (detailData.success) {
@@ -507,7 +508,7 @@ function getStateColor(state) {
 // 查看消费者组详情
 async function viewConsumerGroup(groupId) {
     try {
-        const response = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
         const data = await response.json();
 
         if (data.success) {
@@ -586,7 +587,7 @@ async function viewConsumerGroup(groupId) {
 // 查看消费者组统计
 async function viewGroupStats(groupId) {
     try {
-        const response = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/stats`);
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/stats`);
         const data = await response.json();
 
         if (data.success) {
@@ -718,6 +719,16 @@ async function consumeMessages() {
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
+}
+
+/**
+ * 带超时的 fetch 封装，防止后端阻塞时页面卡死
+ */
+function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { ...options, signal: controller.signal })
+        .finally(() => clearTimeout(timeoutId));
 }
 
 function escapeHtml(str) {
