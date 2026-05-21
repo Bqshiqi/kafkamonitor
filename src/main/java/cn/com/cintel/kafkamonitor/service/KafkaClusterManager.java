@@ -4,7 +4,9 @@ import cn.com.cintel.kafkamonitor.dto.BrokerInfo;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
+import cn.com.cintel.kafkamonitor.entity.TopicRecord;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
+import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.KafkaFuture;
@@ -29,11 +31,14 @@ public class KafkaClusterManager {
     
     private final KafkaAdminService adminService;
     private final BrokerNodeRepository brokerNodeRepository;
+    private final TopicRecordRepository topicRecordRepository;
     
     public KafkaClusterManager(KafkaAdminService adminService,
-                               BrokerNodeRepository brokerNodeRepository) {
+                               BrokerNodeRepository brokerNodeRepository,
+                               TopicRecordRepository topicRecordRepository) {
         this.adminService = adminService;
         this.brokerNodeRepository = brokerNodeRepository;
+        this.topicRecordRepository = topicRecordRepository;
     }
     
     /**
@@ -254,26 +259,123 @@ public class KafkaClusterManager {
     }
     
     /**
-     * 获取所有Topic列表
+     * 获取所有Topic列表（含分区数、副本因子），并持久化到 MySQL
      */
     public List<TopicInfo> listTopics(String clusterName, boolean includeInternal) {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
         ListTopicsOptions options = new ListTopicsOptions();
         options.listInternal(includeInternal);
         options.timeoutMs(10000);
-        
+
         try {
             ListTopicsResult result = adminClient.listTopics(options);
             Set<String> topicNames = result.names().get(10, TimeUnit.SECONDS);
-            return topicNames.stream()
-                    .map(name -> TopicInfo.builder().name(name).build())
-                    .collect(Collectors.toList());
+
+            if (topicNames.isEmpty()) {
+                return Collections.emptyList();
+            }
+
+            // 批量获取 Topic 描述（分区数 + 副本因子 + 是否内部）
+            List<String> nameList = new ArrayList<>(topicNames);
+            int batchSize = 50;
+            List<TopicInfo> allTopics = new ArrayList<>();
+
+            for (int i = 0; i < nameList.size(); i += batchSize) {
+                int end = Math.min(i + batchSize, nameList.size());
+                List<String> batch = nameList.subList(i, end);
+                try {
+                    DescribeTopicsResult describeResult = adminClient.describeTopics(batch,
+                            new DescribeTopicsOptions().timeoutMs(10000));
+                    @SuppressWarnings("deprecation")
+                    Map<String, KafkaFuture<TopicDescription>> futureMap = describeResult.topicNameValues();
+                    for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : futureMap.entrySet()) {
+                        try {
+                            TopicDescription td = entry.getValue().get(5, TimeUnit.SECONDS);
+                            int partitionCount = td.partitions().size();
+                            int replicationFactor = td.partitions().isEmpty() ? 0
+                                    : td.partitions().get(0).replicas().size();
+                            allTopics.add(TopicInfo.builder()
+                                    .name(td.name())
+                                    .internal(td.isInternal())
+                                    .partitions(td.partitions().stream()
+                                            .map(p -> TopicInfo.PartitionInfo.builder()
+                                                    .partition(p.partition())
+                                                    .leader(p.leader() != null ? p.leader().id() : -1)
+                                                    .replicas(p.replicas().stream().map(Node::id)
+                                                            .collect(Collectors.toList()))
+                                                    .isr(p.isr().stream().map(Node::id)
+                                                            .collect(Collectors.toList()))
+                                                    .build())
+                                            .collect(Collectors.toList()))
+                                    .build());
+                        } catch (TimeoutException e) {
+                            log.debug("Topic {} 描述超时", entry.getKey());
+                            allTopics.add(TopicInfo.builder().name(entry.getKey()).build());
+                        }
+                    }
+                } catch (Exception e) {
+                    log.debug("批量 Topic 描述超时: {}", e.getMessage());
+                }
+            }
+
+            // 持久化到 MySQL
+            persistTopicRecords(clusterName, allTopics);
+
+            return allTopics;
         } catch (TimeoutException e) {
-            log.warn("获取 Topic 列表超时，集群可能部分节点离线: {}", e.getMessage());
-            return Collections.emptyList();
+            log.warn("获取 Topic 列表超时: {}", e.getMessage());
+            return fallbackTopicsFromDb(clusterName);
         } catch (Exception e) {
             log.warn("获取 Topic 列表失败: {}", e.getMessage());
-            return Collections.emptyList();
+            return fallbackTopicsFromDb(clusterName);
+        }
+    }
+
+    /**
+     * 从数据库获取 Topic 名称列表（供下拉框使用）
+     */
+    public List<String> getTopicNamesFromDb(String clusterName) {
+        return topicRecordRepository.findByClusterName(clusterName).stream()
+                .map(tr -> tr.getTopicName())
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Kafka 不可用时回退到数据库缓存
+     */
+    private List<TopicInfo> fallbackTopicsFromDb(String clusterName) {
+        List<TopicRecord> records = topicRecordRepository.findByClusterName(clusterName);
+        return records.stream()
+                .map(r -> TopicInfo.builder()
+                        .name(r.getTopicName())
+                        .internal(r.getIsInternal())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 持久化 Topic 列表到 MySQL（upsert）
+     */
+    private void persistTopicRecords(String clusterName, List<TopicInfo> topics) {
+        try {
+            for (TopicInfo topic : topics) {
+                TopicRecord record = topicRecordRepository
+                        .findByClusterNameAndTopicName(clusterName, topic.getName())
+                        .orElse(TopicRecord.builder()
+                                .clusterName(clusterName)
+                                .topicName(topic.getName())
+                                .build());
+                int partitionCount = topic.getPartitions() != null ? topic.getPartitions().size() : 0;
+                int replicationFactor = (partitionCount > 0)
+                        ? topic.getPartitions().get(0).getReplicas().size() : 0;
+                record.setPartitionCount(partitionCount);
+                record.setReplicationFactor(replicationFactor);
+                record.setIsInternal(topic.isInternal());
+                record.setLastRefreshTime(java.time.LocalDateTime.now());
+                topicRecordRepository.save(record);
+            }
+        } catch (Exception e) {
+            log.warn("持久化 Topic 信息时出错: {}", e.getMessage());
         }
     }
     

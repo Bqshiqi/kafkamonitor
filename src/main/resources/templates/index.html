@@ -989,7 +989,9 @@
                 <div class="row g-3">
                     <div class="col-md-4">
                         <label class="form-label">Topic名称</label>
-                        <input type="text" class="form-control" id="consumeTopic" placeholder="输入Topic名称">
+                        <select class="form-select" id="consumeTopic">
+                            <option value="">-- 请选择 Topic --</option>
+                        </select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label">最大消息数</label>
@@ -1032,7 +1034,9 @@
                 <div class="row g-4">
                     <div class="col-md-6">
                         <label class="form-label">Topic <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" id="produceTopic" placeholder="输入Topic名称">
+                        <select class="form-select" id="produceTopic">
+                            <option value="">-- 请选择 Topic --</option>
+                        </select>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label">Key (可选)</label>

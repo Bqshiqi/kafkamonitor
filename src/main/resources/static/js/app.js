@@ -34,6 +34,10 @@ function showSection(section) {
         case 'cluster-config':
             loadClusterConfigs();
             break;
+        case 'consume':
+        case 'producer':
+            loadTopicSelects();
+            break;
     }
 }
 
@@ -116,7 +120,7 @@ async function loadBrokers() {
     }
 }
 
-// 加载Topics - 修复版
+// 加载Topics
 async function loadTopics() {
     try {
         if (!hasEnabledClusters()) {
@@ -128,78 +132,46 @@ async function loadTopics() {
         const data = await response.json();
 
         if (data.success) {
-            topicsCache = data.data; // 缓存数据
+            topicsCache = data.data;
+            loadTopicSelects(); // 同步刷新下拉框
             const tbody = document.querySelector('#topicsTable tbody');
             tbody.innerHTML = '';
 
             if (!data.data || data.data.length === 0) {
                 tbody.innerHTML = `
-                    <tr>
-                        <td colspan="4" class="text-center py-5">
-                            <div class="empty-state">
-                                <i class="bi bi-inbox"></i>
-                                <h5>暂无Topic</h5>
-                                <p class="text-muted">点击"创建Topic"按钮创建一个新的Topic</p>
-                            </div>
-                        </td>
-                    </tr>
-                `;
+                    <tr><td colspan="4" class="text-center py-5">
+                        <div class="empty-state"><i class="bi bi-inbox"></i>
+                            <h5>暂无Topic</h5><p class="text-muted">点击"创建Topic"按钮创建Topic</p>
+                        </div>
+                    </td></tr>`;
                 hideLoading();
                 return;
             }
 
-            // 遍历每个Topic获取详情
+            // 直接使用 API 返回的 partition/replicationFactor（已在后端批量获取）
             for (const topic of data.data) {
-                try {
-                    const detailResponse = await fetchWithTimeout(
-                        `${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topic.name)}`);
-                    const detailData = await detailResponse.json();
+                const partitionCount = topic.partitions ? topic.partitions.length : 0;
+                const replicationFactor = topic.partitions && topic.partitions.length > 0
+                    ? topic.partitions[0].replicas.length : 0;
 
-                    if (detailData.success) {
-                        const topicDetail = detailData.data;
-                        const partitionCount = topicDetail.partitions ? topicDetail.partitions.length : 0;
-                        const replicationFactor = topicDetail.partitions && topicDetail.partitions.length > 0
-                            ? topicDetail.partitions[0].replicas.length : 0;
-
-                        const row = tbody.insertRow();
-                        row.innerHTML = `
-                            <td>
-                                <span class="topic-name">${escapeHtml(topic.name)}</span>
-                                ${topicDetail.internal ? '<span class="badge badge-secondary ms-2">内部</span>' : ''}
-                            </td>
-                            <td>${partitionCount}</td>
-                            <td>${replicationFactor}</td>
-                            <td>
-                                <div class="action-buttons">
-                                    <button class="btn-info-action" onclick="viewTopicDetail('${escapeHtml(topic.name)}')">
-                                        <i class="bi bi-eye"></i> 详情
-                                    </button>
-                                    ${!topicDetail.internal ? `
-                                    <button class="btn-danger-action" onclick="deleteTopic('${escapeHtml(topic.name)}')">
-                                        <i class="bi bi-trash"></i> 删除
-                                    </button>
-                                    ` : ''}
-                                </div>
-                            </td>
-                        `;
-                    }
-                } catch (detailError) {
-                    console.warn('获取Topic详情失败:', topic.name, detailError);
-                    // 即使详情获取失败，也显示基本信息
-                    const row = tbody.insertRow();
-                    row.innerHTML = `
-                        <td><span class="topic-name">${escapeHtml(topic.name)}</span></td>
-                        <td>-</td>
-                        <td>-</td>
-                        <td>
-                            <div class="action-buttons">
-                                <button class="btn-info-action" onclick="viewTopicDetail('${escapeHtml(topic.name)}')">
-                                    <i class="bi bi-eye"></i> 详情
-                                </button>
-                            </div>
-                        </td>
-                    `;
-                }
+                const row = tbody.insertRow();
+                row.innerHTML = `
+                    <td><span class="topic-name">${escapeHtml(topic.name)}</span>
+                        ${topic.internal ? '<span class="badge badge-secondary ms-2">内部</span>' : ''}
+                    </td>
+                    <td>${partitionCount}</td>
+                    <td>${replicationFactor}</td>
+                    <td>
+                        <div class="action-buttons">
+                            <button class="btn-info-action" onclick="viewTopicDetail('${escapeHtml(topic.name)}')">
+                                <i class="bi bi-eye"></i> 详情
+                            </button>
+                            ${!topic.internal ? `
+                            <button class="btn-danger-action" onclick="deleteTopic('${escapeHtml(topic.name)}')">
+                                <i class="bi bi-trash"></i> 删除
+                            </button>` : ''}
+                        </div>
+                    </td>`;
             }
         } else {
             showToast('加载失败: ' + data.error, 'error');
@@ -718,6 +690,31 @@ async function consumeMessages() {
     } catch (error) {
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+/**
+ * 加载 Topic 名称到消息浏览/生产下拉框（从 MySQL 读取）
+ */
+async function loadTopicSelects() {
+    try {
+        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topic-names`);
+        const data = await response.json();
+        if (data.success && data.data) {
+            const names = data.data;
+            [ 'consumeTopic', 'produceTopic' ].forEach(id => {
+                const sel = document.getElementById(id);
+                if (!sel) return;
+                const currentVal = sel.value;
+                sel.innerHTML = '<option value="">-- 请选择 Topic --</option>';
+                names.forEach(name => {
+                    sel.innerHTML += `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`;
+                });
+                sel.value = currentVal; // 保留之前的选择
+            });
+        }
+    } catch (e) {
+        console.warn('加载 Topic 下拉列表失败', e);
     }
 }
 

@@ -66,6 +66,23 @@ public class KafkaController {
     // ==================== Topic管理 ====================
     
     /**
+     * 获取 Topic 名称列表（供下拉框使用，从 MySQL 读取）
+     */
+    @GetMapping("/{clusterName}/topic-names")
+    public Map<String, Object> getTopicNames(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<String> names = clusterManager.getTopicNamesFromDb(clusterName);
+            response.put("success", true);
+            response.put("data", names);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
      * 获取所有Topic列表
      */
     @GetMapping("/{clusterName}/topics")
