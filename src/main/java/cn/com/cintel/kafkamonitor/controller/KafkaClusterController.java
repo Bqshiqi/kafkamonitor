@@ -1,0 +1,199 @@
+package cn.com.cintel.kafkamonitor.controller;
+
+import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
+import cn.com.cintel.kafkamonitor.service.KafkaClusterService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Optional;
+
+@RestController
+@RequestMapping("/api/clusters")
+@CrossOrigin(origins = "*")
+public class KafkaClusterController {
+    
+    private final KafkaClusterService clusterService;
+    
+    public KafkaClusterController(KafkaClusterService clusterService) {
+        this.clusterService = clusterService;
+    }
+    
+    /**
+     * 获取所有启用的集群
+     */
+    @GetMapping("/enabled")
+    public ResponseEntity<Map<String, Object>> getAllEnabledClusters() {
+        try {
+            List<KafkaCluster> clusters = clusterService.getAllEnabledClusters();
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", true);
+            response.put("data", clusters);
+            response.put("count", clusters.size());
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+    
+    /**
+     * 获取所有集群（包括禁用的）
+     */
+    @GetMapping
+    public ResponseEntity<Map<String, Object>> getAllClusters() {
+        try {
+            List<KafkaCluster> clusters = clusterService.getAllClusters();
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", true);
+            response.put("data", clusters);
+            response.put("count", clusters.size());
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+    
+    /**
+     * 根据集群名称获取集群
+     */
+    @GetMapping("/name/{clusterName}")
+    public ResponseEntity<Map<String, Object>> getClusterByName(@PathVariable String clusterName) {
+        try {
+            Optional<KafkaCluster> cluster = clusterService.getClusterByName(clusterName);
+            Map<String, Object> response = new HashMap<>();
+            if (cluster.isPresent()) {
+                response.put("success", true);
+                response.put("data", cluster.get());
+            } else {
+                response.put("success", false);
+                response.put("error", "集群不存在: " + clusterName);
+                return ResponseEntity.notFound().build();
+            }
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+    
+    /**
+     * 创建新集群
+     */
+    @PostMapping
+    public ResponseEntity<Map<String, Object>> createCluster(@RequestBody KafkaCluster cluster) {
+        try {
+            KafkaCluster savedCluster = clusterService.createCluster(cluster);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", true);
+            response.put("data", savedCluster);
+            response.put("message", "集群创建成功");
+            return ResponseEntity.ok(response);
+        } catch (RuntimeException e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.badRequest().body(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+    
+    /**
+     * 更新集群
+     */
+    @PutMapping("/{id}")
+    public ResponseEntity<Map<String, Object>> updateCluster(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> updates) {
+        try {
+            KafkaCluster updatedCluster = clusterService.updateCluster(id, updates);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", true);
+            response.put("data", updatedCluster);
+            response.put("message", "集群更新成功");
+            return ResponseEntity.ok(response);
+        } catch (RuntimeException e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.badRequest().body(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+    
+    /**
+     * 删除集群
+     */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Map<String, Object>> deleteCluster(@PathVariable Long id) {
+        try {
+            clusterService.deleteCluster(id);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", true);
+            response.put("message", "集群删除成功");
+            return ResponseEntity.ok(response);
+        } catch (RuntimeException e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.badRequest().body(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+    
+    /**
+     * 启用/禁用集群
+     */
+    @PatchMapping("/{id}/toggle")
+    public ResponseEntity<Map<String, Object>> toggleClusterStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, Boolean> request) {
+        try {
+            Boolean enabled = request.get("enabled");
+            if (enabled == null) {
+                Map<String, Object> response = new HashMap<>();
+                response.put("success", false);
+                response.put("error", "请提供enabled参数");
+                return ResponseEntity.badRequest().body(response);
+            }
+            
+            KafkaCluster cluster = clusterService.toggleClusterStatus(id, enabled);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", true);
+            response.put("data", cluster);
+            response.put("message", enabled ? "集群已启用" : "集群已禁用");
+            return ResponseEntity.ok(response);
+        } catch (RuntimeException e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.badRequest().body(response);
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+}

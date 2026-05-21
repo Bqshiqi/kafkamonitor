@@ -1,0 +1,380 @@
+package cn.com.cintel.kafkamonitor.controller;
+
+import cn.com.cintel.kafkamonitor.dto.*;
+import cn.com.cintel.kafkamonitor.service.KafkaClusterManager;
+import cn.com.cintel.kafkamonitor.service.KafkaMessageService;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+
+@RestController
+@RequestMapping("/api/kafka")
+@CrossOrigin(origins = "*")
+public class KafkaController {
+    
+    private final KafkaClusterManager clusterManager;
+    private final KafkaMessageService messageService;
+    
+    public KafkaController(KafkaClusterManager clusterManager, KafkaMessageService messageService) {
+        this.clusterManager = clusterManager;
+        this.messageService = messageService;
+    }
+    
+    // ==================== 集群管理 ====================
+    
+    /**
+     * 获取集群节点列表
+     */
+    @GetMapping("/{clusterName}/brokers")
+    public Map<String, Object> getBrokers(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<BrokerInfo> brokers = clusterManager.getBrokers(clusterName);
+            response.put("success", true);
+            response.put("data", brokers);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 更新Broker配置
+     */
+    @PostMapping("/{clusterName}/brokers/{brokerId}/config")
+    public Map<String, Object> updateBrokerConfig(
+            @PathVariable String clusterName,
+            @PathVariable int brokerId,
+            @RequestBody Map<String, String> configs) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            clusterManager.updateBrokerConfig(clusterName, brokerId, configs);
+            response.put("success", true);
+            response.put("message", "Broker configuration updated successfully");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    // ==================== Topic管理 ====================
+    
+    /**
+     * 获取所有Topic列表
+     */
+    @GetMapping("/{clusterName}/topics")
+    public Map<String, Object> listTopics(
+            @PathVariable String clusterName,
+            @RequestParam(defaultValue = "false") boolean includeInternal) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<TopicInfo> topics = clusterManager.listTopics(clusterName, includeInternal);
+            response.put("success", true);
+            response.put("data", topics);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 获取Topic详情
+     */
+    @GetMapping("/{clusterName}/topics/{topicName}")
+    public Map<String, Object> getTopicDetail(
+            @PathVariable String clusterName,
+            @PathVariable String topicName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            TopicInfo topicDetail = clusterManager.getTopicDetail(clusterName, topicName);
+            response.put("success", true);
+            response.put("data", topicDetail);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 创建Topic
+     */
+    @PostMapping("/{clusterName}/topics")
+    public Map<String, Object> createTopic(
+            @PathVariable String clusterName,
+            @RequestBody Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            String topicName = (String) request.get("name");
+            int partitions = (Integer) request.getOrDefault("partitions", 1);
+            short replicationFactor = ((Number) request.getOrDefault("replicationFactor", 1)).shortValue();
+            
+            @SuppressWarnings("unchecked")
+            Map<String, String> configs = (Map<String, String>) request.get("configs");
+            
+            clusterManager.createTopic(clusterName, topicName, partitions, replicationFactor, configs);
+            response.put("success", true);
+            response.put("message", "Topic created successfully");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 批量创建Topic
+     */
+    @PostMapping("/{clusterName}/topics/batch")
+    public Map<String, Object> createTopicsBatch(
+            @PathVariable String clusterName,
+            @RequestBody List<Map<String, Object>> topics) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            clusterManager.createTopicsBatch(clusterName, topics);
+            response.put("success", true);
+            response.put("message", "Topics created successfully");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 删除Topic
+     */
+    @DeleteMapping("/{clusterName}/topics/{topicName}")
+    public Map<String, Object> deleteTopic(
+            @PathVariable String clusterName,
+            @PathVariable String topicName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            clusterManager.deleteTopic(clusterName, topicName);
+            response.put("success", true);
+            response.put("message", "Topic deleted successfully");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 增加分区
+     */
+    @PostMapping("/{clusterName}/topics/{topicName}/partitions")
+    public Map<String, Object> increasePartitions(
+            @PathVariable String clusterName,
+            @PathVariable String topicName,
+            @RequestBody Map<String, Integer> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            int newPartitionCount = request.get("partitionCount");
+            clusterManager.increasePartitions(clusterName, topicName, newPartitionCount);
+            response.put("success", true);
+            response.put("message", "Partitions increased successfully");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    // ==================== 消费者组管理 ====================
+    
+    /**
+     * 获取所有消费者组
+     */
+    @GetMapping("/{clusterName}/consumer-groups")
+    public Map<String, Object> listConsumerGroups(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroups(clusterName);
+            response.put("success", true);
+            response.put("data", groups);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 获取消费者组详情
+     */
+    @GetMapping("/{clusterName}/consumer-groups/{groupId}")
+    public Map<String, Object> getConsumerGroupDetail(
+            @PathVariable String clusterName,
+            @PathVariable String groupId) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            ConsumerGroupInfo groupDetail = clusterManager.getConsumerGroupDetail(clusterName, groupId);
+            response.put("success", true);
+            response.put("data", groupDetail);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    // ==================== 消息消费 ====================
+    
+    /**
+     * 消费消息
+     */
+    @PostMapping("/{clusterName}/consume")
+    public Map<String, Object> consumeMessages(
+            @PathVariable String clusterName,
+            @RequestBody Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            String topic = (String) request.get("topic");
+            String groupId = (String) request.getOrDefault("groupId", "temp-consumer-" + System.currentTimeMillis());
+            int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
+            long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
+            
+            List<MessageInfo> messages = messageService.consumeMessages(
+                    clusterName, topic, groupId, maxMessages, timeoutMs);
+            
+            response.put("success", true);
+            response.put("data", messages);
+            response.put("count", messages.size());
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 从指定offset消费
+     */
+    @PostMapping("/{clusterName}/consume/from-offset")
+    public Map<String, Object> consumeFromOffset(
+            @PathVariable String clusterName,
+            @RequestBody Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            String topic = (String) request.get("topic");
+            int partition = (Integer) request.get("partition");
+            long offset = ((Number) request.get("offset")).longValue();
+            int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
+            long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
+            
+            List<MessageInfo> messages = messageService.consumeFromOffset(
+                    clusterName, topic, partition, offset, maxMessages, timeoutMs);
+            
+            response.put("success", true);
+            response.put("data", messages);
+            response.put("count", messages.size());
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    // ==================== 消息生产 ====================
+    
+    /**
+     * 发送单条消息
+     */
+    @PostMapping("/{clusterName}/produce")
+    public Map<String, Object> produceMessage(
+            @PathVariable String clusterName,
+            @RequestBody MessageInfo.ProduceRequest request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            RecordMetadata metadata = messageService.produceMessage(clusterName, request);
+            response.put("success", true);
+            response.put("data", Map.of(
+                    "topic", metadata.topic(),
+                    "partition", metadata.partition(),
+                    "offset", metadata.offset()
+            ));
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    /**
+     * 批量发送消息
+     */
+    @PostMapping("/{clusterName}/produce/batch")
+    public Map<String, Object> produceMessagesBatch(
+            @PathVariable String clusterName,
+            @RequestBody List<MessageInfo.ProduceRequest> requests) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<RecordMetadata> results = messageService.produceMessagesBatch(clusterName, requests);
+            response.put("success", true);
+            response.put("data", results.stream().map(m -> Map.of(
+                    "topic", m.topic(),
+                    "partition", m.partition(),
+                    "offset", m.offset()
+            )).toList());
+            response.put("count", results.size());
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+    
+    // ==================== Offset巡检报表 ====================
+    
+    /**
+     * 获取消费者组统计信息（积压量等）
+     */
+    @GetMapping("/{clusterName}/consumer-groups/{groupId}/stats")
+    public Map<String, Object> getConsumerGroupStats(
+            @PathVariable String clusterName,
+            @PathVariable String groupId) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            ConsumerGroupInfo groupDetail = clusterManager.getConsumerGroupDetail(clusterName, groupId);
+            
+            // 计算统计数据
+            long totalLag = 0;
+            long totalMessages = 0;
+            long totalCommitted = 0;
+            
+            for (ConsumerGroupInfo.TopicOffsetInfo offset : groupDetail.getOffsets()) {
+                totalLag += offset.getLag();
+                totalMessages += offset.getLogEndOffset();
+                totalCommitted += offset.getCurrentOffset();
+            }
+            
+            Map<String, Object> stats = new HashMap<>();
+            stats.put("groupId", groupId);
+            stats.put("state", groupDetail.getState());
+            stats.put("totalMessages", totalMessages);
+            stats.put("totalCommitted", totalCommitted);
+            stats.put("totalLag", totalLag);
+            stats.put("topicCount", groupDetail.getOffsets().stream()
+                    .map(ConsumerGroupInfo.TopicOffsetInfo::getTopic)
+                    .distinct()
+                    .count());
+            stats.put("partitionCount", groupDetail.getOffsets().size());
+            stats.put("memberCount", groupDetail.getMembers().size());
+            
+            response.put("success", true);
+            response.put("data", stats);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+}

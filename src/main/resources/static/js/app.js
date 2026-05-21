@@ -1,0 +1,1283 @@
+const API_BASE = '/api/kafka';
+let currentCluster = 'default';
+
+// 存储Topic列表缓存
+let topicsCache = [];
+
+// 切换显示区域
+function showSection(section) {
+    // 隐藏所有区域
+    document.querySelectorAll('.section').forEach(el => {
+        el.classList.remove('active');
+    });
+
+    // 显示选中区域
+    document.getElementById(section + '-section').classList.add('active');
+
+    // 更新导航激活状态
+    document.querySelectorAll('.nav-link').forEach(link => {
+        link.classList.remove('active');
+    });
+    event.target.closest('.nav-link').classList.add('active');
+
+    // 根据切换的section加载对应数据
+    switch(section) {
+        case 'cluster':
+            loadBrokers();
+            break;
+        case 'topics':
+            loadTopics();
+            break;
+        case 'consumers':
+            loadConsumerGroups();
+            break;
+        case 'cluster-config':
+            loadClusterConfigs();
+            break;
+    }
+}
+
+// 加载Brokers
+async function loadBrokers() {
+    try {
+        // 检查是否有可用集群
+        if (!hasEnabledClusters()) {
+            showNoEnabledClusters('#brokersTable tbody', 6);
+            if (document.getElementById('brokerCount')) document.getElementById('brokerCount').textContent = '0';
+            if (document.getElementById('brokerOnlineCount')) document.getElementById('brokerOnlineCount').textContent = '0';
+            if (document.getElementById('brokerOfflineCount')) document.getElementById('brokerOfflineCount').textContent = '0';
+            return;
+        }
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/brokers`);
+        const data = await response.json();
+
+        if (data.success) {
+            const tbody = document.querySelector('#brokersTable tbody');
+            tbody.innerHTML = '';
+
+            const brokers = data.data || [];
+            const totalCount = brokers.length;
+            const onlineCount = brokers.filter(b => b.status === 'online').length;
+            const offlineCount = totalCount - onlineCount;
+
+            // 更新统计（防御性写入，防止 DOM 元素不存在时报错）
+            const elTotal = document.getElementById('brokerCount');
+            const elOnline = document.getElementById('brokerOnlineCount');
+            const elOffline = document.getElementById('brokerOfflineCount');
+            if (elTotal) elTotal.textContent = totalCount;
+            if (elOnline) elOnline.textContent = onlineCount;
+            if (elOffline) elOffline.textContent = offlineCount;
+
+            if (totalCount === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="text-center py-5">
+                            <div class="empty-state">
+                                <i class="bi bi-hdd"></i>
+                                <h5>暂无节点</h5>
+                                <p class="text-muted">当前集群没有Broker节点</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            } else {
+                brokers.forEach(broker => {
+                    const row = tbody.insertRow();
+                    const isOnline = broker.status === 'online';
+                    const hasStatus = broker.status !== undefined && broker.status !== null;
+                    const statusBadge = hasStatus
+                        ? (isOnline
+                            ? '<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>在线</span>'
+                            : '<span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>离线</span>')
+                        : '<span class="badge bg-secondary"><i class="bi bi-question-circle me-1"></i>未知</span>';
+                    const controllerBadge = broker.controller
+                        ? '<span class="badge bg-warning text-dark"><i class="bi bi-star-fill me-1"></i>Controller</span>'
+                        : '<span class="text-muted">-</span>';
+
+                    row.innerHTML = `
+                        <td><span class="broker-id">${broker.id}</span></td>
+                        <td>${broker.host}</td>
+                        <td>${broker.port}</td>
+                        <td>${broker.rack || '<span class="text-muted">-</span>'}</td>
+                        <td>${statusBadge}</td>
+                        <td>${controllerBadge}</td>
+                    `;
+
+                    // 离线节点整行变淡
+                    if (!isOnline) {
+                        row.style.opacity = '0.55';
+                    }
+                });
+            }
+        } else {
+            showToast('加载失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 加载Topics - 修复版
+async function loadTopics() {
+    try {
+        if (!hasEnabledClusters()) {
+            showNoEnabledClusters('#topicsTable tbody', 4);
+            return;
+        }
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/topics`);
+        const data = await response.json();
+
+        if (data.success) {
+            topicsCache = data.data; // 缓存数据
+            const tbody = document.querySelector('#topicsTable tbody');
+            tbody.innerHTML = '';
+
+            if (!data.data || data.data.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="4" class="text-center py-5">
+                            <div class="empty-state">
+                                <i class="bi bi-inbox"></i>
+                                <h5>暂无Topic</h5>
+                                <p class="text-muted">点击"创建Topic"按钮创建一个新的Topic</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+                hideLoading();
+                return;
+            }
+
+            // 遍历每个Topic获取详情
+            for (const topic of data.data) {
+                try {
+                    const detailResponse = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topic.name)}`);
+                    const detailData = await detailResponse.json();
+
+                    if (detailData.success) {
+                        const topicDetail = detailData.data;
+                        const partitionCount = topicDetail.partitions ? topicDetail.partitions.length : 0;
+                        const replicationFactor = topicDetail.partitions && topicDetail.partitions.length > 0
+                            ? topicDetail.partitions[0].replicas.length : 0;
+
+                        const row = tbody.insertRow();
+                        row.innerHTML = `
+                            <td>
+                                <span class="topic-name">${escapeHtml(topic.name)}</span>
+                                ${topicDetail.internal ? '<span class="badge badge-secondary ms-2">内部</span>' : ''}
+                            </td>
+                            <td>${partitionCount}</td>
+                            <td>${replicationFactor}</td>
+                            <td>
+                                <div class="action-buttons">
+                                    <button class="btn-info-action" onclick="viewTopicDetail('${escapeHtml(topic.name)}')">
+                                        <i class="bi bi-eye"></i> 详情
+                                    </button>
+                                    ${!topicDetail.internal ? `
+                                    <button class="btn-danger-action" onclick="deleteTopic('${escapeHtml(topic.name)}')">
+                                        <i class="bi bi-trash"></i> 删除
+                                    </button>
+                                    ` : ''}
+                                </div>
+                            </td>
+                        `;
+                    }
+                } catch (detailError) {
+                    console.warn('获取Topic详情失败:', topic.name, detailError);
+                    // 即使详情获取失败，也显示基本信息
+                    const row = tbody.insertRow();
+                    row.innerHTML = `
+                        <td><span class="topic-name">${escapeHtml(topic.name)}</span></td>
+                        <td>-</td>
+                        <td>-</td>
+                        <td>
+                            <div class="action-buttons">
+                                <button class="btn-info-action" onclick="viewTopicDetail('${escapeHtml(topic.name)}')">
+                                    <i class="bi bi-eye"></i> 详情
+                                </button>
+                            </div>
+                        </td>
+                    `;
+                }
+            }
+        } else {
+            showToast('加载失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 查看Topic详情
+async function viewTopicDetail(topicName) {
+    try {
+        const response = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
+        const data = await response.json();
+
+        if (data.success) {
+            const topic = data.data;
+            let detailHtml = `
+                <div class="p-3">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h4 class="mb-0"><i class="bi bi-collection me-2"></i>${escapeHtml(topic.name)}</h4>
+                        ${topic.internal ? '<span class="badge badge-secondary">内部Topic</span>' : ''}
+                    </div>
+
+                    <div class="row mb-4">
+                        <div class="col-md-4">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">分区数</small>
+                                <div class="mt-1 fw-bold fs-5">${topic.partitions ? topic.partitions.length : 0}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">副本数</small>
+                                <div class="mt-1 fw-bold fs-5">${topic.partitions && topic.partitions.length > 0 ? topic.partitions[0].replicas.length : 0}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">消息总数</small>
+                                <div class="mt-1 fw-bold fs-5">${calculateTotalMessages(topic.partitions)}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h5 class="mb-3"><i class="bi bi-list-ul me-1"></i>分区详情</h5>
+            `;
+
+            if (topic.partitions && topic.partitions.length > 0) {
+                detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr>';
+                detailHtml += '<th>分区</th><th>Leader</th><th>Replicas</th><th>ISR</th><th>起始Offset</th><th>结束Offset</th><th>消息数</th></tr></thead><tbody>';
+
+                topic.partitions.forEach(partition => {
+                    const messageCount = partition.latestOffset - partition.earliestOffset;
+                    detailHtml += `<tr>
+                        <td><strong>${partition.partition}</strong></td>
+                        <td><span class="broker-id">${partition.leader}</span></td>
+                        <td><small>${partition.replicas.join(', ')}</small></td>
+                        <td><small>${partition.isr.join(', ')}</small></td>
+                        <td>${formatNumber(partition.earliestOffset)}</td>
+                        <td>${formatNumber(partition.latestOffset)}</td>
+                        <td><span class="${messageCount > 0 ? 'text-primary' : 'text-muted'}">${formatNumber(messageCount)}</span></td>
+                    </tr>`;
+                });
+
+                detailHtml += '</tbody></table></div>';
+            } else {
+                detailHtml += '<p class="text-muted">暂无分区信息</p>';
+            }
+
+            // 显示配置信息
+            if (topic.configs && Object.keys(topic.configs).length > 0) {
+                detailHtml += '<h5 class="mt-4 mb-3"><i class="bi bi-gear me-1"></i>配置信息</h5>';
+                detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>配置项</th><th>值</th></tr></thead><tbody>';
+                Object.entries(topic.configs).forEach(([key, value]) => {
+                    detailHtml += `<tr><td><code>${escapeHtml(key)}</code></td><td><small>${escapeHtml(value || '-')}</small></td></tr>`;
+                });
+                detailHtml += '</tbody></table></div>';
+            }
+
+            detailHtml += '</div>';
+
+            showDetailModal('Topic详情', detailHtml);
+        } else {
+            showToast('获取详情失败: ' + data.error, 'error');
+        }
+    } catch (error) {
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+function calculateTotalMessages(partitions) {
+    if (!partitions || partitions.length === 0) return 0;
+    return partitions.reduce((sum, p) => sum + (p.latestOffset - p.earliestOffset), 0);
+}
+
+// 显示详情模态框
+function showDetailModal(title, content) {
+    const modalHtml = `
+        <div class="modal fade" id="detailModal" tabindex="-1">
+            <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">${title}</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        ${content}
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    const existingModal = document.getElementById('detailModal');
+    if (existingModal) {
+        existingModal.remove();
+    }
+
+    document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+    const modal = new bootstrap.Modal(document.getElementById('detailModal'));
+    modal.show();
+
+    document.getElementById('detailModal').addEventListener('hidden.bs.modal', function() {
+        this.remove();
+    });
+}
+
+// 创建Topic - 修复版
+async function createTopic() {
+    const name = document.getElementById('newTopicName').value.trim();
+    const partitions = parseInt(document.getElementById('newTopicPartitions').value) || 1;
+    const replicationFactor = parseInt(document.getElementById('newTopicReplicationFactor').value) || 1;
+
+    if (!name) {
+        showToast('请输入Topic名称', 'error');
+        return;
+    }
+
+    // 验证Topic名称格式
+    const validPattern = /^[a-zA-Z0-9._-]+$/;
+    if (!validPattern.test(name)) {
+        showToast('Topic名称只能包含字母、数字、点、下划线和连字符', 'error');
+        return;
+    }
+
+    if (partitions < 1) {
+        showToast('分区数必须大于0', 'error');
+        return;
+    }
+
+    if (replicationFactor < 1) {
+        showToast('副本数必须大于0', 'error');
+        return;
+    }
+
+    try {
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/topics`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                name: name,
+                partitions: partitions,
+                replicationFactor: replicationFactor
+            })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            showToast(`Topic "${name}" 创建成功!`, 'success');
+            bootstrap.Modal.getInstance(document.getElementById('createTopicModal')).hide();
+            document.getElementById('newTopicName').value = '';
+            document.getElementById('newTopicPartitions').value = '1';
+            document.getElementById('newTopicReplicationFactor').value = '1';
+            loadTopics(); // 刷新列表
+        } else {
+            showToast('创建失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 删除Topic
+async function deleteTopic(topicName) {
+    if (!confirm(`确定要删除Topic "${topicName}" 吗?\n\n此操作不可恢复！`)) {
+        return;
+    }
+
+    try {
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`, {
+            method: 'DELETE'
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            showToast(`Topic "${topicName}" 删除成功`, 'success');
+            loadTopics(); // 刷新列表
+        } else {
+            showToast('删除失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 加载消费者组
+async function loadConsumerGroups() {
+    try {
+        if (!hasEnabledClusters()) {
+            showNoEnabledClusters('#consumerGroupsTable tbody', 4);
+            return;
+        }
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/consumer-groups`);
+        const data = await response.json();
+
+        if (data.success) {
+            const tbody = document.querySelector('#consumerGroupsTable tbody');
+            tbody.innerHTML = '';
+
+            if (!data.data || data.data.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="4" class="text-center py-5">
+                            <div class="empty-state">
+                                <i class="bi bi-people"></i>
+                                <h5>暂无消费者组</h5>
+                                <p class="text-muted">当前集群没有消费者组</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+                hideLoading();
+                return;
+            }
+
+            for (const group of data.data) {
+                try {
+                    const detailResponse = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(group.groupId)}`);
+                    const detailData = await detailResponse.json();
+
+                    if (detailData.success) {
+                        const detail = detailData.data;
+                        const memberCount = detail.members ? detail.members.length : 0;
+
+                        const row = tbody.insertRow();
+                        row.innerHTML = `
+                            <td><span class="group-id">${escapeHtml(group.groupId)}</span></td>
+                            <td><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></td>
+                            <td>${memberCount}</td>
+                            <td>
+                                <div class="action-buttons">
+                                    <button class="btn-info-action" onclick="viewConsumerGroup('${escapeHtml(group.groupId)}')">
+                                        <i class="bi bi-eye"></i> 详情
+                                    </button>
+                                    <button class="btn-warning-action" onclick="viewGroupStats('${escapeHtml(group.groupId)}')">
+                                        <i class="bi bi-bar-chart"></i> 统计
+                                    </button>
+                                </div>
+                            </td>
+                        `;
+                    }
+                } catch (detailError) {
+                    console.warn('获取消费者组详情失败:', group.groupId);
+                }
+            }
+        } else {
+            showToast('加载失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+function getStateColor(state) {
+    const colors = {
+        'Stable': 'success',
+        'Empty': 'secondary',
+        'PreparingRebalance': 'warning',
+        'CompletingRebalance': 'info',
+        'Dead': 'danger',
+        'UNKNOWN': 'secondary'
+    };
+    return colors[state] || 'secondary';
+}
+
+// 查看消费者组详情
+async function viewConsumerGroup(groupId) {
+    try {
+        const response = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
+        const data = await response.json();
+
+        if (data.success) {
+            const group = data.data;
+            let detailHtml = `
+                <div class="p-3">
+                    <h4 class="mb-3"><i class="bi bi-people me-2"></i>${escapeHtml(groupId)}</h4>
+                    <div class="row mb-3">
+                        <div class="col-md-4">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">状态</small>
+                                <div class="mt-1"><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">协议</small>
+                                <div class="mt-1 fw-bold">${group.protocol || '-'}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">成员数</small>
+                                <div class="mt-1 fw-bold">${group.members ? group.members.length : 0}</div>
+                            </div>
+                        </div>
+                    </div>
+            `;
+
+            // 组成员信息
+            if (group.members && group.members.length > 0) {
+                detailHtml += '<h5 class="mt-4 mb-3"><i class="bi bi-person-check me-1"></i>成员列表</h5>';
+                detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr>';
+                detailHtml += '<th>Member ID</th><th>Client ID</th><th>Host</th><th>分配分区</th></tr></thead><tbody>';
+
+                group.members.forEach(member => {
+                    detailHtml += `<tr>
+                        <td><code class="small">${escapeHtml(member.memberId || '-')}</code></td>
+                        <td>${escapeHtml(member.clientId || '-')}</td>
+                        <td>${escapeHtml(member.host || '-')}</td>
+                        <td><small>${escapeHtml(member.assignments ? member.assignments.join(', ') : '-')}</small></td>
+                    </tr>`;
+                });
+
+                detailHtml += '</tbody></table></div>';
+            }
+
+            // Offset信息
+            if (group.offsets && group.offsets.length > 0) {
+                detailHtml += '<h5 class="mt-4 mb-3"><i class="bi bi-arrow-down-up me-1"></i>Offsets信息</h5>';
+                detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr>';
+                detailHtml += '<th>Topic</th><th>分区</th><th>当前Offset</th><th>Log End Offset</th><th>Lag</th></tr></thead><tbody>';
+
+                group.offsets.forEach(offset => {
+                    const lagClass = offset.lag > 0 ? 'text-danger' : 'text-success';
+                    detailHtml += `<tr>
+                        <td>${escapeHtml(offset.topic)}</td>
+                        <td>${offset.partition}</td>
+                        <td>${formatNumber(offset.currentOffset)}</td>
+                        <td>${formatNumber(offset.logEndOffset)}</td>
+                        <td class="${lagClass}">${formatNumber(offset.lag)}</td>
+                    </tr>`;
+                });
+
+                detailHtml += '</tbody></table></div>';
+            }
+
+            detailHtml += '</div>';
+            showDetailModal('消费者组详情', detailHtml);
+        }
+    } catch (error) {
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 查看消费者组统计
+async function viewGroupStats(groupId) {
+    try {
+        const response = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/stats`);
+        const data = await response.json();
+
+        if (data.success) {
+            const stats = data.data;
+            let statsHtml = `
+                <div class="p-3">
+                    <h4 class="mb-4"><i class="bi bi-bar-chart me-2"></i>统计信息 - ${escapeHtml(groupId)}</h4>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">状态</small>
+                                <div class="mt-1"><span class="badge badge-${getStateColor(stats.state)}">${stats.state}</span></div>
+                            </div>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">消息总量</small>
+                                <div class="mt-1 fw-bold fs-5">${formatNumber(stats.totalMessages)}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">已提交总量</small>
+                                <div class="mt-1 fw-bold fs-5">${formatNumber(stats.totalCommitted)}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">积压总量</small>
+                                <div class="mt-1 fw-bold fs-5 ${stats.totalLag > 0 ? 'text-danger' : 'text-success'}">${formatNumber(stats.totalLag)}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">Topic数量</small>
+                                <div class="mt-1 fw-bold">${stats.topicCount}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">分区数量</small>
+                                <div class="mt-1 fw-bold">${stats.partitionCount}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <div class="p-3 bg-light rounded">
+                                <small class="text-muted">成员数量</small>
+                                <div class="mt-1 fw-bold">${stats.memberCount}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            showDetailModal('消费者组统计', statsHtml);
+        }
+    } catch (error) {
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+function formatNumber(num) {
+    if (num === undefined || num === null) return '-';
+    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+// 消费消息
+async function consumeMessages() {
+    const topic = document.getElementById('consumeTopic').value.trim();
+    const maxMessages = parseInt(document.getElementById('maxMessages').value) || 100;
+    const timeoutMs = parseInt(document.getElementById('timeoutMs').value) || 5000;
+
+    if (!topic) {
+        showToast('请输入Topic名称', 'error');
+        return;
+    }
+
+    try {
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/consume`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                topic: topic,
+                maxMessages: maxMessages,
+                timeoutMs: timeoutMs
+            })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            const tbody = document.querySelector('#messagesTable tbody');
+            tbody.innerHTML = '';
+
+            if (!data.data || data.data.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="text-center py-5">
+                            <div class="empty-state">
+                                <i class="bi bi-inbox"></i>
+                                <h5>暂无消息</h5>
+                                <p class="text-muted">该Topic下没有消息或消费超时</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            } else {
+                data.data.forEach(msg => {
+                    const row = tbody.insertRow();
+                    row.innerHTML = `
+                        <td>${msg.partition}</td>
+                        <td><span class="broker-id">${msg.offset}</span></td>
+                        <td><code>${escapeHtml(msg.key || '-')}</code></td>
+                        <td><span class="message-value" title="${escapeHtml(msg.value)}">${escapeHtml(truncateString(msg.value, 100))}</span></td>
+                        <td>${msg.timestamp}</td>
+                        <td><code class="small">${JSON.stringify(msg.headers || {})}</code></td>
+                    `;
+                });
+            }
+
+            showToast(`成功消费 ${data.data.length} 条消息`, 'success');
+        } else {
+            showToast('消费失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+function escapeHtml(str) {
+    if (!str) return '';
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+}
+
+function truncateString(str, maxLength) {
+    if (!str) return '-';
+    return str.length > maxLength ? str.substring(0, maxLength) + '...' : str;
+}
+
+// 发送消息
+async function produceMessage() {
+    const topic = document.getElementById('produceTopic').value.trim();
+    const key = document.getElementById('produceKey').value.trim();
+    const value = document.getElementById('produceValue').value;
+    const compressionType = document.getElementById('compressionType').value;
+
+    if (!topic) {
+        showToast('请输入Topic名称', 'error');
+        return;
+    }
+
+    if (!value) {
+        showToast('请输入消息内容', 'error');
+        return;
+    }
+
+    try {
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/produce`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                topic: topic,
+                key: key || null,
+                value: value,
+                compressionType: compressionType || null
+            })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            showToast(`消息发送成功! Partition: ${data.data.partition}, Offset: ${data.data.offset}`, 'success');
+            document.getElementById('produceValue').value = '';
+        } else {
+            showToast('发送失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 加载报表
+async function loadReports() {
+    try {
+        showLoading();
+        const groupsResponse = await fetch(`${API_BASE}/${currentCluster}/consumer-groups`);
+        const groupsData = await groupsResponse.json();
+
+        if (groupsData.success) {
+            if (!groupsData.data || groupsData.data.length === 0) {
+                document.getElementById('reportsContent').innerHTML = `
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="empty-state">
+                                <i class="bi bi-graph-up"></i>
+                                <h5>暂无报表数据</h5>
+                                <p class="text-muted">当前集群没有消费者组</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                hideLoading();
+                return;
+            }
+
+            let reportHtml = '<div class="row">';
+
+            for (const group of groupsData.data) {
+                try {
+                    const statsResponse = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(group.groupId)}/stats`);
+                    const statsData = await statsResponse.json();
+
+                    if (statsData.success) {
+                        const stats = statsData.data;
+                        reportHtml += `
+                            <div class="col-lg-6 mb-4">
+                                <div class="report-card">
+                                    <h5>
+                                        <i class="bi bi-people me-2"></i>${escapeHtml(stats.groupId)}
+                                        <span class="badge badge-${getStateColor(stats.state)} ms-2">${stats.state}</span>
+                                    </h5>
+                                    <div class="report-stat">
+                                        <span class="report-stat-label"><i class="bi bi-chat-left-text me-1"></i>消息总量</span>
+                                        <span class="report-stat-value">${formatNumber(stats.totalMessages)}</span>
+                                    </div>
+                                    <div class="report-stat">
+                                        <span class="report-stat-label"><i class="bi bi-check-circle me-1"></i>已提交总量</span>
+                                        <span class="report-stat-value">${formatNumber(stats.totalCommitted)}</span>
+                                    </div>
+                                    <div class="report-stat">
+                                        <span class="report-stat-label"><i class="bi bi-hourglass-split me-1"></i>积压量</span>
+                                        <span class="${stats.totalLag > 0 ? 'lag-warning' : 'lag-ok'}">${formatNumber(stats.totalLag)}</span>
+                                    </div>
+                                    <div class="report-stat">
+                                        <span class="report-stat-label"><i class="bi bi-collection me-1"></i>Topics</span>
+                                        <span class="report-stat-value">${stats.topicCount}</span>
+                                    </div>
+                                    <div class="report-stat">
+                                        <span class="report-stat-label"><i class="bi bi-distribute-vertical me-1"></i>Partitions</span>
+                                        <span class="report-stat-value">${stats.partitionCount}</span>
+                                    </div>
+                                    <div class="report-stat">
+                                        <span class="report-stat-label"><i class="bi bi-person-check me-1"></i>成员数量</span>
+                                        <span class="report-stat-value">${stats.memberCount}</span>
+                                    </div>
+                                </div>
+                            </div>
+                        `;
+                    }
+                } catch (error) {
+                    console.warn('获取报表失败:', group.groupId);
+                }
+            }
+
+            reportHtml += '</div>';
+            document.getElementById('reportsContent').innerHTML = reportHtml;
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('加载报表失败: ' + error.message, 'error');
+    }
+}
+
+// 显示/隐藏加载状态
+function showLoading() {
+    const existing = document.getElementById('loadingOverlay');
+    if (existing) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'loadingOverlay';
+    overlay.className = 'spinner-overlay';
+    overlay.innerHTML = '<div class="spinner"></div>';
+    document.body.appendChild(overlay);
+}
+
+function hideLoading() {
+    const overlay = document.getElementById('loadingOverlay');
+    if (overlay) overlay.remove();
+}
+
+// 检查是否有启用的集群
+function hasEnabledClusters() {
+    return allClustersCache.some(c => c.enabled);
+}
+
+// 所有集群已停用的空状态显示
+function showNoEnabledClusters(tbodySelector, colspan) {
+    const tbody = document.querySelector(tbodySelector);
+    if (tbody) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="${colspan}" class="text-center py-5">
+                    <div class="empty-state">
+                        <i class="bi bi-power"></i>
+                        <h5>没有可用的集群</h5>
+                        <p class="text-muted">所有集群已处于停用状态，请在"集群配置"中启用</p>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }
+}
+
+// Toast通知
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toastContainer');
+    const toast = document.createElement('div');
+    toast.className = 'toast show';
+    toast.innerHTML = `
+        <div class="toast-body p-3">
+            <div class="d-flex align-items-center">
+                <i class="bi bi-${type === 'success' ? 'check-circle-fill text-success' : type === 'error' ? 'exclamation-circle-fill text-danger' : 'info-circle-fill text-primary'} me-2"></i>
+                <span>${message}</span>
+            </div>
+        </div>
+    `;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+        toast.classList.remove('show');
+        setTimeout(() => toast.remove(), 300);
+    }, 3000);
+}
+
+// 登出
+async function logout() {
+    try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (e) {
+        // ignore
+    }
+    window.location.href = '/login';
+}
+
+// 加载当前用户信息
+async function loadCurrentUser() {
+    try {
+        const response = await fetch('/api/auth/user');
+        const data = await response.json();
+        if (data.success && data.data) {
+            document.getElementById('currentUserDisplay').textContent = data.data.nickname || data.data.username;
+        }
+    } catch (e) {
+        // ignore
+    }
+}
+
+// 页面加载完成后初始化
+document.addEventListener('DOMContentLoaded', function() {
+    loadCurrentUser();
+    // 先加载集群配置，再加载其他数据
+    loadClusterConfigs().then(() => {
+        loadBrokers();
+    }).catch(() => {
+        loadBrokers();
+    });
+});
+
+// ==================== 集群配置管理 ====================
+
+// 当前编辑的集群ID（null表示新增模式）
+let editingClusterId = null;
+// 所有集群数据的缓存
+let allClustersCache = [];
+
+// 加载集群配置列表（包括已停用的）
+async function loadClusterConfigs() {
+    try {
+        showLoading();
+        // 使用 GET /api/clusters 获取所有集群（包括停用的）
+        const response = await fetch('/api/clusters');
+        const data = await response.json();
+
+        if (data.success) {
+            allClustersCache = data.data; // 缓存所有集群数据
+            const tbody = document.querySelector('#clusterConfigTable tbody');
+            tbody.innerHTML = '';
+
+            if (!data.data || data.data.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="7" class="text-center py-5">
+                            <div class="empty-state">
+                                <i class="bi bi-server"></i>
+                                <h5>暂无集群配置</h5>
+                                <p class="text-muted">点击"添加集群"按钮添加新的集群</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+                // 恢复默认集群选项
+                updateClusterSelector([]);
+                hideLoading();
+                return;
+            }
+
+            data.data.forEach(cluster => {
+                const row = tbody.insertRow();
+                // 停用的集群行添加灰色样式
+                if (!cluster.enabled) {
+                    row.style.opacity = '0.5';
+                }
+                row.innerHTML = `
+                    <td>${cluster.id}</td>
+                    <td>
+                        <strong>${escapeHtml(cluster.clusterName)}</strong>
+                        ${!cluster.enabled ? '<span class="badge badge-secondary ms-2">已停用</span>' : ''}
+                    </td>
+                    <td><code>${escapeHtml(cluster.bootstrapServers)}</code></td>
+                    <td><span class="badge badge-info">${escapeHtml(cluster.securityProtocol)}</span></td>
+                    <td><span class="badge badge-${cluster.enabled ? 'success' : 'danger'}">${cluster.enabled ? '启用' : '停用'}</span></td>
+                    <td>${escapeHtml(cluster.remark) || '-'}</td>
+                    <td>
+                        <div class="action-buttons">
+                            <button class="btn-info-action" onclick="editCluster(${cluster.id})" title="编辑">
+                                <i class="bi bi-pencil"></i>
+                            </button>
+                            <button class="${cluster.enabled ? 'btn-warning-action' : 'btn-info-action'}" onclick="toggleCluster(${cluster.id}, ${!cluster.enabled})" title="${cluster.enabled ? '停用' : '启用'}">
+                                <i class="bi bi-power"></i>
+                            </button>
+                            <button class="btn-danger-action" onclick="deleteCluster(${cluster.id}, '${escapeHtml(cluster.clusterName)}')" title="删除">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </div>
+                    </td>
+                `;
+            });
+
+            updateClusterSelector(data.data);
+        } else {
+            showToast('加载失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 更新集群选择器（只显示启用的集群到侧边栏）
+function updateClusterSelector(clusters) {
+    const select = document.getElementById('clusterSelect');
+    const currentValue = select.value;
+    select.innerHTML = '';
+
+    if (!clusters || clusters.length === 0) {
+        const option = document.createElement('option');
+        option.value = 'default';
+        option.textContent = '默认集群';
+        select.appendChild(option);
+        return;
+    }
+
+    // 只在侧边栏显示启用的集群
+    const enabledClusters = clusters.filter(c => c.enabled);
+    if (enabledClusters.length === 0) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = '无可用集群';
+        option.disabled = true;
+        select.appendChild(option);
+        return;
+    }
+
+    enabledClusters.forEach(cluster => {
+        const option = document.createElement('option');
+        option.value = cluster.clusterName;
+        option.textContent = `${cluster.clusterName} (${cluster.bootstrapServers})`;
+        select.appendChild(option);
+    });
+
+    // 恢复之前选中的值
+    if (currentValue && enabledClusters.some(c => c.clusterName === currentValue)) {
+        select.value = currentValue;
+    } else {
+        select.value = enabledClusters[0].clusterName;
+        currentCluster = enabledClusters[0].clusterName;
+    }
+
+    select.onchange = function() {
+        currentCluster = this.value;
+        const activeSection = document.querySelector('.section.active');
+        if (activeSection) {
+            const sectionId = activeSection.id;
+            const section = sectionId.replace('-section', '');
+            if (section === 'cluster') loadBrokers();
+            else if (section === 'topics') loadTopics();
+            else if (section === 'consumers') loadConsumerGroups();
+        }
+    };
+}
+
+// 设置模态框为新增模式
+function setupAddMode() {
+    editingClusterId = null;
+    document.getElementById('editClusterId').value = '';
+    document.getElementById('clusterModalTitle').innerHTML = '<i class="bi bi-plus-circle me-2"></i>添加Kafka集群';
+    document.getElementById('clusterSaveBtn').innerHTML = '<i class="bi bi-check-lg me-1"></i> 保存';
+    document.getElementById('clusterForm').reset();
+    document.getElementById('securityProtocol').value = 'PLAINTEXT';
+    document.getElementById('enabled').checked = true;
+    toggleSecurityFields();
+}
+
+// 设置模态框为编辑模式
+function setupEditMode(cluster) {
+    editingClusterId = cluster.id;
+    document.getElementById('editClusterId').value = cluster.id;
+    document.getElementById('clusterModalTitle').innerHTML = '<i class="bi bi-pencil-square me-2"></i>编辑集群 - ' + escapeHtml(cluster.clusterName);
+    document.getElementById('clusterSaveBtn').innerHTML = '<i class="bi bi-check-lg me-1"></i> 更新';
+
+    // 填充表单数据
+    document.getElementById('clusterName').value = cluster.clusterName || '';
+    document.getElementById('bootstrapServers').value = cluster.bootstrapServers || '';
+    document.getElementById('securityProtocol').value = cluster.securityProtocol || 'PLAINTEXT';
+    document.getElementById('saslMechanism').value = cluster.saslMechanism || 'PLAIN';
+    document.getElementById('saslJaasConfig').value = cluster.saslJaasConfig || '';
+    document.getElementById('sslTruststoreLocation').value = cluster.sslTruststoreLocation || '';
+    document.getElementById('sslTruststorePassword').value = cluster.sslTruststorePassword || '';
+    document.getElementById('sslKeystoreLocation').value = cluster.sslKeystoreLocation || '';
+    document.getElementById('sslKeystorePassword').value = cluster.sslKeystorePassword || '';
+    document.getElementById('sslKeyPassword').value = cluster.sslKeyPassword || '';
+    document.getElementById('enabled').checked = cluster.enabled !== undefined ? cluster.enabled : true;
+    document.getElementById('remark').value = cluster.remark || '';
+
+    toggleSecurityFields();
+}
+
+// 统一保存函数（处理新增和编辑）
+async function saveCluster() {
+    const clusterName = document.getElementById('clusterName').value.trim();
+    const bootstrapServers = document.getElementById('bootstrapServers').value.trim();
+
+    if (!clusterName || !bootstrapServers) {
+        showToast('请填写必填项（集群名称和Broker地址）', 'error');
+        return;
+    }
+
+    const clusterData = {
+        clusterName: clusterName,
+        bootstrapServers: bootstrapServers,
+        securityProtocol: document.getElementById('securityProtocol').value,
+        saslMechanism: document.getElementById('saslMechanism').value,
+        saslJaasConfig: document.getElementById('saslJaasConfig').value.trim() || null,
+        sslTruststoreLocation: document.getElementById('sslTruststoreLocation').value.trim() || null,
+        sslTruststorePassword: document.getElementById('sslTruststorePassword').value || null,
+        sslKeystoreLocation: document.getElementById('sslKeystoreLocation').value.trim() || null,
+        sslKeystorePassword: document.getElementById('sslKeystorePassword').value || null,
+        sslKeyPassword: document.getElementById('sslKeyPassword').value || null,
+        enabled: document.getElementById('enabled').checked,
+        remark: document.getElementById('remark').value.trim() || null
+    };
+
+    try {
+        showLoading();
+
+        let response;
+        if (editingClusterId) {
+            // 编辑模式 - 使用 PUT
+            response = await fetch(`/api/clusters/${editingClusterId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(clusterData)
+            });
+        } else {
+            // 新增模式 - 使用 POST
+            response = await fetch('/api/clusters', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(clusterData)
+            });
+        }
+
+        const data = await response.json();
+
+        if (data.success) {
+            showToast(editingClusterId ? '集群更新成功' : '集群添加成功', 'success');
+            bootstrap.Modal.getInstance(document.getElementById('addClusterModal')).hide();
+            resetClusterForm();
+            loadClusterConfigs();
+        } else {
+            showToast('操作失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 重置集群表单
+function resetClusterForm() {
+    editingClusterId = null;
+    document.getElementById('clusterForm').reset();
+    document.getElementById('securityProtocol').value = 'PLAINTEXT';
+    document.getElementById('enabled').checked = true;
+    toggleSecurityFields();
+}
+
+// 编辑集群 - 加载数据到模态框
+function editCluster(id) {
+    // 从缓存中查找集群数据
+    const cluster = allClustersCache.find(c => c.id === id);
+    if (!cluster) {
+        showToast('未找到集群数据', 'error');
+        return;
+    }
+
+    setupEditMode(cluster);
+    const modal = new bootstrap.Modal(document.getElementById('addClusterModal'));
+    modal.show();
+}
+
+// 停用/启用集群（下线集群时使用，不删除数据）
+async function toggleCluster(id, enabled) {
+    const action = enabled ? '启用' : '停用';
+    if (!enabled && !confirm(`确定要停用此集群吗？\n\n停用后，该集群将不再在侧边栏显示，但配置数据会保留。`)) {
+        return;
+    }
+
+    try {
+        const response = await fetch(`/api/clusters/${id}/toggle`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ enabled: enabled })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            showToast(`集群已${action}`, 'success');
+            loadClusterConfigs();
+        } else {
+            showToast('操作失败: ' + data.error, 'error');
+        }
+    } catch (error) {
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 删除集群（物理删除）
+async function deleteCluster(id, clusterName) {
+    if (!confirm(`确定要删除集群"${clusterName}"吗？\n\n此操作不可恢复，将从数据库中删除所有配置信息！`)) {
+        return;
+    }
+
+    try {
+        showLoading();
+        const response = await fetch(`/api/clusters/${id}`, {
+            method: 'DELETE'
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            showToast(`集群"${clusterName}"已删除`, 'success');
+            loadClusterConfigs();
+        } else {
+            showToast('删除失败: ' + data.error, 'error');
+        }
+        hideLoading();
+    } catch (error) {
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 切换安全配置字段显示
+function toggleSecurityFields() {
+    const protocol = document.getElementById('securityProtocol').value;
+    const saslConfig = document.getElementById('saslConfig');
+    const sslConfig = document.getElementById('sslConfig');
+
+    saslConfig.style.display = (protocol === 'SASL_PLAINTEXT' || protocol === 'SASL_SSL') ? 'block' : 'none';
+    sslConfig.style.display = (protocol === 'SSL' || protocol === 'SASL_SSL') ? 'block' : 'none';
+}
