@@ -38,105 +38,194 @@ public class KafkaClusterManager {
     
     /**
      * 获取集群节点列表（含在线状态、控制器标识）
-     * 通过 describeCluster + Topic分区副本信息 发现全部节点，包括离线节点
+     * 优先从 MySQL 读取节点信息，结合实时探测更新状态
      */
     public List<BrokerInfo> getBrokers(String clusterName) throws ExecutionException, InterruptedException {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
         DescribeClusterResult result = adminClient.describeCluster();
 
-        // 1. 集群元数据中的节点（通常是在线 + 刚离线的）
-        Collection<Node> clusterNodes = result.nodes().get();
+        // 1. 获取集群元数据：控制器 + 节点列表
         Node controllerNode = result.controller().get();
         int controllerId = (controllerNode != null) ? controllerNode.id() : -1;
+        Collection<Node> clusterNodes = result.nodes().get();
 
-        // 2. 从 Topic 分区副本中收集所有 Broker ID（包括离线节点的副本）
-        Set<Integer> allBrokerIds = new LinkedHashSet<>();
-        Map<Integer, NodeInfo> nodeDetails = new LinkedHashMap<>();
-
-        // 先录入集群元数据节点
-        for (Node node : clusterNodes) {
-            allBrokerIds.add(node.id());
-            nodeDetails.put(node.id(), new NodeInfo(node.host(), node.port(), node.rack()));
+        // 2. 从数据库加载已知节点
+        List<BrokerNode> dbNodes = brokerNodeRepository.findByClusterName(clusterName);
+        Map<Integer, BrokerNode> dbNodeMap = new LinkedHashMap<>();
+        for (BrokerNode dbn : dbNodes) {
+            dbNodeMap.put(dbn.getBrokerId(), dbn);
         }
 
-        // 从 Topic 分区信息中收集更多 Broker ID
-        // 限制拉取数量避免海量 Topic 导致超时
-        try {
-            List<String> allTopics = new ArrayList<>(adminClient.listTopics(
-                    new ListTopicsOptions().listInternal(true))
-                    .names().get(3, TimeUnit.SECONDS));
-            int limit = Math.min(allTopics.size(), 20);
-            if (limit > 0) {
-                DescribeTopicsResult topicsResult = adminClient.describeTopics(
-                        allTopics.subList(0, limit),
-                        new DescribeTopicsOptions().timeoutMs(8000));
-                @SuppressWarnings("deprecation")
-                Map<String, KafkaFuture<TopicDescription>> futureMap = topicsResult.topicNameValues();
-                for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : futureMap.entrySet()) {
-                    try {
-                        TopicDescription td = entry.getValue().get(5, TimeUnit.SECONDS);
-                        for (TopicPartitionInfo partition : td.partitions()) {
-                            for (Node replica : partition.replicas()) {
-                                allBrokerIds.add(replica.id());
-                                nodeDetails.putIfAbsent(replica.id(),
-                                        new NodeInfo(replica.host(), replica.port(), replica.rack()));
-                            }
-                        }
-                    } catch (TimeoutException e) {
-                        log.debug("Topic {} 描述超时，跳过: {}", entry.getKey(), e.getMessage());
-                    }
+        // 3. 从 Kafka 发现新节点（集群元数据 + Topic 副本）
+        Set<Integer> kafkaBrokerIds = discoverBrokerIdsFromKafka(adminClient, clusterNodes);
+
+        // 4. 合并：数据库节点 + Kafka 新发现的节点
+        Set<Integer> allIds = new LinkedHashSet<>();
+        allIds.addAll(dbNodeMap.keySet());
+        allIds.addAll(kafkaBrokerIds);
+
+        // 5. 探测在线状态并构建结果
+        List<BrokerInfo> brokers = new ArrayList<>();
+        List<BrokerNode> toSave = new ArrayList<>();
+
+        for (Integer brokerId : allIds) {
+            boolean online = checkBrokerOnline(adminClient, brokerId);
+            BrokerNode dbNode = dbNodeMap.get(brokerId);
+
+            // 在线且数据库有记录 → 用 Kafka 返回的最新 host/port
+            // 离线 → 保留数据库中的 host/port
+            // 新节点（数据库无记录）→ 用 Kafka 集群元数据中的信息
+            String host;
+            int port;
+            String rack;
+
+            if (online && kafkaBrokerIds.contains(brokerId)) {
+                // 在线：从 Kafka 集群元数据取最新的 host/port
+                Node kafkaNode = findNodeById(clusterNodes, brokerId);
+                if (kafkaNode != null) {
+                    host = kafkaNode.host();
+                    port = kafkaNode.port();
+                    rack = kafkaNode.rack();
+                } else if (dbNode != null) {
+                    host = dbNode.getHost();
+                    port = dbNode.getPort();
+                    rack = dbNode.getRack();
+                } else {
+                    host = "unknown";
+                    port = -1;
+                    rack = null;
+                }
+            } else if (dbNode != null) {
+                // 离线且数据库有记录：保留之前的 host/port
+                host = dbNode.getHost();
+                port = dbNode.getPort();
+                rack = dbNode.getRack();
+            } else {
+                // 新节点且离线：尝试从 Kafka 集群元数据获取
+                Node kafkaNode = findNodeById(clusterNodes, brokerId);
+                if (kafkaNode != null) {
+                    host = kafkaNode.host();
+                    port = kafkaNode.port();
+                    rack = kafkaNode.rack();
+                } else {
+                    host = "unknown";
+                    port = -1;
+                    rack = null;
                 }
             }
-        } catch (Exception e) {
-            log.warn("从 Topic 分区中收集 Broker 信息时出错: {}", e.getMessage());
-        }
 
-        // 3. 构建完整节点列表（逐步探测在线状态）
-        List<BrokerInfo> brokers = new ArrayList<>();
-        for (Integer brokerId : allBrokerIds) {
-            NodeInfo detail = nodeDetails.get(brokerId);
-            boolean online = checkBrokerOnline(adminClient, brokerId);
             brokers.add(BrokerInfo.builder()
                     .id(brokerId)
-                    .host(detail != null ? detail.host : "unknown")
-                    .port(detail != null ? detail.port : -1)
-                    .rack(detail != null ? detail.rack : null)
+                    .host(host)
+                    .port(port)
+                    .rack(rack)
                     .status(online ? "online" : "offline")
                     .controller(brokerId == controllerId)
                     .build());
+
+            // 构建待保存的记录
+            toSave.add(buildNodeToSave(clusterName, brokerId, host, port, rack,
+                    online ? "online" : "offline", brokerId == controllerId, dbNode));
         }
 
-        // 4. 持久化节点信息到 MySQL
-        persistBrokerNodes(clusterName, brokers, controllerId);
+        // 6. 批量持久化（在线全部更新，离线只更新状态）
+        persistBrokerNodes(clusterName, toSave);
 
         return brokers;
     }
 
     /**
-     * 节点信息内部类（用于临时存储 host/port/rack）
+     * 从 Kafka 集群发现所有 Broker ID（集群元数据 + Topic 副本）
      */
-    private record NodeInfo(String host, int port, String rack) {}
+    private Set<Integer> discoverBrokerIdsFromKafka(
+            AdminClient adminClient, Collection<Node> clusterNodes) {
+        Set<Integer> ids = new LinkedHashSet<>();
+        for (Node node : clusterNodes) {
+            ids.add(node.id());
+        }
+        try {
+
+            // 从 Topic 分区副本中补充
+            List<String> allTopics = new ArrayList<>(adminClient.listTopics(
+                    new ListTopicsOptions().listInternal(true))
+                    .names().get(3, TimeUnit.SECONDS));
+            int limit = Math.min(allTopics.size(), 20);
+            if (limit > 0) {
+                @SuppressWarnings("deprecation")
+                Map<String, KafkaFuture<TopicDescription>> futureMap = adminClient.describeTopics(
+                        allTopics.subList(0, limit)).topicNameValues();
+                for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : futureMap.entrySet()) {
+                    try {
+                        TopicDescription td = entry.getValue().get(3, TimeUnit.SECONDS);
+                        for (TopicPartitionInfo partition : td.partitions()) {
+                            for (Node replica : partition.replicas()) {
+                                ids.add(replica.id());
+                            }
+                        }
+                    } catch (TimeoutException ignored) {
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("从 Kafka 发现 Broker ID 时出错: {}", e.getMessage());
+        }
+        return ids;
+    }
 
     /**
-     * 将 Broker 节点信息持久化到数据库（upsert）
+     * 从节点集合中查找指定 ID 的节点
      */
-    private void persistBrokerNodes(String clusterName, List<BrokerInfo> brokers, int controllerId) {
-        try {
-            for (BrokerInfo broker : brokers) {
-                BrokerNode node = brokerNodeRepository
-                        .findByClusterNameAndBrokerId(clusterName, broker.getId())
-                        .orElse(BrokerNode.builder()
-                                .clusterName(clusterName)
-                                .brokerId(broker.getId())
-                                .build());
-                node.setHost(broker.getHost());
-                node.setPort(broker.getPort());
-                node.setRack(broker.getRack());
-                node.setStatus(broker.getStatus());
-                node.setIsController(broker.getId() == controllerId);
-                node.setLastCheckTime(java.time.LocalDateTime.now());
-                brokerNodeRepository.save(node);
+    private Node findNodeById(Collection<Node> nodes, int brokerId) {
+        for (Node node : nodes) {
+            if (node.id() == brokerId) {
+                return node;
             }
+        }
+        return null;
+    }
+
+    /**
+     * 构建待保存的 BrokerNode（不在线的只更新状态）
+     */
+    private BrokerNode buildNodeToSave(String clusterName, int brokerId, String host,
+                                        int port, String rack, String status,
+                                        boolean isController, BrokerNode existing) {
+        if (existing != null) {
+            if ("online".equals(status)) {
+                // 在线：更新全部字段
+                existing.setHost(host);
+                existing.setPort(port);
+                existing.setRack(rack);
+                existing.setStatus(status);
+                existing.setIsController(isController);
+                existing.setLastCheckTime(java.time.LocalDateTime.now());
+            } else {
+                // 离线：只更新状态和时间，保留原有 host/port
+                existing.setStatus(status);
+                existing.setIsController(isController);
+                existing.setLastCheckTime(java.time.LocalDateTime.now());
+            }
+            return existing;
+        } else {
+            return BrokerNode.builder()
+                    .clusterName(clusterName)
+                    .brokerId(brokerId)
+                    .host(host)
+                    .port(port)
+                    .rack(rack)
+                    .status(status)
+                    .isController(isController)
+                    .lastCheckTime(java.time.LocalDateTime.now())
+                    .build();
+        }
+    }
+
+    /**
+     * 批量持久化节点信息
+     */
+    private void persistBrokerNodes(String clusterName, List<BrokerNode> nodes) {
+        try {
+            brokerNodeRepository.saveAll(nodes);
         } catch (Exception e) {
             log.warn("持久化 Broker 节点信息时出错: {}", e.getMessage());
         }
