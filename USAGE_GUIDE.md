@@ -78,43 +78,29 @@
 
 ## 功能使用说明
 
-### 1. 集群管理
+### 1. 集群节点管理
 
 #### 查看Broker列表
-1. 点击左侧菜单"集群管理"
-2. 页面自动显示所有Broker节点信息
+1. 点击左侧菜单"集群节点"
+2. 页面自动显示所有Broker节点信息（含离线节点）
 3. 点击"刷新"按钮更新数据
 
 **显示信息**:
-- Broker ID
-- Host地址
-- Port端口
-- Rack机架（如果有）
+- Broker ID、Host、Port、Rack
+- **在线/离线状态**（绿色在线 / 红色离线徽章）
+- **统计卡片**: 节点总数、在线数、离线数
+- 离线节点行半透明显示
 
-#### 更新Broker配置
-目前通过API进行:
-```bash
-curl -X POST http://localhost:8080/api/kafka/default/brokers/1/config \
-  -H "Content-Type: application/json" \
-  -d '{"log.retention.hours": "168"}'
-```
+> 节点信息自动持久化到 MySQL `broker_node` 表，离线节点保留上次记录的 Host/Port。
 
 ### 2. Topic管理
 
 #### 查看Topic列表
 1. 点击"Topic管理"
-2. 查看所有Topic及其分区数、副本数
-3. 点击"详情"查看完整信息
+2. 查看所有 Topic（分区数、副本因子、内部标识）
+3. 点击"详情"查看完整分区信息
 
-#### 创建Topic
-
-**单个创建**:
-1. 点击"创建Topic"按钮
-2. 填写信息:
-   - Topic名称（必填）
-   - 分区数（默认1）
-   - 副本数（默认1）
-3. 点击"创建"
+> Topic 列表自动持久化到 MySQL `topic_record` 表。Kafka 离线时自动回退到数据库缓存。
 
 **批量创建** (通过API):
 ```bash
@@ -192,7 +178,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/my-topic/partitions 
 
 #### 消费消息
 1. 点击"消息浏览"
-2. 输入Topic名称
+2. **从下拉框选择 Topic**（数据来源于 MySQL `topic_record` 表）
 3. 设置参数:
    - 最大消息数（默认100）
    - 超时时间ms（默认5000）
@@ -224,7 +210,7 @@ curl -X POST http://localhost:8080/api/kafka/default/consume/from-offset \
 #### 发送单条消息
 1. 点击"消息生产"
 2. 填写信息:
-   - Topic（必填）
+   - **Topic（从下拉框选择）**，来源于 MySQL
    - Key（可选）
    - Value（必填）
    - 压缩类型（可选）
@@ -491,6 +477,15 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 4. 提交Issue到项目仓库
 
 ## 更新日志
+
+### v1.1.0 (2026-05-22)
+- ✅ 节点状态实时探测（在线/离线标识）
+- ✅ 节点信息持久化到 MySQL（broker_node 表）
+- ✅ Topic 信息持久化到 MySQL（topic_record 表）
+- ✅ 消息浏览/生产 Topic 改为下拉框选择
+- ✅ AdminClient 全局超时配置（防止离线节点卡死）
+- ✅ Session 改用 JDBC 存储（替代 Redis）
+- ✅ 消息服务优先从数据库读取集群配置
 
 ### v1.0.0 (2026-05-19)
 - ✅ 初始版本发布

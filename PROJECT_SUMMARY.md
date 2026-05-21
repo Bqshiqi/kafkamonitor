@@ -6,121 +6,73 @@ Kafka Monitor是一个功能完整的Kafka集群监控和管理系统，基于Sp
 
 ## 已完成的功能清单
 
-### ✅ 1. 集群管理
+### ✅ 1. 集群节点管理
 - [x] 查看集群节点列表（Brokers）
-  - Broker ID、Host、Port、Rack信息展示
+  - Broker ID、Host、Port、Rack 信息展示
+  - **在线/离线状态实时探测（绿色/红色徽章）**
+  - **节点总数/在线数/离线数统计卡片**
   - 实时刷新功能
 - [x] 动态配置Broker参数
-  - 支持更新Broker配置项
-  - 增量配置修改
+- [x] **节点信息持久化到 MySQL（broker_node 表）**
+  - 在线节点全量更新，离线节点只更新状态
+  - cluster_name 字段关联集群
+- [x] **离线节点容错：AdminClient 全局超时配置**
 
 ### ✅ 2. Topic管理
-- [x] 查看所有Topic列表
-  - 区分内部Topic和用户Topic
-  - 显示分区数和副本数
-- [x] 创建Topic（支持单个和批量）
-  - 自定义分区数
-  - 自定义副本数
-  - 可选配置参数
-- [x] 删除Topic
-  - 安全确认机制
-- [x] 查看Topic详细信息
-  - 分区详情（Leader、Replicas、ISR）
-  - Offset信息（Earliest、Latest）
-  - Topic配置参数
+- [x] 查看 Topic 列表（分区数、副本因子）
+- [x] 创建 Topic（支持单个和批量）
+- [x] 删除 Topic
+- [x] 查看 Topic 详细信息（分区详情、offset、配置）
 - [x] 增加分区数量
-  - 动态扩展分区
+- [x] **Topic 信息持久化到 MySQL（topic_record 表）**
+  - 批量获取分区/副本信息，消除前端 N+1 请求
+  - Kafka 离线时自动回退到 MySQL 缓存
+- [x] **消息浏览/生产中 Topic 输入改为下拉框（从 MySQL 读取）**
 
 ### ✅ 3. 消费者组管理
-- [x] 查看所有消费者组
-  - Group ID
-  - 状态（Stable、Empty、Rebalancing等）
-  - 成员数量
-- [x] 查看消费者组详情
-  - 组成员信息（Member ID、Client ID、Host）
-  - 分区分配情况
-  - 消费协议
-- [x] 消费者组统计
-  - 消息总量（Log End Offset总和）
-  - 提交总量（Current Offset总和）
-  - 积压量（Lag = Log End - Current）
-  - Topic数量
-  - 分区数量
-  - 成员数量
+- [x] 查看所有消费者组及状态
+- [x] 查看消费者组详情（成员、分配）
+- [x] 消费者组统计（消息总量、提交总量、积压量 Lag）
 
 ### ✅ 4. 消息浏览
-- [x] 消费者客户端功能
-  - 按Group消费指定Topic
-  - 可配置最大消息数（size）
-  - 可配置超时时间（timeout）
-- [x] 从指定Offset消费
-  - 指定Topic、Partition、Offset
-- [x] 表格形式展示消息
-  - Partition
-  - Offset
-  - Key
-  - Value（支持截断显示）
-  - Timestamp
-  - Headers（JSON格式）
+- [x] **Topic 下拉框选择**（从数据库读取）
+- [x] 按 Group 消费，可配置数量和超时
+- [x] 从指定 Offset 消费
+- [x] 表格展示：Partition / Offset / Key / Value / Timestamp / Headers
 
 ### ✅ 5. 消息生产
-- [x] 模拟生产者发送消息
-  - 单条消息发送
-  - 批量消息发送
-- [x] 自定义消息属性
-  - Topic
-  - Key（可选）
-  - Value
-  - Headers
-  - Partition（可选）
-- [x] 压缩算法支持
-  - GZIP
-  - LZ4
-  - Snappy
-  - ZSTD
-  - None（无压缩）
+- [x] **Topic 下拉框选择**（从数据库读取）
+- [x] 单条/批量发送，自定义 Headers、Partition
+- [x] 压缩算法：GZIP / LZ4 / Snappy / ZSTD
+- [x] **消息服务优先从数据库读取集群配置**
 
 ### ✅ 6. Offset巡检报表
-- [x] 消费者组统计面板
-  - 卡片式展示
-  - 关键指标突出显示
-  - 积压量颜色标识（红色警告）
-- [x] 实时数据更新
-- [x] 多维度统计信息
+- [x] 消费者组统计面板，积压量红色警告
 
-### ✅ 7. 多协议认证支持
-- [x] PLAINTEXT（无加密）
-- [x] SSL/TLS（加密传输）
-- [x] SASL_PLAINTEXT
-  - PLAIN机制
-  - SCRAM-SHA-256
-  - SCRAM-SHA-512
-- [x] SASL_SSL（加密+SASL）
-- [x] Kerberos（GSSAPI）
-- [x] OAuthBearer
+### ✅ 7. 集群配置管理（数据库持久化）
+- [x] Web UI 添加/编辑/启用/禁用/删除集群
+- [x] 支持 PLAINTEXT / SSL / SASL / Kerberos
+- [x] 配置优先从 MySQL 读取，配置文件兜底
 
-### ✅ 8. 压缩/解压缩支持
-Kafka客户端自动处理压缩和解压缩：
-- [x] GZIP
-- [x] LZ4
-- [x] Snappy
-- [x] ZSTD
-- [x] None
+### ✅ 8. 用户认证
+- [x] 登录/注销（BCrypt 密码加密）
+- [x] Session JDBC 存储（替代 Redis）
 
 ## 技术架构
 
 ### 后端技术栈
 - **框架**: Spring Boot 4.0.6
 - **语言**: Java 17
-- **Kafka Client**: Apache Kafka Clients (内置于spring-boot-starter-kafka)
+- **数据库**: MySQL 8 + Flyway + Spring Data JPA
+- **Session**: Spring Session JDBC
+- **Kafka Client**: Apache Kafka Clients
 - **模板引擎**: Thymeleaf
-- **JSON处理**: Gson
 - **构建工具**: Maven
 - **代码简化**: Lombok
 
 ### 前端技术栈
 - **UI框架**: Bootstrap 5.3.0
-- **JavaScript**: Vanilla JS (原生JavaScript)
+- **JavaScript**: Vanilla JS
 - **图标**: Bootstrap Icons
 - **响应式设计**: 支持移动端和桌面端
 
@@ -129,30 +81,46 @@ Kafka客户端自动处理压缩和解压缩：
 kafkamonitor/
 ├── src/main/java/cn/com/cintel/kafkamonitor/
 │   ├── config/
-│   │   └── KafkaClusterConfig.java          # Kafka集群配置类
+│   │   ├── KafkaClusterConfig.java          # YAML集群配置
+│   │   ├── LoginInterceptor.java            # 登录拦截器
+│   │   └── WebMvcConfig.java                # Web配置
 │   ├── controller/
-│   │   ├── KafkaController.java             # REST API控制器
-│   │   └── PageController.java              # 页面路由控制器
+│   │   ├── AuthController.java              # 认证控制器
+│   │   ├── KafkaClusterController.java      # 集群CRUD控制器
+│   │   ├── KafkaController.java             # Kafka REST API
+│   │   └── PageController.java              # 页面路由
 │   ├── dto/
-│   │   ├── BrokerInfo.java                  # Broker信息DTO
-│   │   ├── TopicInfo.java                   # Topic信息DTO
-│   │   ├── ConsumerGroupInfo.java           # 消费者组信息DTO
-│   │   └── MessageInfo.java                 # 消息信息DTO
+│   │   ├── BrokerInfo.java                  # Broker DTO（含在线状态）
+│   │   ├── TopicInfo.java                   # Topic DTO
+│   │   ├── ConsumerGroupInfo.java           # 消费者组 DTO
+│   │   └── MessageInfo.java                 # 消息 DTO
+│   ├── entity/
+│   │   ├── BrokerNode.java                  # 节点实体（MySQL）
+│   │   ├── KafkaCluster.java                # 集群实体（MySQL）
+│   │   ├── TopicRecord.java                 # Topic实体（MySQL）
+│   │   └── User.java                        # 用户实体
+│   ├── repository/
+│   │   ├── BrokerNodeRepository.java
+│   │   ├── KafkaClusterRepository.java
+│   │   ├── TopicRecordRepository.java
+│   │   └── UserRepository.java
 │   ├── service/
-│   │   ├── KafkaAdminService.java           # Kafka Admin客户端服务
-│   │   ├── KafkaClusterManager.java         # 集群管理核心服务
-│   │   └── KafkaMessageService.java         # 消息收发服务
-│   └── KafkamonitorApplication.java         # Spring Boot主应用
+│   │   ├── KafkaAdminService.java           # AdminClient管理+超时配置
+│   │   ├── KafkaClusterManager.java         # 核心：节点/Topic/消费者组
+│   │   ├── KafkaClusterService.java         # 集群CRUD业务
+│   │   └── KafkaMessageService.java         # 消息收发
+│   └── KafkamonitorApplication.java
 ├── src/main/resources/
-│   ├── templates/
-│   │   └── index.html                       # 主页面（单页应用）
-│   ├── static/
-│   │   └── js/
-│   │       └── app.js                       # 前端JavaScript逻辑
-│   └── application.properties               # 应用配置文件
-├── pom.xml                                  # Maven依赖配置
-├── README.md                                # 项目说明文档
-└── CONFIGURATION.md                         # 配置指南文档
+│   ├── db/migration/
+│   │   ├── V1__Create_kafka_cluster_table.sql
+│   │   ├── V2__Create_user_table.sql
+│   │   ├── V3__Create_spring_session_table.sql
+│   │   ├── V4__Create_broker_node_table.sql
+│   │   └── V5__Create_topic_record_table.sql
+│   ├── templates/ (index.html, login.html)
+│   ├── static/js/app.js
+│   └── application.properties
+└── pom.xml
 ```
 
 ## API接口设计

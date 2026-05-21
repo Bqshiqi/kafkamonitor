@@ -11,58 +11,71 @@ kafkamonitor/
 │   │   │   ├── KafkamonitorApplication.java          # Spring Boot主启动类
 │   │   │   │
 │   │   │   ├── config/                                # 配置类目录
-│   │   │   │   └── KafkaClusterConfig.java           # Kafka集群配置类
+│   │   │   │   ├── KafkaClusterConfig.java           # Kafka集群配置类
+│   │   │   │   ├── LoginInterceptor.java             # 登录拦截器
+│   │   │   │   └── WebMvcConfig.java                 # Web MVC配置
 │   │   │   │
 │   │   │   ├── controller/                            # 控制器目录
-│   │   │   │   ├── KafkaController.java              # REST API控制器
+│   │   │   │   ├── AuthController.java               # 认证控制器（登录/注销）
+│   │   │   │   ├── KafkaClusterController.java       # 集群CRUD控制器
+│   │   │   │   ├── KafkaController.java              # Kafka REST API控制器
 │   │   │   │   └── PageController.java               # 页面路由控制器
 │   │   │   │
 │   │   │   ├── dto/                                   # 数据传输对象目录
-│   │   │   │   ├── BrokerInfo.java                   # Broker信息DTO
+│   │   │   │   ├── BrokerInfo.java                   # Broker DTO（含在线状态）
 │   │   │   │   ├── ConsumerGroupInfo.java            # 消费者组信息DTO
 │   │   │   │   ├── MessageInfo.java                  # 消息信息DTO
 │   │   │   │   └── TopicInfo.java                    # Topic信息DTO
 │   │   │   │
+│   │   │   ├── entity/                                # JPA实体目录
+│   │   │   │   ├── BrokerNode.java                   # 节点信息实体
+│   │   │   │   ├── KafkaCluster.java                 # 集群配置实体
+│   │   │   │   ├── TopicRecord.java                  # Topic信息实体
+│   │   │   │   └── User.java                         # 用户实体
+│   │   │   │
+│   │   │   ├── repository/                            # JPA仓库目录
+│   │   │   │   ├── BrokerNodeRepository.java         # 节点仓库
+│   │   │   │   ├── KafkaClusterRepository.java       # 集群仓库
+│   │   │   │   ├── TopicRecordRepository.java        # Topic仓库
+│   │   │   │   └── UserRepository.java               # 用户仓库
+│   │   │   │
 │   │   │   └── service/                               # 服务层目录
-│   │   │       ├── KafkaAdminService.java            # Kafka Admin客户端服务
-│   │   │       ├── KafkaClusterManager.java          # 集群管理核心服务
+│   │   │       ├── KafkaAdminService.java            # AdminClient管理+超时配置
+│   │   │       ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组
+│   │   │       ├── KafkaClusterService.java          # 集群CRUD业务服务
 │   │   │       └── KafkaMessageService.java          # 消息收发服务
 │   │   │
-│   │   └── resources/                                 # 资源文件目录
-│   │       ├── templates/                             # Thymeleaf模板目录
-│   │       │   └── index.html                        # 主页面（单页应用）
-│   │       │
-│   │       ├── static/                                # 静态资源目录
-│   │       │   └── js/
-│   │       │       └── app.js                        # 前端JavaScript逻辑
-│   │       │
-│   │       └── application.properties                 # 应用配置文件
+│   │   └── resources/
+│   │       ├── db/migration/                          # Flyway迁移脚本
+│   │       │   ├── V1__Create_kafka_cluster_table.sql
+│   │       │   ├── V2__Create_user_table.sql
+│   │       │   ├── V3__Create_spring_session_table.sql
+│   │       │   ├── V4__Create_broker_node_table.sql
+│   │       │   └── V5__Create_topic_record_table.sql
+│   │       ├── templates/
+│   │       │   ├── index.html                        # 主页面（单页应用）
+│   │       │   └── login.html                        # 登录页面
+│   │       ├── static/js/app.js                      # 前端JavaScript
+│   │       └── application.properties                # 应用配置
 │   │
 │   └── test/
 │       └── java/cn/com/cintel/kafkamonitor/
-│           └── KafkamonitorApplicationTests.java     # 测试类
+│           └── KafkamonitorApplicationTests.java
 │
-├── .idea/                                             # IntelliJ IDEA配置
-├── .mvn/                                              # Maven Wrapper
-│   └── wrapper/
-│       └── maven-wrapper.properties
-│
-├── .gitattributes                                     # Git属性配置
-├── .gitignore                                         # Git忽略文件配置
-├── compose.yaml                                       # Docker Compose配置（原始）
-├── docker-compose.yml                                 # Docker Compose配置（完整）
-├── Dockerfile                                         # Docker镜像构建文件
-├── mvnw                                               # Maven Wrapper脚本（Unix）
-├── mvnw.cmd                                           # Maven Wrapper脚本（Windows）
-├── pom.xml                                            # Maven项目配置
-├── start.bat                                          # Windows快速启动脚本
-├── start.sh                                           # Linux/Mac快速启动脚本
-│
-├── README.md                                          # 项目说明文档
-├── CONFIGURATION.md                                   # 配置指南文档
-├── USAGE_GUIDE.md                                     # 使用指南文档
-├── PROJECT_SUMMARY.md                                 # 项目总结文档
-└── STRUCTURE.md                                       # 本文件 - 项目结构说明
+├── .idea/
+├── .mvn/wrapper/
+├── compose.yaml
+├── docker-compose.yml
+├── Dockerfile
+├── mvnw / mvnw.cmd
+├── pom.xml
+├── start.bat / start.sh
+├── README.md
+├── CONFIGURATION.md
+├── CLUSTER_CONFIG_GUIDE.md
+├── USAGE_GUIDE.md
+├── PROJECT_SUMMARY.md
+└── STRUCTURE.md
 ```
 
 ## 核心文件说明
