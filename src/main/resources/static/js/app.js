@@ -42,7 +42,7 @@ async function loadBrokers() {
     try {
         // 检查是否有可用集群
         if (!hasEnabledClusters()) {
-            showNoEnabledClusters('#brokersTable tbody', 6);
+            showNoEnabledClusters('#brokersTable tbody', 5);
             if (document.getElementById('brokerCount')) document.getElementById('brokerCount').textContent = '0';
             if (document.getElementById('brokerOnlineCount')) document.getElementById('brokerOnlineCount').textContent = '0';
             if (document.getElementById('brokerOfflineCount')) document.getElementById('brokerOfflineCount').textContent = '0';
@@ -72,7 +72,7 @@ async function loadBrokers() {
             if (totalCount === 0) {
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="6" class="text-center py-5">
+                        <td colspan="5" class="text-center py-5">
                             <div class="empty-state">
                                 <i class="bi bi-hdd"></i>
                                 <h5>暂无节点</h5>
@@ -91,9 +91,6 @@ async function loadBrokers() {
                             ? '<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>在线</span>'
                             : '<span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>离线</span>')
                         : '<span class="badge bg-secondary"><i class="bi bi-question-circle me-1"></i>未知</span>';
-                    const controllerBadge = broker.controller
-                        ? '<span class="badge bg-warning text-dark"><i class="bi bi-star-fill me-1"></i>Controller</span>'
-                        : '<span class="text-muted">-</span>';
 
                     row.innerHTML = `
                         <td><span class="broker-id">${broker.id}</span></td>
@@ -101,7 +98,6 @@ async function loadBrokers() {
                         <td>${broker.port}</td>
                         <td>${broker.rack || '<span class="text-muted">-</span>'}</td>
                         <td>${statusBadge}</td>
-                        <td>${controllerBadge}</td>
                     `;
 
                     // 离线节点整行变淡

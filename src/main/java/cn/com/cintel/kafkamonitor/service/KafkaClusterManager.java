@@ -3,6 +3,8 @@ package cn.com.cintel.kafkamonitor.service;
 import cn.com.cintel.kafkamonitor.dto.BrokerInfo;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
+import cn.com.cintel.kafkamonitor.entity.BrokerNode;
+import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.KafkaFuture;
@@ -26,9 +28,12 @@ public class KafkaClusterManager {
     private static final Logger log = LoggerFactory.getLogger(KafkaClusterManager.class);
     
     private final KafkaAdminService adminService;
+    private final BrokerNodeRepository brokerNodeRepository;
     
-    public KafkaClusterManager(KafkaAdminService adminService) {
+    public KafkaClusterManager(KafkaAdminService adminService,
+                               BrokerNodeRepository brokerNodeRepository) {
         this.adminService = adminService;
+        this.brokerNodeRepository = brokerNodeRepository;
     }
     
     /**
@@ -101,6 +106,9 @@ public class KafkaClusterManager {
                     .build());
         }
 
+        // 4. 持久化节点信息到 MySQL
+        persistBrokerNodes(clusterName, brokers, controllerId);
+
         return brokers;
     }
 
@@ -108,6 +116,31 @@ public class KafkaClusterManager {
      * 节点信息内部类（用于临时存储 host/port/rack）
      */
     private record NodeInfo(String host, int port, String rack) {}
+
+    /**
+     * 将 Broker 节点信息持久化到数据库（upsert）
+     */
+    private void persistBrokerNodes(String clusterName, List<BrokerInfo> brokers, int controllerId) {
+        try {
+            for (BrokerInfo broker : brokers) {
+                BrokerNode node = brokerNodeRepository
+                        .findByClusterNameAndBrokerId(clusterName, broker.getId())
+                        .orElse(BrokerNode.builder()
+                                .clusterName(clusterName)
+                                .brokerId(broker.getId())
+                                .build());
+                node.setHost(broker.getHost());
+                node.setPort(broker.getPort());
+                node.setRack(broker.getRack());
+                node.setStatus(broker.getStatus());
+                node.setIsController(broker.getId() == controllerId);
+                node.setLastCheckTime(java.time.LocalDateTime.now());
+                brokerNodeRepository.save(node);
+            }
+        } catch (Exception e) {
+            log.warn("持久化 Broker 节点信息时出错: {}", e.getMessage());
+        }
+    }
     
     /**
      * 检测指定 Broker 是否在线
