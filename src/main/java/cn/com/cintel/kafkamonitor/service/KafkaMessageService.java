@@ -21,12 +21,13 @@ import java.util.stream.Collectors;
 @Service
 public class KafkaMessageService {
     
-    private final KafkaAdminService adminService;
     private final KafkaClusterConfig clusterConfig;
+    private final KafkaClusterService kafkaClusterService;
     
-    public KafkaMessageService(KafkaAdminService adminService, KafkaClusterConfig clusterConfig) {
-        this.adminService = adminService;
+    public KafkaMessageService(KafkaClusterConfig clusterConfig,
+                               KafkaClusterService kafkaClusterService) {
         this.clusterConfig = clusterConfig;
+        this.kafkaClusterService = kafkaClusterService;
     }
     
     /**
@@ -201,33 +202,54 @@ public class KafkaMessageService {
         return record;
     }
     
-    private Properties buildConsumerProperties(String clusterName, String groupId) {
-        KafkaClusterConfig.Cluster cluster = clusterConfig.getClusters().stream()
+    /**
+     * 获取集群的 Bootstrap Servers 配置（优先数据库，其次配置文件）
+     */
+    private String resolveBootstrapServers(String clusterName) {
+        // 1. 优先从数据库查询
+        try {
+            var optionalCluster = kafkaClusterService.getClusterByName(clusterName);
+            if (optionalCluster.isPresent() && optionalCluster.get().getEnabled()) {
+                return optionalCluster.get().getBootstrapServers();
+            }
+        } catch (Exception ignored) {
+        }
+        // 2. 回退到配置文件
+        return clusterConfig.getClusters().stream()
                 .filter(c -> c.getName().equals(clusterName))
                 .findFirst()
+                .map(c -> c.getBootstrapServers())
                 .orElseThrow(() -> new IllegalArgumentException("Cluster not found: " + clusterName));
+    }
+
+    private Properties buildConsumerProperties(String clusterName, String groupId) {
+        String bootstrapServers = resolveBootstrapServers(clusterName);
         
-        Properties props = adminService.buildAdminProperties(cluster);
-        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, cluster.getBootstrapServers());
+        Properties props = new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        // 防止离线节点导致阻塞
+        props.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "10000");
+        props.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000");
         
         return props;
     }
     
     private Properties buildProducerProperties(String clusterName, String compressionType) {
-        KafkaClusterConfig.Cluster cluster = clusterConfig.getClusters().stream()
-                .filter(c -> c.getName().equals(clusterName))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Cluster not found: " + clusterName));
+        String bootstrapServers = resolveBootstrapServers(clusterName);
         
-        Properties props = adminService.buildAdminProperties(cluster);
-        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, cluster.getBootstrapServers());
+        Properties props = new Properties();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.ACKS_CONFIG, "1");
+        // 防止离线节点导致阻塞
+        props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "10000");
+        props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000");
         
         // 设置压缩类型
         if (compressionType != null && !compressionType.isEmpty()) {
