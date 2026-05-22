@@ -394,4 +394,62 @@ public class KafkaController {
         }
         return response;
     }
+
+    // ==================== 监控图表 ====================
+
+    /**
+     * 获取集群监控概览（节点状态分布、Topic/消费者组统计）
+     */
+    @GetMapping("/{clusterName}/monitor/overview")
+    public Map<String, Object> getMonitorOverview(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getMonitorOverview(clusterName);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 获取消费者组 Lag 数据（供图表用）
+     */
+    @GetMapping("/{clusterName}/monitor/consumer-lag")
+    public Map<String, Object> getConsumerLagData(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<Map<String, Object>> data = clusterManager.getConsumerLagForChart(clusterName);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 获取时间序列指标（折线图数据）
+     * @param type 指标类型: broker_active / consumer_lag / disk_usage / rebalance_count
+     * @param hours 查询最近 N 小时（默认 1）
+     */
+    @GetMapping("/{clusterName}/monitor/timeseries")
+    public Map<String, Object> getTimeSeriesMetrics(
+            @PathVariable String clusterName,
+            @RequestParam String type,
+            @RequestParam(defaultValue = "1") int hours) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getTimeSeriesMetrics(clusterName, type, hours);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
 }

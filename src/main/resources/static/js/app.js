@@ -38,6 +38,9 @@ function showSection(section) {
         case 'producer':
             loadTopicSelects();
             break;
+        case 'monitor':
+            loadMonitorCharts();
+            break;
     }
 }
 
@@ -1284,4 +1287,167 @@ function toggleSecurityFields() {
 
     saslConfig.style.display = (protocol === 'SASL_PLAINTEXT' || protocol === 'SASL_SSL') ? 'block' : 'none';
     sslConfig.style.display = (protocol === 'SSL' || protocol === 'SASL_SSL') ? 'block' : 'none';
+}
+
+// ==================== 监控图表 ====================
+let chartInstances = {};
+
+/** 加载监控图表数据 */
+async function loadMonitorCharts() {
+    try {
+        if (!hasEnabledClusters()) {
+            ['statClusterCount','statTopicCount','statGroupCount','statTotalLag']
+                .forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '-'; });
+            return;
+        }
+        showLoading();
+        const [overviewRes, lagRes] = await Promise.all([
+            fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/overview`),
+            fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/consumer-lag`)
+        ]);
+        const overview = await overviewRes.json();
+        const lagData = await lagRes.json();
+
+        // 更新统计卡片
+        if (overview.success) {
+            const d = overview.data;
+            document.getElementById('statClusterCount').textContent = '1';
+            document.getElementById('statTopicCount').textContent = d.topicCount || 0;
+            const bStatus = d.brokerStatus || {};
+            document.getElementById('statGroupCount').textContent =
+                lagData.success ? lagData.data.length : '-';
+            // 总积压量
+            let totalLag = 0;
+            if (lagData.success) lagData.data.forEach(g => totalLag += g.totalLag || 0);
+            const elLag = document.getElementById('statTotalLag');
+            if (elLag) elLag.textContent = totalLag >= 1000000
+                ? (totalLag / 1000000).toFixed(1) + 'M' : totalLag >= 1000
+                ? (totalLag / 1000).toFixed(1) + 'K' : totalLag;
+
+            // 饼图 — 节点状态分布
+            renderBrokerStatusChart(bStatus.online || 0, bStatus.offline || 0);
+            // 柱状图 — Topic 分区排行
+            renderTopicPartitionChart(d.topicPartitions || []);
+        }
+        // 柱状图 — 消费者组 Lag
+        if (lagData.success) renderConsumerLagChart(lagData.data || []);
+        hideLoading();
+    } catch (e) { hideLoading(); console.warn('加载监控图表失败', e); }
+}
+
+function renderBrokerStatusChart(online, offline) {
+    if (chartInstances.brokerStatus) chartInstances.brokerStatus.destroy();
+    const ctx = document.getElementById('brokerStatusChart')?.getContext('2d');
+    if (!ctx) return;
+    chartInstances.brokerStatus = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: ['在线', '离线'],
+            datasets: [{
+                data: [online, offline],
+                backgroundColor: ['#10b981', '#ef4444'],
+                borderWidth: 2,
+                borderColor: '#fff'
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom' } }
+        }
+    });
+}
+
+function renderTopicPartitionChart(topicPartitions) {
+    if (chartInstances.topicPartition) chartInstances.topicPartition.destroy();
+    const ctx = document.getElementById('topicPartitionChart')?.getContext('2d');
+    if (!ctx) return;
+    const labels = topicPartitions.map(t => t.name.length > 20 ? t.name.substring(0,18)+'..' : t.name);
+    chartInstances.topicPartition = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: '分区数', data: topicPartitions.map(t => t.partitions),
+                backgroundColor: '#6366f1', borderRadius: 4
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            indexAxis: 'y',
+            plugins: { legend: { display: false } },
+            scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
+        }
+    });
+}
+
+function renderConsumerLagChart(groups) {
+    if (chartInstances.consumerLag) chartInstances.consumerLag.destroy();
+    const ctx = document.getElementById('consumerLagChart')?.getContext('2d');
+    if (!ctx) return;
+    const sorted = groups.slice().sort((a,b) => (b.totalLag||0)-(a.totalLag||0)).slice(0, 15);
+    const labels = sorted.map(g => g.groupId.length > 25 ? g.groupId.substring(0,23)+'..' : g.groupId);
+    chartInstances.consumerLag = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Lag 积压量', data: sorted.map(g => g.totalLag),
+                backgroundColor: sorted.map(g => (g.totalLag||0) > 10000 ? '#ef4444'
+                    : (g.totalLag||0) > 1000 ? '#f59e0b' : '#10b981'),
+                borderRadius: 4
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                y: { beginAtZero: true, ticks: { callback: v => v>=1000000?(v/1000000).toFixed(1)+'M':v>=1000?(v/1000).toFixed(1)+'K':v } }
+            }
+        }
+    });
+    // 同时加载时间序列折线图
+    loadTimeSeriesCharts();
+}
+
+// ==================== 时间序列折线图 ====================
+const LINE_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#f97316'];
+
+async function loadTimeSeriesCharts() {
+    const types = [
+        { type: 'consumer_lag',    canvasId: 'tsConsumerLagChart',  title: '消息堆积' },
+        { type: 'rebalance_count', canvasId: 'tsRebalanceChart',   title: 'Rebalance' },
+        { type: 'disk_usage',      canvasId: 'tsDiskUsageChart',   title: '磁盘使用率' },
+        { type: 'broker_active',   canvasId: 'tsBrokerActiveChart',title: '节点活性' }
+    ];
+    for (const t of types) {
+        try {
+            const res = await fetchWithTimeout(
+                `${API_BASE}/${currentCluster}/monitor/timeseries?type=${t.type}&hours=1`);
+            const data = await res.json();
+            if (data.success) renderLineChart(t.canvasId, data.data, t.title);
+        } catch(e) { console.warn('加载'+t.type+'图表失败', e); }
+    }
+}
+
+function renderLineChart(canvasId, data, title) {
+    const key = 'line_' + canvasId;
+    if (chartInstances[key]) chartInstances[key].destroy();
+    const ctx = document.getElementById(canvasId)?.getContext('2d');
+    if (!ctx) return;
+    const datasets = (data.datasets || []).map((ds, i) => ({
+        label: ds.label, data: ds.values,
+        borderColor: LINE_COLORS[i % LINE_COLORS.length],
+        backgroundColor: LINE_COLORS[i % LINE_COLORS.length] + '20',
+        tension: 0.3, fill: false, pointRadius: 1, borderWidth: 2
+    }));
+    const labels = datasets.length > 0 ? (data.datasets[0].times || []) : [];
+    chartInstances[key] = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } } },
+            scales: { y: { beginAtZero: true } }
+        }
+    });
 }

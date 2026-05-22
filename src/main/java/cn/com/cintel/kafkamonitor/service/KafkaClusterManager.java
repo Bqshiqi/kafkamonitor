@@ -5,7 +5,9 @@ import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.TopicRecord;
+import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
+import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -18,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -32,13 +35,16 @@ public class KafkaClusterManager {
     private final KafkaAdminService adminService;
     private final BrokerNodeRepository brokerNodeRepository;
     private final TopicRecordRepository topicRecordRepository;
+    private final MetricsSnapshotRepository metricsSnapshotRepository;
     
     public KafkaClusterManager(KafkaAdminService adminService,
                                BrokerNodeRepository brokerNodeRepository,
-                               TopicRecordRepository topicRecordRepository) {
+                               TopicRecordRepository topicRecordRepository,
+                               MetricsSnapshotRepository metricsSnapshotRepository) {
         this.adminService = adminService;
         this.brokerNodeRepository = brokerNodeRepository;
         this.topicRecordRepository = topicRecordRepository;
+        this.metricsSnapshotRepository = metricsSnapshotRepository;
     }
     
     /**
@@ -256,6 +262,125 @@ public class KafkaClusterManager {
             log.debug("Broker {} 探测失败: {}", brokerId, e.getMessage());
             return false;
         }
+    }
+
+    // ==================== 监控图表数据 ====================
+
+    /**
+     * 获取集群监控概览（节点状态分布、Topic 统计）
+     */
+    public Map<String, Object> getMonitorOverview(String clusterName) {
+        Map<String, Object> data = new HashMap<>();
+        // 节点状态
+        List<BrokerNode> brokerNodes = brokerNodeRepository.findByClusterName(clusterName);
+        long onlineCount = brokerNodes.stream().filter(n -> "online".equals(n.getStatus())).count();
+        long offlineCount = brokerNodes.size() - onlineCount;
+
+        Map<String, Long> brokerStatus = new HashMap<>();
+        brokerStatus.put("online", onlineCount);
+        brokerStatus.put("offline", offlineCount);
+        data.put("brokerStatus", brokerStatus);
+
+        // Topic 分区排行（从数据库取 Top 10）
+        List<TopicRecord> topicRecords = topicRecordRepository.findByClusterName(clusterName);
+        List<Map<String, Object>> topicPartitions = topicRecords.stream()
+                .filter(t -> !Boolean.TRUE.equals(t.getIsInternal()))
+                .sorted((a, b) -> Integer.compare(
+                        b.getPartitionCount() != null ? b.getPartitionCount() : 0,
+                        a.getPartitionCount() != null ? a.getPartitionCount() : 0))
+                .limit(10)
+                .map(t -> {
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("name", t.getTopicName());
+                    m.put("partitions", t.getPartitionCount());
+                    m.put("replicationFactor", t.getReplicationFactor());
+                    return m;
+                })
+                .collect(Collectors.toList());
+        data.put("topicPartitions", topicPartitions);
+
+        // 概览统计
+        data.put("topicCount", topicRecords.size());
+        data.put("brokerCount", brokerNodes.size());
+        return data;
+    }
+
+    /**
+     * 获取消费者组 Lag 数据（供柱状图）
+     */
+    public List<Map<String, Object>> getConsumerLagForChart(String clusterName) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        try {
+            List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
+            for (ConsumerGroupInfo g : groups) {
+                try {
+                    ConsumerGroupInfo detail = getConsumerGroupDetail(clusterName, g.getGroupId());
+                    long totalLag = 0;
+                    if (detail.getOffsets() != null) {
+                        for (ConsumerGroupInfo.TopicOffsetInfo o : detail.getOffsets()) {
+                            totalLag += o.getLag();
+                        }
+                    }
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("groupId", g.getGroupId());
+                    m.put("state", g.getState());
+                    m.put("totalLag", totalLag);
+                    m.put("memberCount", detail.getMembers() != null ? detail.getMembers().size() : 0);
+                    result.add(m);
+                } catch (Exception e) {
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("groupId", g.getGroupId());
+                    m.put("state", g.getState());
+                    m.put("totalLag", 0);
+                    m.put("memberCount", 0);
+                    result.add(m);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("获取消费者组 Lag 数据失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    /**
+     * 获取时间序列指标数据（折线图用）
+     */
+    public Map<String, Object> getTimeSeriesMetrics(String clusterName, String type, int hours) {
+        Map<String, Object> result = new HashMap<>();
+        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime start = end.minusHours(Math.min(hours, 24));
+
+        List<MetricsSnapshot> snapshots = metricsSnapshotRepository
+                .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
+                        clusterName, type, start, end);
+        List<String> distinctKeys = metricsSnapshotRepository.findDistinctKeys(
+                clusterName, type, start, end);
+
+        // 按 metric_key 分组，构建 { labels: [时间], datasets: [{label: key, data: [值]}] }
+        Map<String, List<Object[]>> groupedByKey = new LinkedHashMap<>();
+        for (MetricsSnapshot s : snapshots) {
+            groupedByKey.computeIfAbsent(s.getMetricKey(), k -> new ArrayList<>())
+                    .add(new Object[]{s.getRecordedAt(), s.getMetricValue()});
+        }
+
+        List<Map<String, Object>> datasets = new ArrayList<>();
+        for (Map.Entry<String, List<Object[]>> entry : groupedByKey.entrySet()) {
+            Map<String, Object> ds = new HashMap<>();
+            ds.put("label", entry.getKey());
+            List<String> times = new ArrayList<>();
+            List<Double> values = new ArrayList<>();
+            for (Object[] point : entry.getValue()) {
+                times.add(point[0].toString().substring(11, 19)); // HH:mm:ss
+                values.add((Double) point[1]);
+            }
+            ds.put("times", times);
+            ds.put("values", values);
+            datasets.add(ds);
+        }
+
+        result.put("metrics", distinctKeys);
+        result.put("datasets", datasets);
+        return result;
     }
     
     /**
