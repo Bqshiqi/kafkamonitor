@@ -438,14 +438,15 @@ async function loadConsumerGroups() {
                         const memberCount = detail.members ? detail.members.length : 0;
 
                         const row = tbody.insertRow();
+                        row.setAttribute('data-group-id', escapeHtml(group.groupId));
                         row.innerHTML = `
                             <td><span class="group-id">${escapeHtml(group.groupId)}</span></td>
                             <td><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></td>
                             <td>${memberCount}</td>
                             <td>
                                 <div class="action-buttons">
-                                    <button class="btn-info-action" onclick="viewConsumerGroup('${escapeHtml(group.groupId)}')">
-                                        <i class="bi bi-eye"></i> 详情
+                                    <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
+                                        <span class="toggle-icon">▶</span> 详情
                                     </button>
                                     <button class="btn-warning-action" onclick="viewGroupStats('${escapeHtml(group.groupId)}')">
                                         <i class="bi bi-bar-chart"></i> 统计
@@ -453,6 +454,11 @@ async function loadConsumerGroups() {
                                 </div>
                             </td>
                         `;
+                        // 添加可展开的详情行
+                        const detailRow = tbody.insertRow();
+                        detailRow.className = 'detail-row';
+                        detailRow.id = 'detail-' + escapeHtml(group.groupId).replace(/[^a-zA-Z0-9_-]/g, '_');
+                        detailRow.innerHTML = '<td colspan="4" class="detail-cell"><div class="detail-inner"><div class="text-center py-3 text-muted">加载中...</div></div></td>';
                     }
                 } catch (detailError) {
                     console.warn('获取消费者组详情失败:', group.groupId);
@@ -480,83 +486,115 @@ function getStateColor(state) {
     return colors[state] || 'secondary';
 }
 
-// 查看消费者组详情
-async function viewConsumerGroup(groupId) {
-    try {
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
-        const data = await response.json();
+// 切换消费者组详情展开/折叠
+async function toggleConsumerGroupDetail(button, groupId) {
+    const safeId = groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const detailRow = document.getElementById('detail-' + safeId);
 
-        if (data.success) {
-            const group = data.data;
-            let detailHtml = `
-                <div class="p-3">
-                    <h4 class="mb-3"><i class="bi bi-people me-2"></i>${escapeHtml(groupId)}</h4>
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <div class="p-3 bg-light rounded">
-                                <small class="text-muted">状态</small>
-                                <div class="mt-1"><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></div>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="p-3 bg-light rounded">
-                                <small class="text-muted">协议</small>
-                                <div class="mt-1 fw-bold">${group.protocol || '-'}</div>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="p-3 bg-light rounded">
-                                <small class="text-muted">成员数</small>
-                                <div class="mt-1 fw-bold">${group.members ? group.members.length : 0}</div>
-                            </div>
-                        </div>
-                    </div>
-            `;
+    if (!detailRow) return;
 
-            // 组成员信息
-            if (group.members && group.members.length > 0) {
-                detailHtml += '<h5 class="mt-4 mb-3"><i class="bi bi-person-check me-1"></i>成员列表</h5>';
-                detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr>';
-                detailHtml += '<th>Member ID</th><th>Client ID</th><th>Host</th><th>分配分区</th></tr></thead><tbody>';
+    const isExpanded = detailRow.classList.contains('expanded');
 
-                group.members.forEach(member => {
-                    detailHtml += `<tr>
-                        <td><code class="small">${escapeHtml(member.memberId || '-')}</code></td>
-                        <td>${escapeHtml(member.clientId || '-')}</td>
-                        <td>${escapeHtml(member.host || '-')}</td>
-                        <td><small>${escapeHtml(member.assignments ? member.assignments.join(', ') : '-')}</small></td>
-                    </tr>`;
-                });
-
-                detailHtml += '</tbody></table></div>';
-            }
-
-            // Offset信息
-            if (group.offsets && group.offsets.length > 0) {
-                detailHtml += '<h5 class="mt-4 mb-3"><i class="bi bi-arrow-down-up me-1"></i>Offsets信息</h5>';
-                detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr>';
-                detailHtml += '<th>Topic</th><th>分区</th><th>当前Offset</th><th>Log End Offset</th><th>Lag</th></tr></thead><tbody>';
-
-                group.offsets.forEach(offset => {
-                    const lagClass = offset.lag > 0 ? 'text-danger' : 'text-success';
-                    detailHtml += `<tr>
-                        <td>${escapeHtml(offset.topic)}</td>
-                        <td>${offset.partition}</td>
-                        <td>${formatNumber(offset.currentOffset)}</td>
-                        <td>${formatNumber(offset.logEndOffset)}</td>
-                        <td class="${lagClass}">${formatNumber(offset.lag)}</td>
-                    </tr>`;
-                });
-
-                detailHtml += '</tbody></table></div>';
-            }
-
-            detailHtml += '</div>';
-            showDetailModal('消费者组详情', detailHtml);
-        }
-    } catch (error) {
-        showToast('请求失败: ' + error.message, 'error');
+    if (isExpanded) {
+        // 折叠
+        detailRow.classList.remove('expanded');
+        button.classList.remove('expanded');
+        button.querySelector('.toggle-icon').textContent = '▶';
+        return;
     }
+
+    // 展开
+    const innerDiv = detailRow.querySelector('.detail-inner');
+
+    // 如果还没加载过数据，先加载
+    if (!detailRow.hasAttribute('data-loaded')) {
+        innerDiv.innerHTML = '<div class="text-center py-3 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>加载中...</div>';
+        detailRow.classList.add('expanded');
+        button.classList.add('expanded');
+        button.querySelector('.toggle-icon').textContent = '▼';
+
+        try {
+            const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
+            const data = await response.json();
+
+            if (data.success) {
+                const group = data.data;
+                innerDiv.innerHTML = buildConsumerGroupDetailHtml(groupId, group);
+                detailRow.setAttribute('data-loaded', 'true');
+            } else {
+                innerDiv.innerHTML = '<div class="text-center py-3 text-danger">获取详情失败: ' + escapeHtml(data.error || '未知错误') + '</div>';
+                detailRow.setAttribute('data-loaded', 'true');
+            }
+        } catch (error) {
+            innerDiv.innerHTML = '<div class="text-center py-3 text-danger">请求失败: ' + escapeHtml(error.message) + '</div>';
+            detailRow.setAttribute('data-loaded', 'true');
+        }
+    } else {
+        detailRow.classList.add('expanded');
+        button.classList.add('expanded');
+        button.querySelector('.toggle-icon').textContent = '▼';
+    }
+}
+
+// 构建消费者组详情HTML（行内展示）
+function buildConsumerGroupDetailHtml(groupId, group) {
+    let html = '';
+
+    // 元数据
+    html += '<div class="detail-meta">';
+    html += '<div class="detail-meta-item"><div class="meta-label">状态</div><div class="meta-value"><span class="badge badge-' + getStateColor(group.state) + '">' + escapeHtml(group.state) + '</span></div></div>';
+    html += '<div class="detail-meta-item"><div class="meta-label">协议</div><div class="meta-value">' + escapeHtml(group.protocol || '-') + '</div></div>';
+    html += '<div class="detail-meta-item"><div class="meta-label">成员数</div><div class="meta-value">' + (group.members ? group.members.length : 0) + '</div></div>';
+    html += '</div>';
+
+    // 合并：分区消费详情（成员 + Offsets 合并为一个表格）
+    // 构建 topic_partition -> member 的映射
+    var memberMap = {};  // key: "topic-partition" -> member
+    if (group.members && group.members.length > 0) {
+        group.members.forEach(function(member) {
+            if (member.assignments && member.assignments.length > 0) {
+                member.assignments.forEach(function(assignment) {
+                    memberMap[assignment] = member;
+                });
+            }
+        });
+    }
+
+    html += '<h6 class="mb-2"><i class="bi bi-table me-1"></i>分区消费详情</h6>';
+    html += '<div class="table-responsive"><table class="table table-sm"><thead><tr>';
+    html += '<th>Topic</th><th>分区</th><th>消费者</th><th>Host</th><th>Offset</th><th>Log End</th><th>Lag</th></tr></thead><tbody>';
+
+    if (group.offsets && group.offsets.length > 0) {
+        group.offsets.forEach(function(offset) {
+            var assignmentKey = offset.topic + '-' + offset.partition;
+            var member = memberMap[assignmentKey];
+            var lagClass = offset.lag > 0 ? 'text-danger fw-bold' : 'text-success';
+            html += '<tr>';
+            html += '<td>' + escapeHtml(offset.topic) + '</td>';
+            html += '<td><strong>' + offset.partition + '</strong></td>';
+            html += '<td><code class="small">' + (member ? escapeHtml(member.clientId || member.memberId || '-') : '<span class="text-muted">-</span>') + '</code></td>';
+            html += '<td><small>' + (member ? escapeHtml(member.host || '-') : '<span class="text-muted">-</span>') + '</small></td>';
+            html += '<td>' + formatNumber(offset.currentOffset) + '</td>';
+            html += '<td>' + formatNumber(offset.logEndOffset) + '</td>';
+            html += '<td class="' + lagClass + '">' + formatNumber(offset.lag) + '</td>';
+            html += '</tr>';
+        });
+    } else if (group.members && group.members.length > 0) {
+        // 没有 offsets 时回退显示成员
+        group.members.forEach(function(member) {
+            html += '<tr>';
+            html += '<td colspan="3"><code class="small">' + escapeHtml(member.clientId || member.memberId || '-') + '</code></td>';
+            html += '<td><small>' + escapeHtml(member.host || '-') + '</small></td>';
+            html += '<td colspan="3"><small class="text-muted">' + (member.assignments ? member.assignments.join(', ') : '-') + '</small></td>';
+            html += '</tr>';
+        });
+    } else {
+        html += '<tr><td colspan="7" class="text-center text-muted py-2">暂无数据</td></tr>';
+    }
+
+    html += '</tbody></table></div>';
+
+    return html;
 }
 
 // 查看消费者组统计
