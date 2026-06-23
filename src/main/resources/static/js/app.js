@@ -1451,12 +1451,7 @@ function renderConsumerLagChart(groups) {
 const LINE_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#f97316'];
 
 async function loadTimeSeriesCharts() {
-    const types = [
-        { type: 'consumer_lag',    canvasId: 'tsConsumerLagChart',  title: '消息堆积' },
-        { type: 'rebalance_count', canvasId: 'tsRebalanceChart',   title: 'Rebalance' },
-        { type: 'disk_usage',      canvasId: 'tsDiskUsageChart',   title: '磁盘使用率' },
-        { type: 'broker_active',   canvasId: 'tsBrokerActiveChart',title: '节点活性' }
-    ];
+    const types = [];
     for (const t of types) {
         try {
             const res = await fetchWithTimeout(
