@@ -4,6 +4,40 @@ let currentCluster = 'default';
 // 存储Topic列表缓存
 let topicsCache = [];
 
+// 侧边栏折叠切换
+function toggleSidebar() {
+    var sidebar = document.querySelector('.sidebar');
+    var icon = sidebar.querySelector('.sidebar-toggle i');
+    var isCollapsed = sidebar.classList.toggle('collapsed');
+
+    if (isCollapsed) {
+        icon.className = 'bi bi-chevron-double-right';
+        sidebar.querySelector('.sidebar-toggle').title = '展开侧边栏';
+    } else {
+        icon.className = 'bi bi-chevron-double-left';
+        sidebar.querySelector('.sidebar-toggle').title = '折叠侧边栏';
+    }
+
+    // 持久化状态
+    localStorage.setItem('sidebar-collapsed', isCollapsed ? '1' : '0');
+}
+
+// 页面加载时恢复侧边栏状态
+document.addEventListener('DOMContentLoaded', function() {
+    if (localStorage.getItem('sidebar-collapsed') === '1') {
+        var sidebar = document.querySelector('.sidebar');
+        if (sidebar) {
+            sidebar.classList.add('collapsed');
+            var icon = sidebar.querySelector('.sidebar-toggle i');
+            if (icon) {
+                icon.className = 'bi bi-chevron-double-right';
+            }
+            var btn = sidebar.querySelector('.sidebar-toggle');
+            if (btn) btn.title = '展开侧边栏';
+        }
+    }
+});
+
 // 切换显示区域
 function showSection(section) {
     // 隐藏所有区域
