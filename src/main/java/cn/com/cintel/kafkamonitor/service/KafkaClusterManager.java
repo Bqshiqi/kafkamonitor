@@ -755,4 +755,92 @@ public class KafkaClusterManager {
                 .offsets(offsetInfos)
                 .build();
     }
+
+    // ==================== 性能监控 ====================
+
+    /**
+     * 获取集群性能指标（实时）
+     * 使用 AdminClient 内置 metrics 获取连接和请求性能数据
+     */
+    public Map<String, Object> getPerformanceMetrics(String clusterName) {
+        Map<String, Object> result = new HashMap<>();
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+
+        try {
+            // 1. 获取 AdminClient 内置指标
+            Map<org.apache.kafka.common.MetricName, ? extends org.apache.kafka.common.Metric> metrics
+                    = adminClient.metrics();
+            Map<String, Double> perfData = new HashMap<>();
+
+            for (Map.Entry<org.apache.kafka.common.MetricName, ? extends org.apache.kafka.common.Metric> entry : metrics.entrySet()) {
+                String name = entry.getKey().name();
+                Object value = entry.getValue().metricValue();
+                if (value instanceof Number) {
+                    double d = ((Number) value).doubleValue();
+                    if (!Double.isNaN(d) && !Double.isInfinite(d)) {
+                        perfData.put(name, d);
+                    }
+                }
+            }
+
+            // 2. 构建响应数据
+            Map<String, Object> perfResult = new HashMap<>();
+
+            // 吞吐量（累计/速率）
+            perfResult.put("bytesInTotal", perfData.getOrDefault("incoming-byte-total", 0.0));
+            perfResult.put("bytesOutTotal", perfData.getOrDefault("outgoing-byte-total", 0.0));
+            perfResult.put("bytesInRate", perfData.getOrDefault("incoming-byte-rate", 0.0));
+            perfResult.put("bytesOutRate", perfData.getOrDefault("outgoing-byte-rate", 0.0));
+
+            // 请求速率
+            perfResult.put("requestRate", perfData.getOrDefault("request-rate", 0.0));
+            perfResult.put("requestTotal", perfData.getOrDefault("request-total", 0.0));
+            perfResult.put("responseRate", perfData.getOrDefault("response-rate", 0.0));
+
+            // 请求延迟（ms）
+            perfResult.put("requestLatencyAvg", perfData.getOrDefault("request-latency-avg", 0.0));
+            perfResult.put("requestLatencyMax", perfData.getOrDefault("request-latency-max", 0.0));
+
+            // 连接指标
+            perfResult.put("connectionCount", perfData.getOrDefault("connection-count", 0.0));
+            perfResult.put("connectionCreationRate", perfData.getOrDefault("connection-creation-rate", 0.0));
+            perfResult.put("ioRatio", perfData.getOrDefault("io-ratio", 0.0));
+            perfResult.put("ioWaitRatio", perfData.getOrDefault("io-wait-ratio", 0.0));
+
+            // 3. 获取集群节点数作为补充
+            try {
+                var cluster = adminClient.describeCluster();
+                var nodes = cluster.nodes().get(5, TimeUnit.SECONDS);
+                perfResult.put("brokerCount", (double) nodes.size());
+            } catch (Exception e) {
+                perfResult.put("brokerCount", 0.0);
+            }
+
+            // 4. 计算消息吞吐量（通过 Offset 差值估算，每分钟采样一次）
+            try {
+                LocalDateTime end = LocalDateTime.now();
+                LocalDateTime start = end.minusMinutes(1);
+                List<MetricsSnapshot> offsets = metricsSnapshotRepository
+                        .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
+                                clusterName, "end_offset", start, end);
+                if (!offsets.isEmpty()) {
+                    var first = offsets.get(0).getMetricValue();
+                    var last = offsets.get(offsets.size() - 1).getMetricValue();
+                    perfResult.put("estimatedMsgRate", last - first);
+                } else {
+                    perfResult.put("estimatedMsgRate", 0.0);
+                }
+            } catch (Exception e) {
+                perfResult.put("estimatedMsgRate", 0.0);
+            }
+
+            result.put("success", true);
+            result.put("data", perfResult);
+        } catch (Exception e) {
+            log.warn("获取性能指标失败: {}", e.getMessage());
+            result.put("success", false);
+            result.put("error", e.getMessage());
+        }
+        return result;
+    }
 }

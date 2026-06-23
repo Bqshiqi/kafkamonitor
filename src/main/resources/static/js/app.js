@@ -41,6 +41,9 @@ function showSection(section) {
         case 'monitor':
             loadMonitorCharts();
             break;
+        case 'performance':
+            loadPerformanceMetrics();
+            break;
     }
 }
 
@@ -1395,6 +1398,220 @@ function renderBrokerStatusChart(online, offline) {
     });
 }
 
+// ==================== 性能监控 ====================
+var perfChartInstances = {};
+var perfHistory = { msgRate: [], bytesIn: [], bytesOut: [], latency: [], times: [] };
+var perfMaxHistory = 20; // 保留最近 20 个采样点
+
+// 加载性能指标
+async function loadPerformanceMetrics() {
+    var statsGrid = document.getElementById('perfStats');
+    if (!statsGrid) return;
+
+    try {
+        if (!hasEnabledClusters()) {
+            showNoEnabledClustersSimple('performance-section');
+            return;
+        }
+
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/monitor/performance');
+        var data = await res.json();
+        if (!data.success) {
+            updateStatCard('statBytesIn', '--', 'text-muted');
+            updateStatCard('statBytesOut', '--', 'text-muted');
+            updateStatCard('statReqRate', '--', 'text-muted');
+            updateStatCard('statLatency', '--', 'text-muted');
+            return;
+        }
+
+        var perf = data.data;
+        var bytesInRate = perf.bytesInRate || 0;
+        var bytesOutRate = perf.bytesOutRate || 0;
+        var reqRate = perf.requestRate || 0;
+        var latencyAvg = perf.requestLatencyAvg || 0;
+
+        // 更新统计卡片
+        updateStatCard('statBytesIn', formatBytes(bytesInRate), 'text-success');
+        updateStatCard('statBytesOut', formatBytes(bytesOutRate), 'text-primary');
+        updateStatCard('statReqRate', formatNumber(Math.round(reqRate)), 'text-warning');
+        updateStatCard('statLatency', latencyAvg.toFixed(1), 'text-danger');
+
+        // 记录历史数据
+        var now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        perfHistory.times.push(now);
+        perfHistory.msgRate.push(bytesInRate / 1024); // 转为 KB/s
+        perfHistory.bytesIn.push(bytesInRate / 1024);
+        perfHistory.bytesOut.push(bytesOutRate / 1024);
+        perfHistory.latency.push(latencyAvg);
+        if (perfHistory.times.length > perfMaxHistory) {
+            perfHistory.times.shift();
+            perfHistory.msgRate.shift();
+            perfHistory.bytesIn.shift();
+            perfHistory.bytesOut.shift();
+            perfHistory.latency.shift();
+        }
+
+        // 渲染图表
+        renderPerformanceCharts(perf);
+
+    } catch (e) {
+        console.warn('加载性能指标失败', e);
+    }
+}
+
+// 更新统计卡片
+function updateStatCard(id, value, cls) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (id === 'statBytesIn') el.innerHTML = '<span class="' + cls + '">' + value + '</span> KB/s';
+    else if (id === 'statBytesOut') el.innerHTML = '<span class="' + cls + '">' + value + '</span> KB/s';
+    else if (id === 'statReqRate') el.innerHTML = '<span class="' + cls + '">' + value + '</span> req/s';
+    else if (id === 'statLatency') el.innerHTML = '<span class="' + cls + '">' + value + '</span> ms';
+}
+
+// 格式化字节
+function formatBytes(bps) {
+    if (bps < 1024) return bps.toFixed(1) + ' B';
+    if (bps < 1048576) return (bps / 1024).toFixed(1);
+    return (bps / 1048576).toFixed(2) + ' MB';
+}
+
+// 渲染性能图表
+function renderPerformanceCharts(perf) {
+    var times = perfHistory.times;
+    var latencyAvg = perf.requestLatencyAvg || 0;
+    var latencyMax = perf.requestLatencyMax || 0;
+    var ioRatio = perf.ioRatio || 0;
+    var ioWaitRatio = perf.ioWaitRatio || 0;
+    var connectionCount = perf.connectionCount || 0;
+    var connectionRate = perf.connectionCreationRate || 0;
+
+    // 1. 消息吞吐量折线图
+    renderSimpleLineChart('perfMsgRateChart', '吞吐量 (KB/s)', times, [
+        { label: '写入速率', data: perfHistory.msgRate, color: '#10b981' }
+    ]);
+
+    // 2. 读写速率对比
+    renderSimpleLineChart('perfBytesChart', '速率 (KB/s)', times, [
+        { label: '写入', data: perfHistory.bytesIn, color: '#10b981' },
+        { label: '读取', data: perfHistory.bytesOut, color: '#6366f1' }
+    ]);
+
+    // 3. 请求延迟分布（当前值 + 历史折线）
+    renderSimpleLineChart('perfLatencyChart', '延迟 (ms)', times, [
+        { label: '平均延迟', data: perfHistory.latency, color: '#ef4444' }
+    ]);
+
+    // 4. 连接与IO效率（柱状图/折线混合）
+    renderConnectionChart('perfConnectionChart', perf);
+}
+
+// 简单折线图
+function renderSimpleLineChart(canvasId, yLabel, labels, datasets) {
+    var key = 'perf_' + canvasId;
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    var ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    ctx = ctx.getContext('2d');
+
+    var ds = datasets.map(function(d) {
+        return {
+            label: d.label,
+            data: d.data,
+            borderColor: d.color,
+            backgroundColor: d.color + '20',
+            tension: 0.4,
+            fill: true,
+            pointRadius: 2,
+            borderWidth: 2
+        };
+    });
+
+    perfChartInstances[key] = new Chart(ctx, {
+        type: 'line',
+        data: { labels: labels, datasets: ds },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'top', labels: { boxWidth: 12, font: { size: 10 } } }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: { display: true, text: yLabel, font: { size: 10 } },
+                    ticks: { font: { size: 9 } }
+                },
+                x: {
+                    ticks: { font: { size: 9 }, maxRotation: 45 }
+                }
+            }
+        }
+    });
+}
+
+// 连接与IO效率图表（柱状 + 信息展示）
+function renderConnectionChart(canvasId, perf) {
+    var key = 'perf_' + canvasId;
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    var ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    ctx = ctx.getContext('2d');
+
+    var ioRatio = perf.ioRatio || 0;
+    var ioWaitRatio = perf.ioWaitRatio || 0;
+    var connectionCount = perf.connectionCount || 0;
+    var connectionRate = perf.connectionCreationRate || 0;
+
+    perfChartInstances[key] = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['IO使用率(%)', 'IO等待率(%)', '连接数', '连接创建速率'],
+            datasets: [{
+                label: '当前值',
+                data: [ioRatio, ioWaitRatio, connectionCount, connectionRate],
+                backgroundColor: [
+                    'rgba(99,102,241,0.6)',
+                    'rgba(239,68,68,0.6)',
+                    'rgba(16,185,129,0.6)',
+                    'rgba(245,158,11,0.6)'
+                ],
+                borderColor: ['#6366f1', '#ef4444', '#10b981', '#f59e0b'],
+                borderWidth: 1,
+                borderRadius: 6
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: { font: { size: 9 } }
+                },
+                x: {
+                    ticks: { font: { size: 9 } }
+                }
+            }
+        }
+    });
+}
+
+// 简单版的"无可用集群"提示
+function showNoEnabledClustersSimple(sectionId) {
+    var section = document.getElementById(sectionId);
+    if (!section) return;
+    var statsGrid = section.querySelector('.stats-grid');
+    if (statsGrid) {
+        statsGrid.innerHTML = '<div class="text-center py-5 w-100"><i class="bi bi-exclamation-triangle text-muted" style="font-size:2rem;"></i><p class="text-muted mt-2 mb-0">没有可用的集群，请先在集群配置中添加并启用集群</p></div>';
+    }
+    var chartsRow = section.querySelector('.row.g-4');
+    if (chartsRow) chartsRow.innerHTML = '';
+}
+
 function renderTopicPartitionChart(topicPartitions) {
     if (chartInstances.topicPartition) chartInstances.topicPartition.destroy();
     const ctx = document.getElementById('topicPartitionChart')?.getContext('2d');
@@ -1416,6 +1633,220 @@ function renderTopicPartitionChart(topicPartitions) {
             scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
         }
     });
+}
+
+// ==================== 性能监控 ====================
+var perfChartInstances = {};
+var perfHistory = { msgRate: [], bytesIn: [], bytesOut: [], latency: [], times: [] };
+var perfMaxHistory = 20; // 保留最近 20 个采样点
+
+// 加载性能指标
+async function loadPerformanceMetrics() {
+    var statsGrid = document.getElementById('perfStats');
+    if (!statsGrid) return;
+
+    try {
+        if (!hasEnabledClusters()) {
+            showNoEnabledClustersSimple('performance-section');
+            return;
+        }
+
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/monitor/performance');
+        var data = await res.json();
+        if (!data.success) {
+            updateStatCard('statBytesIn', '--', 'text-muted');
+            updateStatCard('statBytesOut', '--', 'text-muted');
+            updateStatCard('statReqRate', '--', 'text-muted');
+            updateStatCard('statLatency', '--', 'text-muted');
+            return;
+        }
+
+        var perf = data.data;
+        var bytesInRate = perf.bytesInRate || 0;
+        var bytesOutRate = perf.bytesOutRate || 0;
+        var reqRate = perf.requestRate || 0;
+        var latencyAvg = perf.requestLatencyAvg || 0;
+
+        // 更新统计卡片
+        updateStatCard('statBytesIn', formatBytes(bytesInRate), 'text-success');
+        updateStatCard('statBytesOut', formatBytes(bytesOutRate), 'text-primary');
+        updateStatCard('statReqRate', formatNumber(Math.round(reqRate)), 'text-warning');
+        updateStatCard('statLatency', latencyAvg.toFixed(1), 'text-danger');
+
+        // 记录历史数据
+        var now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        perfHistory.times.push(now);
+        perfHistory.msgRate.push(bytesInRate / 1024); // 转为 KB/s
+        perfHistory.bytesIn.push(bytesInRate / 1024);
+        perfHistory.bytesOut.push(bytesOutRate / 1024);
+        perfHistory.latency.push(latencyAvg);
+        if (perfHistory.times.length > perfMaxHistory) {
+            perfHistory.times.shift();
+            perfHistory.msgRate.shift();
+            perfHistory.bytesIn.shift();
+            perfHistory.bytesOut.shift();
+            perfHistory.latency.shift();
+        }
+
+        // 渲染图表
+        renderPerformanceCharts(perf);
+
+    } catch (e) {
+        console.warn('加载性能指标失败', e);
+    }
+}
+
+// 更新统计卡片
+function updateStatCard(id, value, cls) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (id === 'statBytesIn') el.innerHTML = '<span class="' + cls + '">' + value + '</span> KB/s';
+    else if (id === 'statBytesOut') el.innerHTML = '<span class="' + cls + '">' + value + '</span> KB/s';
+    else if (id === 'statReqRate') el.innerHTML = '<span class="' + cls + '">' + value + '</span> req/s';
+    else if (id === 'statLatency') el.innerHTML = '<span class="' + cls + '">' + value + '</span> ms';
+}
+
+// 格式化字节
+function formatBytes(bps) {
+    if (bps < 1024) return bps.toFixed(1) + ' B';
+    if (bps < 1048576) return (bps / 1024).toFixed(1);
+    return (bps / 1048576).toFixed(2) + ' MB';
+}
+
+// 渲染性能图表
+function renderPerformanceCharts(perf) {
+    var times = perfHistory.times;
+    var latencyAvg = perf.requestLatencyAvg || 0;
+    var latencyMax = perf.requestLatencyMax || 0;
+    var ioRatio = perf.ioRatio || 0;
+    var ioWaitRatio = perf.ioWaitRatio || 0;
+    var connectionCount = perf.connectionCount || 0;
+    var connectionRate = perf.connectionCreationRate || 0;
+
+    // 1. 消息吞吐量折线图
+    renderSimpleLineChart('perfMsgRateChart', '吞吐量 (KB/s)', times, [
+        { label: '写入速率', data: perfHistory.msgRate, color: '#10b981' }
+    ]);
+
+    // 2. 读写速率对比
+    renderSimpleLineChart('perfBytesChart', '速率 (KB/s)', times, [
+        { label: '写入', data: perfHistory.bytesIn, color: '#10b981' },
+        { label: '读取', data: perfHistory.bytesOut, color: '#6366f1' }
+    ]);
+
+    // 3. 请求延迟分布（当前值 + 历史折线）
+    renderSimpleLineChart('perfLatencyChart', '延迟 (ms)', times, [
+        { label: '平均延迟', data: perfHistory.latency, color: '#ef4444' }
+    ]);
+
+    // 4. 连接与IO效率（柱状图/折线混合）
+    renderConnectionChart('perfConnectionChart', perf);
+}
+
+// 简单折线图
+function renderSimpleLineChart(canvasId, yLabel, labels, datasets) {
+    var key = 'perf_' + canvasId;
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    var ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    ctx = ctx.getContext('2d');
+
+    var ds = datasets.map(function(d) {
+        return {
+            label: d.label,
+            data: d.data,
+            borderColor: d.color,
+            backgroundColor: d.color + '20',
+            tension: 0.4,
+            fill: true,
+            pointRadius: 2,
+            borderWidth: 2
+        };
+    });
+
+    perfChartInstances[key] = new Chart(ctx, {
+        type: 'line',
+        data: { labels: labels, datasets: ds },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'top', labels: { boxWidth: 12, font: { size: 10 } } }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: { display: true, text: yLabel, font: { size: 10 } },
+                    ticks: { font: { size: 9 } }
+                },
+                x: {
+                    ticks: { font: { size: 9 }, maxRotation: 45 }
+                }
+            }
+        }
+    });
+}
+
+// 连接与IO效率图表（柱状 + 信息展示）
+function renderConnectionChart(canvasId, perf) {
+    var key = 'perf_' + canvasId;
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    var ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    ctx = ctx.getContext('2d');
+
+    var ioRatio = perf.ioRatio || 0;
+    var ioWaitRatio = perf.ioWaitRatio || 0;
+    var connectionCount = perf.connectionCount || 0;
+    var connectionRate = perf.connectionCreationRate || 0;
+
+    perfChartInstances[key] = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['IO使用率(%)', 'IO等待率(%)', '连接数', '连接创建速率'],
+            datasets: [{
+                label: '当前值',
+                data: [ioRatio, ioWaitRatio, connectionCount, connectionRate],
+                backgroundColor: [
+                    'rgba(99,102,241,0.6)',
+                    'rgba(239,68,68,0.6)',
+                    'rgba(16,185,129,0.6)',
+                    'rgba(245,158,11,0.6)'
+                ],
+                borderColor: ['#6366f1', '#ef4444', '#10b981', '#f59e0b'],
+                borderWidth: 1,
+                borderRadius: 6
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: { font: { size: 9 } }
+                },
+                x: {
+                    ticks: { font: { size: 9 } }
+                }
+            }
+        }
+    });
+}
+
+// 简单版的"无可用集群"提示
+function showNoEnabledClustersSimple(sectionId) {
+    var section = document.getElementById(sectionId);
+    if (!section) return;
+    var statsGrid = section.querySelector('.stats-grid');
+    if (statsGrid) {
+        statsGrid.innerHTML = '<div class="text-center py-5 w-100"><i class="bi bi-exclamation-triangle text-muted" style="font-size:2rem;"></i><p class="text-muted mt-2 mb-0">没有可用的集群，请先在集群配置中添加并启用集群</p></div>';
+    }
+    var chartsRow = section.querySelector('.row.g-4');
+    if (chartsRow) chartsRow.innerHTML = '';
 }
 
 function renderConsumerLagChart(groups) {
@@ -1483,4 +1914,218 @@ function renderLineChart(canvasId, data, title) {
             scales: { y: { beginAtZero: true } }
         }
     });
+}
+
+// ==================== 性能监控 ====================
+var perfChartInstances = {};
+var perfHistory = { msgRate: [], bytesIn: [], bytesOut: [], latency: [], times: [] };
+var perfMaxHistory = 20; // 保留最近 20 个采样点
+
+// 加载性能指标
+async function loadPerformanceMetrics() {
+    var statsGrid = document.getElementById('perfStats');
+    if (!statsGrid) return;
+
+    try {
+        if (!hasEnabledClusters()) {
+            showNoEnabledClustersSimple('performance-section');
+            return;
+        }
+
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/monitor/performance');
+        var data = await res.json();
+        if (!data.success) {
+            updateStatCard('statBytesIn', '--', 'text-muted');
+            updateStatCard('statBytesOut', '--', 'text-muted');
+            updateStatCard('statReqRate', '--', 'text-muted');
+            updateStatCard('statLatency', '--', 'text-muted');
+            return;
+        }
+
+        var perf = data.data;
+        var bytesInRate = perf.bytesInRate || 0;
+        var bytesOutRate = perf.bytesOutRate || 0;
+        var reqRate = perf.requestRate || 0;
+        var latencyAvg = perf.requestLatencyAvg || 0;
+
+        // 更新统计卡片
+        updateStatCard('statBytesIn', formatBytes(bytesInRate), 'text-success');
+        updateStatCard('statBytesOut', formatBytes(bytesOutRate), 'text-primary');
+        updateStatCard('statReqRate', formatNumber(Math.round(reqRate)), 'text-warning');
+        updateStatCard('statLatency', latencyAvg.toFixed(1), 'text-danger');
+
+        // 记录历史数据
+        var now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        perfHistory.times.push(now);
+        perfHistory.msgRate.push(bytesInRate / 1024); // 转为 KB/s
+        perfHistory.bytesIn.push(bytesInRate / 1024);
+        perfHistory.bytesOut.push(bytesOutRate / 1024);
+        perfHistory.latency.push(latencyAvg);
+        if (perfHistory.times.length > perfMaxHistory) {
+            perfHistory.times.shift();
+            perfHistory.msgRate.shift();
+            perfHistory.bytesIn.shift();
+            perfHistory.bytesOut.shift();
+            perfHistory.latency.shift();
+        }
+
+        // 渲染图表
+        renderPerformanceCharts(perf);
+
+    } catch (e) {
+        console.warn('加载性能指标失败', e);
+    }
+}
+
+// 更新统计卡片
+function updateStatCard(id, value, cls) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (id === 'statBytesIn') el.innerHTML = '<span class="' + cls + '">' + value + '</span> KB/s';
+    else if (id === 'statBytesOut') el.innerHTML = '<span class="' + cls + '">' + value + '</span> KB/s';
+    else if (id === 'statReqRate') el.innerHTML = '<span class="' + cls + '">' + value + '</span> req/s';
+    else if (id === 'statLatency') el.innerHTML = '<span class="' + cls + '">' + value + '</span> ms';
+}
+
+// 格式化字节
+function formatBytes(bps) {
+    if (bps < 1024) return bps.toFixed(1) + ' B';
+    if (bps < 1048576) return (bps / 1024).toFixed(1);
+    return (bps / 1048576).toFixed(2) + ' MB';
+}
+
+// 渲染性能图表
+function renderPerformanceCharts(perf) {
+    var times = perfHistory.times;
+    var latencyAvg = perf.requestLatencyAvg || 0;
+    var latencyMax = perf.requestLatencyMax || 0;
+    var ioRatio = perf.ioRatio || 0;
+    var ioWaitRatio = perf.ioWaitRatio || 0;
+    var connectionCount = perf.connectionCount || 0;
+    var connectionRate = perf.connectionCreationRate || 0;
+
+    // 1. 消息吞吐量折线图
+    renderSimpleLineChart('perfMsgRateChart', '吞吐量 (KB/s)', times, [
+        { label: '写入速率', data: perfHistory.msgRate, color: '#10b981' }
+    ]);
+
+    // 2. 读写速率对比
+    renderSimpleLineChart('perfBytesChart', '速率 (KB/s)', times, [
+        { label: '写入', data: perfHistory.bytesIn, color: '#10b981' },
+        { label: '读取', data: perfHistory.bytesOut, color: '#6366f1' }
+    ]);
+
+    // 3. 请求延迟分布（当前值 + 历史折线）
+    renderSimpleLineChart('perfLatencyChart', '延迟 (ms)', times, [
+        { label: '平均延迟', data: perfHistory.latency, color: '#ef4444' }
+    ]);
+
+    // 4. 连接与IO效率（柱状图/折线混合）
+    renderConnectionChart('perfConnectionChart', perf);
+}
+
+// 简单折线图
+function renderSimpleLineChart(canvasId, yLabel, labels, datasets) {
+    var key = 'perf_' + canvasId;
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    var ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    ctx = ctx.getContext('2d');
+
+    var ds = datasets.map(function(d) {
+        return {
+            label: d.label,
+            data: d.data,
+            borderColor: d.color,
+            backgroundColor: d.color + '20',
+            tension: 0.4,
+            fill: true,
+            pointRadius: 2,
+            borderWidth: 2
+        };
+    });
+
+    perfChartInstances[key] = new Chart(ctx, {
+        type: 'line',
+        data: { labels: labels, datasets: ds },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'top', labels: { boxWidth: 12, font: { size: 10 } } }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: { display: true, text: yLabel, font: { size: 10 } },
+                    ticks: { font: { size: 9 } }
+                },
+                x: {
+                    ticks: { font: { size: 9 }, maxRotation: 45 }
+                }
+            }
+        }
+    });
+}
+
+// 连接与IO效率图表（柱状 + 信息展示）
+function renderConnectionChart(canvasId, perf) {
+    var key = 'perf_' + canvasId;
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    var ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    ctx = ctx.getContext('2d');
+
+    var ioRatio = perf.ioRatio || 0;
+    var ioWaitRatio = perf.ioWaitRatio || 0;
+    var connectionCount = perf.connectionCount || 0;
+    var connectionRate = perf.connectionCreationRate || 0;
+
+    perfChartInstances[key] = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['IO使用率(%)', 'IO等待率(%)', '连接数', '连接创建速率'],
+            datasets: [{
+                label: '当前值',
+                data: [ioRatio, ioWaitRatio, connectionCount, connectionRate],
+                backgroundColor: [
+                    'rgba(99,102,241,0.6)',
+                    'rgba(239,68,68,0.6)',
+                    'rgba(16,185,129,0.6)',
+                    'rgba(245,158,11,0.6)'
+                ],
+                borderColor: ['#6366f1', '#ef4444', '#10b981', '#f59e0b'],
+                borderWidth: 1,
+                borderRadius: 6
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: { font: { size: 9 } }
+                },
+                x: {
+                    ticks: { font: { size: 9 } }
+                }
+            }
+        }
+    });
+}
+
+// 简单版的"无可用集群"提示
+function showNoEnabledClustersSimple(sectionId) {
+    var section = document.getElementById(sectionId);
+    if (!section) return;
+    var statsGrid = section.querySelector('.stats-grid');
+    if (statsGrid) {
+        statsGrid.innerHTML = '<div class="text-center py-5 w-100"><i class="bi bi-exclamation-triangle text-muted" style="font-size:2rem;"></i><p class="text-muted mt-2 mb-0">没有可用的集群，请先在集群配置中添加并启用集群</p></div>';
+    }
+    var chartsRow = section.querySelector('.row.g-4');
+    if (chartsRow) chartsRow.innerHTML = '';
 }

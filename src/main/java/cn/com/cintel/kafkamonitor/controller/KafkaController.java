@@ -452,4 +452,25 @@ public class KafkaController {
         }
         return response;
     }
+
+    /**
+     * 获取集群性能指标（实时）
+     * 包含消息吞吐速率、读写速率、请求延迟、连接数等
+     */
+    @GetMapping("/{clusterName}/monitor/performance")
+    public Map<String, Object> getPerformanceMetrics(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getPerformanceMetrics(clusterName);
+            if (data.containsKey("success") && !(Boolean) data.get("success")) {
+                return data;
+            }
+            response.put("success", true);
+            response.put("data", data.get("data"));
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
 }

@@ -897,6 +897,12 @@
                         <span>消费者组</span>
                     </a>
                 </li>
+                <li class="nav-item">
+                    <a class="nav-link" href="#" onclick="showSection('performance')">
+                        <i class="bi bi-speedometer2"></i>
+                        <span>性能监控</span>
+                    </a>
+                </li>
             </ul>
         </div>
 
@@ -1081,6 +1087,84 @@
                     </thead>
                     <tbody></tbody>
                 </table>
+            </div>
+        </div>
+
+        <!-- Performance Section -->
+        <div id="performance-section" class="section">
+            <div class="section-header">
+                <h2><i class="bi bi-speedometer2 me-2"></i>性能监控</h2>
+                <div class="section-actions">
+                    <button class="btn btn-outline-secondary" onclick="loadPerformanceMetrics()">
+                        <i class="bi bi-arrow-clockwise"></i> 刷新
+                    </button>
+                </div>
+            </div>
+            <!-- 统计卡片 -->
+            <div class="stats-grid" id="perfStats">
+                <div class="stat-card">
+                    <div class="stat-icon"><i class="bi bi-arrow-up-circle text-success"></i></div>
+                    <div class="stat-info">
+                        <div class="stat-label">消息写入速率</div>
+                        <div class="stat-value" id="statBytesIn"><span class="text-muted">--</span> KB/s</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><i class="bi bi-arrow-down-circle text-primary"></i></div>
+                    <div class="stat-info">
+                        <div class="stat-label">消息读取速率</div>
+                        <div class="stat-value" id="statBytesOut"><span class="text-muted">--</span> KB/s</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><i class="bi bi-lightning-charge text-warning"></i></div>
+                    <div class="stat-info">
+                        <div class="stat-label">请求速率</div>
+                        <div class="stat-value" id="statReqRate"><span class="text-muted">--</span> req/s</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon"><i class="bi bi-clock-history text-danger"></i></div>
+                    <div class="stat-info">
+                        <div class="stat-label">平均延迟</div>
+                        <div class="stat-value" id="statLatency"><span class="text-muted">--</span> ms</div>
+                    </div>
+                </div>
+            </div>
+            <!-- 图表行 -->
+            <div class="row g-4">
+                <div class="col-md-6">
+                    <div class="card chart-card">
+                        <div class="card-body">
+                            <h6 class="card-title"><i class="bi bi-graph-up-arrow me-1"></i>消息吞吐量 (msg/s)</h6>
+                            <div style="height:240px"><canvas id="perfMsgRateChart"></canvas></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card chart-card">
+                        <div class="card-body">
+                            <h6 class="card-title"><i class="bi bi-arrow-left-right me-1"></i>读写速率对比 (KB/s)</h6>
+                            <div style="height:240px"><canvas id="perfBytesChart"></canvas></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card chart-card">
+                        <div class="card-body">
+                            <h6 class="card-title"><i class="bi bi-hourglass-split me-1"></i>请求延迟分布 (ms)</h6>
+                            <div style="height:240px"><canvas id="perfLatencyChart"></canvas></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card chart-card">
+                        <div class="card-body">
+                            <h6 class="card-title"><i class="bi bi-speedometer me-1"></i>连接与IO效率</h6>
+                            <div style="height:240px"><canvas id="perfConnectionChart"></canvas></div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 
