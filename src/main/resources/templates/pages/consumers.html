@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='消费者组', activePage='consumers', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-people me-2"></i>消费者组</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="loadConsumerGroups()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+    <div class="table-container">
+        <table class="table" id="consumerGroupsTable">
+            <thead><tr><th><i class="bi bi-person-badge me-1"></i>Group ID</th><th><i class="bi bi-circle-fill me-1"></i>状态</th><th><i class="bi bi-person-check me-1"></i>成员数</th><th><i class="bi bi-gear me-1"></i>操作</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</th:block>
+</html>

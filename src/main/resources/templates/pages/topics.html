@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='Topic管理', activePage='topics', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-collection me-2"></i>Topic管理</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="loadTopics()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+            <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#createTopicModal"><i class="bi bi-plus-lg"></i> 创建Topic</button>
+        </div>
+    </div>
+    <div class="table-container">
+        <table class="table" id="topicsTable">
+            <thead><tr><th><i class="bi bi-tag me-1"></i>Topic名称</th><th><i class="bi bi-distribute-vertical me-1"></i>分区数</th><th><i class="bi bi-copy me-1"></i>副本数</th><th><i class="bi bi-gear me-1"></i>操作</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</th:block>
+</html>

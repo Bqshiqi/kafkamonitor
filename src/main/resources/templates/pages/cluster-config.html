@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='集群配置', activePage='cluster-config', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-gear me-2"></i>Kafka集群配置</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="loadClusterConfigs()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+            <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#addClusterModal" onclick="prepareAddCluster()"><i class="bi bi-plus-lg"></i> 添加集群</button>
+        </div>
+    </div>
+    <div class="table-container">
+        <table class="table" id="clusterConfigsTable">
+            <thead><tr><th>ID</th><th>集群名称</th><th>Broker地址</th><th>安全协议</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</th:block>
+</html>

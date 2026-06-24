@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='消息生产', activePage='producer', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-send me-2"></i>消息生产</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="loadTopicSelects()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+    <div class="producer-card">
+        <div class="row">
+            <div class="col-md-6"><div class="mb-3"><label class="form-label">目标 Topic <span class="text-danger">*</span></label><select class="form-select" id="produceTopic"></select></div></div>
+            <div class="col-md-6"><div class="mb-3"><label class="form-label">消息 Key</label><input type="text" class="form-control" id="producerKey" placeholder="可选"></div></div>
+        </div>
+        <div class="mb-3"><label class="form-label">消息内容 <span class="text-danger">*</span></label><textarea class="form-control" id="producerValue" rows="4" placeholder='请输入消息内容（支持 JSON 格式）'></textarea></div>
+        <div class="row">
+            <div class="col-md-4"><div class="mb-3"><label class="form-label">压缩类型</label><select class="form-select" id="producerCompression"><option value="none">无压缩</option><option value="gzip">GZIP</option><option value="snappy">Snappy</option><option value="lz4">LZ4</option></select></div></div>
+            <div class="col-md-4"><div class="mb-3"><label class="form-label">确认模式</label><select class="form-select" id="producerAcks"><option value="all">all (-1)</option><option value="1">leader (1)</option><option value="0">none (0)</option></select></div></div>
+        </div>
+        <div class="d-flex gap-3">
+            <button class="btn btn-primary" onclick="produceMessage()"><i class="bi bi-send-fill me-1"></i> 发送单条</button>
+            <button class="btn btn-outline-secondary" onclick="produceBatch()"><i class="bi bi-stack me-1"></i> 批量发送100条</button>
+        </div>
+    </div>
+</th:block>
+</html>

@@ -38,52 +38,47 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// 切换显示区域
-function showSection(section) {
-    // 隐藏所有区域
-    document.querySelectorAll('.section').forEach(el => {
-        el.classList.remove('active');
-    });
+// 页面初始化：根据 URL 路径加载对应数据（先匹配更具体的路径）
+function initPage() {
+    var path = window.location.pathname;
+    if (path.includes('/page/cluster-config')) {
+        loadClusterConfigs();
+    } else if (path.includes('/page/cluster')) {
+        loadBrokers();
+    } else if (path.includes('/page/topics')) {
+        loadTopics();
+    } else if (path.includes('/page/consumers')) {
+        loadConsumerGroups();
+    } else if (path.includes('/page/performance')) {
+        loadPerformanceMetrics();
+    } else if (path.includes('/page/messages')) {
+        loadTopicSelects();
+    } else if (path.includes('/page/producer')) {
+        loadTopicSelects();
+    } else if (path.includes('/page/reports')) {
+        loadReports();
+    } else if (path.includes('/page/monitor')) {
+        loadMonitorCharts();
+    }
+}
 
-    // 显示选中区域
-    document.getElementById(section + '-section').classList.add('active');
+// 页面加载时自动初始化
+document.addEventListener('DOMContentLoaded', function() {
+    initPage();
+});
 
-    // 更新导航激活状态
-    document.querySelectorAll('.nav-link').forEach(link => {
-        link.classList.remove('active');
-    });
-    event.target.closest('.nav-link').classList.add('active');
-
-    // 根据切换的section加载对应数据
-    switch(section) {
-        case 'cluster':
-            loadBrokers();
-            break;
-        case 'topics':
-            loadTopics();
-            break;
-        case 'consumers':
-            loadConsumerGroups();
-            break;
-        case 'cluster-config':
-            loadClusterConfigs();
-            break;
-        case 'consume':
-        case 'producer':
-            loadTopicSelects();
-            break;
-        case 'monitor':
-            loadMonitorCharts();
-            break;
-        case 'performance':
-            loadPerformanceMetrics();
-            break;
+// 确保集群配置已加载到缓存
+async function ensureClustersLoaded() {
+    if (allClustersCache.length === 0) {
+        await loadClusterConfigs();
     }
 }
 
 // 加载Brokers
 async function loadBrokers() {
     try {
+        // 确保集群配置已加载
+        await ensureClustersLoaded();
         // 检查是否有可用集群
         if (!hasEnabledClusters()) {
             showNoEnabledClusters('#brokersTable tbody', 5);
@@ -98,6 +93,7 @@ async function loadBrokers() {
 
         if (data.success) {
             const tbody = document.querySelector('#brokersTable tbody');
+            if (!tbody) { hideLoading(); return; }
             tbody.innerHTML = '';
 
             const brokers = data.data || [];
@@ -155,6 +151,7 @@ async function loadBrokers() {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -163,6 +160,7 @@ async function loadBrokers() {
 // 加载Topics
 async function loadTopics() {
     try {
+        await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             showNoEnabledClusters('#topicsTable tbody', 4);
             return;
@@ -218,6 +216,7 @@ async function loadTopics() {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -402,6 +401,7 @@ async function createTopic() {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -429,6 +429,7 @@ async function deleteTopic(topicName) {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -437,6 +438,7 @@ async function deleteTopic(topicName) {
 // 加载消费者组
 async function loadConsumerGroups() {
     try {
+        await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             showNoEnabledClusters('#consumerGroupsTable tbody', 4);
             return;
@@ -506,6 +508,7 @@ async function loadConsumerGroups() {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -766,6 +769,7 @@ async function consumeMessages() {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -776,6 +780,7 @@ async function consumeMessages() {
  */
 async function loadTopicSelects() {
     try {
+        await ensureClustersLoaded();
         const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topic-names`);
         const data = await response.json();
         if (data.success && data.data) {
@@ -788,7 +793,7 @@ async function loadTopicSelects() {
                 names.forEach(name => {
                     sel.innerHTML += `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`;
                 });
-                sel.value = currentVal; // 保留之前的选择
+                sel.value = currentVal;
             });
         }
     } catch (e) {
@@ -820,48 +825,67 @@ function truncateString(str, maxLength) {
 
 // 发送消息
 async function produceMessage() {
-    const topic = document.getElementById('produceTopic').value.trim();
-    const key = document.getElementById('produceKey').value.trim();
-    const value = document.getElementById('produceValue').value;
-    const compressionType = document.getElementById('compressionType').value;
+    var topicEl = document.getElementById('produceTopic');
+    var keyEl = document.getElementById('producerKey');
+    var valueEl = document.getElementById('producerValue');
+    var compressionEl = document.getElementById('producerCompression');
+    if (!topicEl || !valueEl) return;
 
-    if (!topic) {
-        showToast('请输入Topic名称', 'error');
-        return;
+    var topic = topicEl.value.trim();
+    var key = keyEl ? keyEl.value.trim() : '';
+    var value = valueEl.value;
+    var compressionType = compressionEl ? compressionEl.value : 'none';
+
+    if (!topic) { showToast('请输入 Topic 名称', 'error'); return; }
+    if (!value) { showToast('请输入消息内容', 'error'); return; }
+
+    await ensureClustersLoaded();
+    await doProduce(topic, key, value, compressionType, true);
+}
+
+// 批量发送100条
+async function produceBatch() {
+    var topicEl = document.getElementById('produceTopic');
+    var valueEl = document.getElementById('producerValue');
+    if (!topicEl || !valueEl) return;
+
+    var topic = topicEl.value.trim();
+    var baseValue = valueEl.value || 'batch-test-message';
+    if (!topic) { showToast('请输入 Topic 名称', 'error'); return; }
+
+    await ensureClustersLoaded();
+
+    var successCount = 0, failCount = 0;
+    showLoading();
+    for (var i = 0; i < 100; i++) {
+        var result = await doProduce(topic, null, baseValue + ' [' + (i + 1) + '/100]', 'none', false);
+        if (result) successCount++; else failCount++;
     }
+    hideLoading();
+    showToast('批量发送完成：成功 ' + successCount + ' 条，失败 ' + failCount + ' 条', successCount > 0 ? 'success' : 'error');
+}
 
-    if (!value) {
-        showToast('请输入消息内容', 'error');
-        return;
-    }
-
+async function doProduce(topic, key, value, compressionType, showResult) {
     try {
-        showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/produce`, {
+        var response = await fetch(API_BASE + '/' + currentCluster + '/produce', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                topic: topic,
-                key: key || null,
-                value: value,
-                compressionType: compressionType || null
-            })
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topic: topic, key: key || null, value: value, compressionType: compressionType || 'none' })
         });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`消息发送成功! Partition: ${data.data.partition}, Offset: ${data.data.offset}`, 'success');
-            document.getElementById('produceValue').value = '';
-        } else {
-            showToast('发送失败: ' + data.error, 'error');
+        var data = await response.json();
+        if (showResult) {
+            if (data.success) {
+                showToast('发送成功! Partition: ' + data.data.partition + ', Offset: ' + data.data.offset, 'success');
+                var ev = document.getElementById('producerValue');
+                if (ev) ev.value = '';
+            } else {
+                showToast('发送失败: ' + data.error, 'error');
+            }
         }
-        hideLoading();
+        return data.success;
     } catch (error) {
-        hideLoading();
-        showToast('请求失败: ' + error.message, 'error');
+        if (showResult) showToast('请求失败: ' + error.message, 'error');
+        return false;
     }
 }
 
@@ -1032,15 +1056,9 @@ async function loadCurrentUser() {
     }
 }
 
-// 页面加载完成后初始化
+// 加载当前用户信息（所有页面通用）
 document.addEventListener('DOMContentLoaded', function() {
     loadCurrentUser();
-    // 先加载集群配置，再加载其他数据
-    loadClusterConfigs().then(() => {
-        loadBrokers();
-    }).catch(() => {
-        loadBrokers();
-    });
 });
 
 // ==================== 集群配置管理 ====================
@@ -1051,74 +1069,62 @@ let editingClusterId = null;
 let allClustersCache = [];
 
 // 加载集群配置列表（包括已停用的）
+// 可在任何页面安全调用：缓存集群数据 + 更新集群选择器，仅当存在配置表格时才渲染
 async function loadClusterConfigs() {
     try {
         showLoading();
-        // 使用 GET /api/clusters 获取所有集群（包括停用的）
         const response = await fetch('/api/clusters');
         const data = await response.json();
 
-        if (data.success) {
-            allClustersCache = data.data; // 缓存所有集群数据
-            const tbody = document.querySelector('#clusterConfigTable tbody');
-            tbody.innerHTML = '';
-
-            if (!data.data || data.data.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="7" class="text-center py-5">
-                            <div class="empty-state">
-                                <i class="bi bi-server"></i>
-                                <h5>暂无集群配置</h5>
-                                <p class="text-muted">点击"添加集群"按钮添加新的集群</p>
-                            </div>
-                        </td>
-                    </tr>
-                `;
-                // 恢复默认集群选项
-                updateClusterSelector([]);
-                hideLoading();
-                return;
-            }
-
-            data.data.forEach(cluster => {
-                const row = tbody.insertRow();
-                // 停用的集群行添加灰色样式
-                if (!cluster.enabled) {
-                    row.style.opacity = '0.5';
-                }
-                row.innerHTML = `
-                    <td>${cluster.id}</td>
-                    <td>
-                        <strong>${escapeHtml(cluster.clusterName)}</strong>
-                        ${!cluster.enabled ? '<span class="badge badge-secondary ms-2">已停用</span>' : ''}
-                    </td>
-                    <td><code>${escapeHtml(cluster.bootstrapServers)}</code></td>
-                    <td><span class="badge badge-info">${escapeHtml(cluster.securityProtocol)}</span></td>
-                    <td><span class="badge badge-${cluster.enabled ? 'success' : 'danger'}">${cluster.enabled ? '启用' : '停用'}</span></td>
-                    <td>${escapeHtml(cluster.remark) || '-'}</td>
-                    <td>
-                        <div class="action-buttons">
-                            <button class="btn-info-action" onclick="editCluster(${cluster.id})" title="编辑">
-                                <i class="bi bi-pencil"></i>
-                            </button>
-                            <button class="${cluster.enabled ? 'btn-warning-action' : 'btn-info-action'}" onclick="toggleCluster(${cluster.id}, ${!cluster.enabled})" title="${cluster.enabled ? '停用' : '启用'}">
-                                <i class="bi bi-power"></i>
-                            </button>
-                            <button class="btn-danger-action" onclick="deleteCluster(${cluster.id}, '${escapeHtml(cluster.clusterName)}')" title="删除">
-                                <i class="bi bi-trash"></i>
-                            </button>
-                        </div>
-                    </td>
-                `;
-            });
-
-            updateClusterSelector(data.data);
-        } else {
+        if (!data.success) {
             showToast('加载失败: ' + data.error, 'error');
+            hideLoading();
+            return;
         }
+
+        allClustersCache = data.data || [];
+
+        // 渲染配置表格（仅集群配置页存在，防御性检查所有DOM操作）
+        try {
+            var tbody = document.querySelector('#clusterConfigsTable tbody');
+            if (tbody) {
+                tbody.innerHTML = '';
+                if (allClustersCache.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5"><div class="empty-state"><i class="bi bi-server"></i><h5>暂无集群配置</h5><p class="text-muted">点击"添加集群"按钮添加新的集群</p></div></td></tr>';
+                } else {
+                    allClustersCache.forEach(function(cluster) {
+                        var row = tbody.insertRow();
+                        if (!cluster.enabled) row.style.opacity = '0.5';
+                        row.innerHTML =
+                            '<td>' + (cluster.id != null ? cluster.id : '') + '</td>' +
+                            '<td><strong>' + escapeHtml(cluster.clusterName || '') + '</strong>' +
+                            (!cluster.enabled ? '<span class="badge badge-secondary ms-2">已停用</span>' : '') + '</td>' +
+                            '<td><code>' + escapeHtml(cluster.bootstrapServers || '') + '</code></td>' +
+                            '<td><span class="badge badge-info">' + escapeHtml(cluster.securityProtocol || '') + '</span></td>' +
+                            '<td><span class="badge badge-' + (cluster.enabled ? 'success' : 'danger') + '">' + (cluster.enabled ? '启用' : '停用') + '</span></td>' +
+                            '<td>' + (escapeHtml(cluster.remark) || '-') + '</td>' +
+                            '<td><div class="action-buttons">' +
+                            '<button class="btn-info-action" onclick="editCluster(' + cluster.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+                            '<button class="' + (cluster.enabled ? 'btn-warning-action' : 'btn-info-action') + '" onclick="toggleCluster(' + cluster.id + ', ' + (!cluster.enabled) + ')" title="' + (cluster.enabled ? '停用' : '启用') + '"><i class="bi bi-power"></i></button>' +
+                            '<button class="btn-danger-action" onclick="deleteCluster(' + cluster.id + ', \'' + escapeHtml(cluster.clusterName || '') + '\')" title="删除"><i class="bi bi-trash"></i></button>' +
+                            '</div></td>';
+                    });
+                }
+            }
+        } catch (renderErr) {
+            console.error('渲染集群配置表格时出错:', renderErr);
+        }
+
+        // 更新侧边栏集群选择器（所有页面通用）
+        try {
+            updateClusterSelector(allClustersCache);
+        } catch (selErr) {
+            console.warn('更新集群选择器失败:', selErr);
+        }
+
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -1126,8 +1132,9 @@ async function loadClusterConfigs() {
 
 // 更新集群选择器（只显示启用的集群到侧边栏）
 function updateClusterSelector(clusters) {
-    const select = document.getElementById('clusterSelect');
-    const currentValue = select.value;
+    var select = document.getElementById('clusterSelect');
+    if (!select) return;
+    var currentValue = select.value;
     select.innerHTML = '';
 
     if (!clusters || clusters.length === 0) {
@@ -1270,6 +1277,7 @@ async function saveCluster() {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -1349,6 +1357,7 @@ async function deleteCluster(id, clusterName) {
         }
         hideLoading();
     } catch (error) {
+        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
@@ -1370,6 +1379,7 @@ let chartInstances = {};
 /** 加载监控图表数据 */
 async function loadMonitorCharts() {
     try {
+        await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             ['statClusterCount','statTopicCount','statGroupCount','statTotalLag']
                 .forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '-'; });
@@ -1443,6 +1453,7 @@ async function loadPerformanceMetrics() {
     if (!statsGrid) return;
 
     try {
+        await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             showNoEnabledClustersSimple('performance-section');
             return;
@@ -1680,6 +1691,7 @@ async function loadPerformanceMetrics() {
     if (!statsGrid) return;
 
     try {
+        await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             showNoEnabledClustersSimple('performance-section');
             return;
@@ -1961,6 +1973,7 @@ async function loadPerformanceMetrics() {
     if (!statsGrid) return;
 
     try {
+        await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             showNoEnabledClustersSimple('performance-section');
             return;
