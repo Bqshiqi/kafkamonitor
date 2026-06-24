@@ -1,497 +1,210 @@
 # Kafka Monitor 使用指南
 
-## 目录
-1. [快速开始](#快速开始)
-2. [功能使用说明](#功能使用说明)
-3. [常见问题](#常见问题)
-4. [最佳实践](#最佳实践)
-
 ## 快速开始
 
-### 方式一：本地运行（推荐用于开发）
+### 前提条件
+- Java 17+ / Maven 3.6+ / MySQL 8.0+ / Kafka 集群
 
-#### 前置条件
-- Java 17 或更高版本
-- Maven 3.6 或更高版本
-- Kafka集群（本地或远程）
+### 启动步骤
 
-#### 步骤
+1. 创建数据库：`CREATE DATABASE kafka_monitor DEFAULT CHARSET utf8mb4;`
+2. 编辑 `application.properties` 配置 MySQL 连接
+3. 启动：`mvn spring-boot:run`
+4. 访问 http://localhost:8080
+5. **首次使用**：进入「集群配置」页面（`/page/cluster-config`）添加并启用集群
+6. 在左侧「选择集群」下拉框切换目标集群
 
-1. **配置Kafka集群**
-   
-   编辑 `src/main/resources/application.properties`:
-   ```properties
-   kafka.clusters[0].name=default
-   kafka.clusters[0].bootstrap-servers=localhost:9092
-   kafka.clusters[0].security.protocol=PLAINTEXT
-   ```
+---
 
-2. **启动应用**
-   
-   Windows:
-   ```bash
-   start.bat
-   ```
-   
-   Linux/Mac:
-   ```bash
-   chmod +x start.sh
-   ./start.sh
-   ```
-   
-   或使用Maven:
-   ```bash
-   mvn spring-boot:run
-   ```
+## 页面导航
 
-3. **访问应用**
-   
-   打开浏览器访问: http://localhost:8080
+侧边栏分为三个分组，共 9 个功能页面：
 
-### 方式二：Docker运行（推荐用于测试）
+| 分组 | 页面 | 路径 |
+|------|------|------|
+| 监控 | 集群节点 | `/page/cluster` |
+| 监控 | Topic管理 | `/page/topics` |
+| 监控 | 消费者组 | `/page/consumers` |
+| 监控 | 性能监控 | `/page/performance` |
+| 消息 | 消息浏览 | `/page/messages` |
+| 消息 | 消息生产 | `/page/producer` |
+| 工具 | 巡检报表 | `/page/reports` |
+| 工具 | 监控图表 | `/page/monitor` |
+| 工具 | 集群配置 | `/page/cluster-config` |
 
-1. **启动Kafka和Monitor**
-   ```bash
-   docker-compose up -d
-   ```
+**侧边栏折叠**：点击标题右侧的 `«` 按钮可折叠侧边栏为图标模式，鼠标悬停图标显示功能名称。
 
-2. **访问应用**
-   
-   打开浏览器访问: http://localhost:8080
+---
 
-3. **停止服务**
-   ```bash
-   docker-compose down
-   ```
+## 功能说明
 
-### 方式三：JAR包运行（推荐用于生产）
+### 1. 集群节点
 
-1. **编译打包**
-   ```bash
-   mvn clean package -DskipTests
-   ```
+查看所有 Broker 节点，含在线/离线状态。
 
-2. **运行应用**
-   ```bash
-   java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
-   ```
+- 统计卡片：节点总数 / 在线数 / 离线数
+- 离线节点半透明显示
+- 点击「刷新」更新数据
 
-## 功能使用说明
-
-### 1. 集群节点管理
-
-#### 查看Broker列表
-1. 点击左侧菜单"集群节点"
-2. 页面自动显示所有Broker节点信息（含离线节点）
-3. 点击"刷新"按钮更新数据
-
-**显示信息**:
-- Broker ID、Host、Port、Rack
-- **在线/离线状态**（绿色在线 / 红色离线徽章）
-- **统计卡片**: 节点总数、在线数、离线数
-- 离线节点行半透明显示
-
-> 节点信息自动持久化到 MySQL `broker_node` 表，离线节点保留上次记录的 Host/Port。
+> 节点信息自动持久化到 MySQL `broker_node` 表。
 
 ### 2. Topic管理
 
-#### 查看Topic列表
-1. 点击"Topic管理"
-2. 查看所有 Topic（分区数、副本因子、内部标识）
-3. 点击"详情"查看完整分区信息
+查看/创建/删除 Topic。
 
-> Topic 列表自动持久化到 MySQL `topic_record` 表。Kafka 离线时自动回退到数据库缓存。
+- 列表显示：Topic 名称、分区数、副本数
+- 点击「详情」查看分区信息（Leader / Replicas / ISR / Offset）
+- 点击「创建Topic」打开模态框，填写名称、分区数、副本数
 
-**批量创建** (通过API):
+> Topic 列表持久化到 MySQL `topic_record` 表，Kafka 离线时回退到缓存。
+
+**API 批量创建**：
 ```bash
 curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
   -H "Content-Type: application/json" \
-  -d '[
-    {"name": "topic1", "partitions": 3, "replicationFactor": 1},
-    {"name": "topic2", "partitions": 6, "replicationFactor": 1}
-  ]'
+  -d '[{"name":"topic1","partitions":3,"replicationFactor":1}]'
 ```
 
-#### 删除Topic
-1. 在Topic列表中找到要删除的Topic
-2. 点击"删除"按钮
-3. 确认删除操作
+### 3. 消费者组
 
-⚠️ **警告**: 删除操作不可恢复！
+查看消费者组列表和详情。
 
-#### 查看Topic详情
-点击Topic行的"详情"按钮，可以看到:
-- 是否为内部Topic
-- 所有分区的详细信息:
-  - Partition ID
-  - Leader Broker
-  - Replicas列表
-  - ISR (In-Sync Replicas)列表
-  - 消息数量
+- 列表显示：Group ID、状态（Stable/Empty/Dead 等）、成员数、协议
+- **点击「▶ 详情」展开行内详情**：
+  - 状态/协议/成员数元数据卡片
+  - **分区消费详情表格** — 合并了成员信息与 Offsets 信息
+    - Topic | 分区 | 消费者(Client ID) | Host | Offset | Log End | Lag
+  - Lag > 0 红色加粗告警
+- 点击「统计」查看消费者组汇总（消息总量、积压量等）
 
-#### 增加分区
-通过API操作:
-```bash
-curl -X POST http://localhost:8080/api/kafka/default/topics/my-topic/partitions \
-  -H "Content-Type: application/json" \
-  -d '{"partitionCount": 6}'
-```
+### 4. 性能监控 ✨
 
-⚠️ **注意**: 分区数只能增加，不能减少！
+实时监控 Kafka 集群性能指标。
 
-### 3. 消费者组管理
+- **统计卡片**：
+  - 消息写入速率 (KB/s)
+  - 消息读取速率 (KB/s)
+  - 请求速率 (req/s)
+  - 平均延迟 (ms)
+- **4 个图表**：
+  - 消息吞吐量折线图（历史趋势）
+  - 读写速率对比（双线折线图）
+  - 请求延迟分布折线图
+  - 连接与 IO 效率柱状图
 
-#### 查看消费者组列表
-1. 点击"消费者组"
-2. 查看所有消费者组
-3. 状态说明:
-   - 🟢 **Stable**: 正常运行
-   - ⚪ **Empty**: 没有活跃成员
-   - 🟡 **PreparingRebalance**: 准备重新平衡
-   - 🔵 **CompletingRebalance**: 完成重新平衡
-   - 🔴 **Dead**: 已死亡
+> 数据来源：AdminClient 内置 metrics，无需额外 JMX 配置。首次打开需等待集群加载。
 
-#### 查看消费者组详情
-点击"详情"按钮，可以看到:
-- 组成员列表:
-  - Member ID
-  - Client ID
-  - Host地址
-  - 分配的分区
-- Offset信息表格:
-  - Topic名称
-  - Partition
-  - Current Offset (当前消费位置)
-  - Log End Offset (最新消息位置)
-  - Lag (积压量)
+### 5. 消息浏览
 
-#### 查看统计信息
-点击"统计"按钮，显示:
-- 消息总量
-- 已提交总量
-- 积压总量
-- Topic数量
-- 分区数量
-- 成员数量
+消费并查看 Kafka 消息。
 
-### 4. 消息浏览
+- 从下拉框选择 Topic（从 MySQL 读取）
+- 设置最大消息数（默认 100）和超时（默认 5000ms）
+- 表格展示：Partition / Offset / Key / Value / Timestamp / Headers
 
-#### 消费消息
-1. 点击"消息浏览"
-2. **从下拉框选择 Topic**（数据来源于 MySQL `topic_record` 表）
-3. 设置参数:
-   - 最大消息数（默认100）
-   - 超时时间ms（默认5000）
-4. 点击"消费"按钮
+### 6. 消息生产
 
-**显示信息**:
-- Partition: 消息所在分区
-- Offset: 消息偏移量
-- Key: 消息键
-- Value: 消息值（超过100字符会截断）
-- Timestamp: 消息时间戳
-- Headers: 消息头（JSON格式）
+向 Kafka 发送消息。
 
-#### 从指定Offset消费 (通过API)
-```bash
-curl -X POST http://localhost:8080/api/kafka/default/consume/from-offset \
-  -H "Content-Type: application/json" \
-  -d '{
-    "topic": "my-topic",
-    "partition": 0,
-    "offset": 100,
-    "maxMessages": 50,
-    "timeoutMs": 5000
-  }'
-```
+- 从下拉框选择 Topic
+- 填写 Key（可选）、Value（必填）
+- **压缩类型**：无/GZIP/Snappy/LZ4
+- **确认模式**：all（最安全）/ leader（平衡）/ none（最快）
+- **发送单条**：成功后显示 Partition/Offset，清空内容区
+- **批量发送 100 条**：显示汇总（成功 X 条，失败 Y 条）
 
-### 5. 消息生产
+### 7. 巡检报表
 
-#### 发送单条消息
-1. 点击"消息生产"
-2. 填写信息:
-   - **Topic（从下拉框选择）**，来源于 MySQL
-   - Key（可选）
-   - Value（必填）
-   - 压缩类型（可选）
-3. 点击"发送消息"
+消费者组 Offset 巡检。
 
-**支持的消息头**: 目前通过代码添加，界面简化处理
+- 自动加载所有消费者组的统计信息
+- Lag > 0 红色高亮告警
+- 点击「刷新」更新数据
 
-#### 批量发送 (通过API)
-```bash
-curl -X POST http://localhost:8080/api/kafka/default/produce/batch \
-  -H "Content-Type: application/json" \
-  -d '[
-    {
-      "topic": "my-topic",
-      "key": "key1",
-      "value": "message1",
-      "compressionType": "gzip"
-    },
-    {
-      "topic": "my-topic",
-      "key": "key2",
-      "value": "message2",
-      "compressionType": "gzip"
-    }
-  ]'
-```
+### 8. 监控图表
 
-#### 指定分区发送
-```bash
-curl -X POST http://localhost:8080/api/kafka/default/produce \
-  -H "Content-Type: application/json" \
-  -d '{
-    "topic": "my-topic",
-    "partition": 2,
-    "key": "key1",
-    "value": "message to partition 2"
-  }'
-```
+可视化监控大盘。
 
-#### 添加Headers (通过API)
-```bash
-curl -X POST http://localhost:8080/api/kafka/default/produce \
-  -H "Content-Type: application/json" \
-  -d '{
-    "topic": "my-topic",
-    "key": "key1",
-    "value": "message with headers",
-    "headers": {
-      "header1": "value1",
-      "header2": "value2"
-    }
-  }'
-```
+- 统计卡片：集群数量 / Topic 数量 / 消费者组数 / 总积压量
+- **节点状态分布**：在线/离线饼图
+- **Topic 分区排行**：Top 10 柱状图
+- **消费者组 Lag**：Top 15 柱状图（颜色分级：>10K 红 / >1K 黄 / 其余绿）
 
-### 6. Offset巡检报表
+### 9. 集群配置
 
-1. 点击"巡检报表"
-2. 点击"生成报表"
-3. 查看所有消费者组的统计卡片
+管理 Kafka 集群连接配置。
 
-**报表内容**:
-- 每个消费者组的汇总信息
-- 积压量用红色高亮显示
-- 实时更新数据
+- 列表显示所有集群（含停用），有 ID/名称/地址/协议/状态/备注/操作列
+- **添加集群**：模态框，支持 PLAINTEXT / SSL / SASL 协议
+- **编辑/启停/删除**：操作列按钮
+- 侧边栏下拉框自动同步启用的集群
+
+---
 
 ## 常见问题
 
-### Q1: 无法连接到Kafka集群
+### Q1: 页面没有数据
+确认已在「集群配置」页面添加并启用了集群，然后在左侧下拉框选择正确的集群。
 
-**问题**: 页面显示连接错误
+### Q2: 性能监控无数据
+首次加载需等待集群配置加载完成。如仍无数据，检查集群连接是否正常。
 
-**解决方案**:
-1. 检查`application.properties`中的bootstrap-servers配置
-2. 确认Kafka集群正在运行
-3. 检查网络连通性: `telnet kafka-host 9092`
-4. 检查防火墙设置
+### Q3: 消息生产下拉框无 Topic
+Topic 列表从 MySQL 读取，需先通过「Topic管理」或手动创建 Topic。
 
-### Q2: 认证失败
+### Q4: 集群配置表头与数据不对齐
+刷新浏览器缓存（Ctrl+Shift+R）。
 
-**问题**: SASL或SSL认证失败
+---
 
-**解决方案**:
-1. 检查用户名和密码是否正确
-2. 验证JAAS配置格式
-3. 确认证书文件路径正确
-4. 检查Kafka服务端配置
+## API 示例
 
-详见 `CONFIGURATION.md`
-
-### Q3: 消费不到消息
-
-**问题**: 消费消息时返回空
-
-**解决方案**:
-1. 确认Topic中有消息: 使用kafka-console-consumer验证
-2. 检查auto.offset.reset配置（默认为earliest）
-3. 增加超时时间
-4. 检查消费者组是否已经消费完所有消息
-
-### Q4: 创建Topic失败
-
-**问题**: 创建Topic时报错
-
-**解决方案**:
-1. 检查副本数不能超过Broker数量
-2. 确认用户有创建Topic的权限
-3. 检查Topic名称是否符合规范（只允许字母、数字、下划线、中划线、点）
-
-### Q5: 内存占用过高
-
-**问题**: 应用占用大量内存
-
-**解决方案**:
-1. 限制JVM堆大小:
-   ```bash
-   java -Xms512m -Xmx2g -jar kafkamonitor.jar
-   ```
-2. 减少一次性消费的消息数量
-3. 避免同时打开多个大Topic
-
-### Q6: 中文乱码
-
-**问题**: 消息中的中文显示为乱码
-
-**解决方案**:
-确保消息使用UTF-8编码:
-```java
-// 生产者
-producer.send(new ProducerRecord<>(topic, key, value.getBytes(StandardCharsets.UTF_8)));
-```
-
-## 最佳实践
-
-### 1. 安全配置
-
-✅ **推荐**:
-- 生产环境使用SASL_SSL协议
-- 定期更换密码
-- 限制管理权限
-- 启用HTTPS
-
-❌ **避免**:
-- 在生产环境使用PLAINTEXT
-- 硬编码密码在配置文件中
-- 使用默认密码
-
-### 2. 性能优化
-
-✅ **推荐**:
-- 合理设置分区数（通常是Broker数量的整数倍）
-- 批量操作优于单次操作
-- 定期清理不需要的Topic
-- 监控消费者lag
-
-❌ **避免**:
-- 一次性消费过多消息（建议<1000）
-- 频繁创建和删除Topic
-- 忽略消费者积压
-
-### 3. 监控告警
-
-✅ **建议监控的指标**:
-- 消费者lag > 10000 时告警
-- Broker宕机
-- Topic分区leader变更
-- 磁盘使用率 > 80%
-
-### 4. 备份策略
-
-✅ **建议**:
-- 定期备份重要Topic的数据
-- 记录所有配置变更
-- 保留操作日志
-
-### 5. 资源规划
-
-**小型集群** (< 5 Brokers):
-- JVM: -Xms512m -Xmx1g
-- 并发连接数: < 50
-
-**中型集群** (5-20 Brokers):
-- JVM: -Xms1g -Xmx2g
-- 并发连接数: < 200
-
-**大型集群** (> 20 Brokers):
-- JVM: -Xms2g -Xmx4g
-- 考虑部署多个Monitor实例
-
-## API使用示例
-
-### JavaScript (Fetch API)
-
+### JavaScript
 ```javascript
-// 获取Topic列表
-async function getTopics() {
-  const response = await fetch('/api/kafka/default/topics');
-  const data = await response.json();
-  console.log(data.data);
-}
-
+const BASE = '/api/kafka/default';
+// 获取 Topic
+const res = await fetch(`${BASE}/topics`);
+const data = await res.json();
 // 发送消息
-async function sendMessage(topic, value) {
-  const response = await fetch('/api/kafka/default/produce', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      topic: topic,
-      value: value
-    })
-  });
-  return await response.json();
-}
+await fetch(`${BASE}/produce`, {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({topic: 'test', value: 'hello'})
+});
 ```
 
-### Python (requests)
-
+### Python
 ```python
 import requests
-
-BASE_URL = 'http://localhost:8080/api/kafka/default'
-
-# 获取Brokers
-response = requests.get(f'{BASE_URL}/brokers')
-print(response.json())
-
-# 创建Topic
-response = requests.post(f'{BASE_URL}/topics', json={
-    'name': 'test-topic',
-    'partitions': 3,
-    'replicationFactor': 1
-})
-print(response.json())
-
-# 发送消息
-response = requests.post(f'{BASE_URL}/produce', json={
-    'topic': 'test-topic',
-    'key': 'key1',
-    'value': 'Hello Kafka!'
-})
-print(response.json())
+BASE = 'http://localhost:8080/api/kafka/default'
+requests.get(f'{BASE}/brokers').json()
+requests.post(f'{BASE}/produce', json={'topic':'test','value':'hello'})
 ```
 
 ### cURL
-
 ```bash
-# 获取消费者组列表
 curl http://localhost:8080/api/kafka/default/consumer-groups
-
-# 获取消费者组统计
-curl http://localhost:8080/api/kafka/default/consumer-groups/my-group/stats
-
-# 批量创建Topic
-curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
+curl -X POST http://localhost:8080/api/kafka/default/produce \
   -H "Content-Type: application/json" \
-  -d '[{"name":"topic1","partitions":3},{"name":"topic2","partitions":6}]'
+  -d '{"topic":"test","value":"hello"}'
 ```
 
-## 技术支持
-
-如遇到问题:
-1. 查看README.md了解项目概况
-2. 查看CONFIGURATION.md了解配置详情
-3. 查看本使用指南的常见问题部分
-4. 提交Issue到项目仓库
+---
 
 ## 更新日志
 
+### v1.2.0 (2026-06-24)
+- ✅ 多页面架构：单页拆分为 9 个独立页面（Thymeleaf 布局 + 片段）
+- ✅ 性能监控页面：消息吞吐量、读写速率、延迟、IO 效率
+- ✅ 消费者组行内展开详情（成员 + Offsets 合并表格）
+- ✅ 侧边栏可折叠（图标模式 + 悬浮显示名称）
+- ✅ 消息生产批量发送 100 条 + 成功/失败提示
+- ✅ 确认模式（acks）配置支持
+
 ### v1.1.0 (2026-05-22)
-- ✅ 节点状态实时探测（在线/离线标识）
-- ✅ 节点信息持久化到 MySQL（broker_node 表）
-- ✅ Topic 信息持久化到 MySQL（topic_record 表）
-- ✅ 消息浏览/生产 Topic 改为下拉框选择
-- ✅ AdminClient 全局超时配置（防止离线节点卡死）
-- ✅ Session 改用 JDBC 存储（替代 Redis）
-- ✅ 消息服务优先从数据库读取集群配置
+- ✅ 节点状态实时探测、节点/Topic 信息持久化到 MySQL
+- ✅ Topic 下拉框选择、AdminClient 超时配置
+- ✅ Session JDBC 存储
 
 ### v1.0.0 (2026-05-19)
-- ✅ 初始版本发布
-- ✅ 完整的集群管理功能
-- ✅ Topic全生命周期管理
-- ✅ 消费者组监控
-- ✅ 消息浏览和生产
-- ✅ 多协议认证支持
-- ✅ Offset巡检报表
+- ✅ 初始版本：集群管理、Topic 管理、消费者组、消息操作、巡检报表

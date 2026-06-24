@@ -1,6 +1,18 @@
 # Kafka Monitor 配置指南
 
-## 基本配置
+## 配置方式
+
+Kafka Monitor 支持两种配置方式（优先级从高到低）：
+1. **数据库配置**（推荐）— 通过 Web UI「集群配置」页面动态添加
+2. **配置文件** — `application.properties` 静态定义
+
+> 集群配置优先从 MySQL 读取，配置文件兜底。
+
+## 数据库配置（推荐）
+
+启动应用后，访问「集群配置」页面（`/page/cluster-config`），点击「添加集群」即可通过 Web UI 配置。配置自动持久化到 MySQL `kafka_cluster` 表。
+
+## 配置文件方式
 
 ### 单集群配置（无认证）
 
@@ -13,19 +25,19 @@ kafka.clusters[0].security.protocol=PLAINTEXT
 ### 多集群配置
 
 ```properties
-# 集群1 - 本地开发环境
+# 集群1 - 本地开发
 kafka.clusters[0].name=dev
 kafka.clusters[0].bootstrap-servers=localhost:9092
 kafka.clusters[0].security.protocol=PLAINTEXT
 
-# 集群2 - 测试环境
+# 集群2 - 测试环境 SASL
 kafka.clusters[1].name=test
 kafka.clusters[1].bootstrap-servers=test-kafka-1:9092,test-kafka-2:9092
 kafka.clusters[1].security.protocol=SASL_PLAINTEXT
 kafka.clusters[1].security.sasl-mechanism=PLAIN
-kafka.clusters[1].security.jaas-config=org.apache.kafka.common.security.plain.PlainLoginModule required username="testuser" password="testpass";
+kafka.clusters[1].security.jaas-config=org.apache.kafka.common.security.plain.PlainLoginModule required username="user" password="pass";
 
-# 集群3 - 生产环境
+# 集群3 - 生产环境 SASL_SSL
 kafka.clusters[2].name=prod
 kafka.clusters[2].bootstrap-servers=prod-kafka-1:9092,prod-kafka-2:9092,prod-kafka-3:9092
 kafka.clusters[2].security.protocol=SASL_SSL
@@ -33,34 +45,23 @@ kafka.clusters[2].security.sasl-mechanism=SCRAM-SHA-512
 kafka.clusters[2].security.jaas-config=org.apache.kafka.common.security.scram.ScramLoginModule required username="produser" password="prodpass";
 ```
 
-## 安全配置示例
+## 安全认证配置示例
 
-### 1. SASL/PLAIN 认证
-
+### SASL/PLAIN
 ```properties
 kafka.clusters[0].security.protocol=SASL_PLAINTEXT
 kafka.clusters[0].security.sasl-mechanism=PLAIN
 kafka.clusters[0].security.jaas-config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="admin-secret";
 ```
 
-### 2. SASL/SCRAM-SHA-256
-
+### SASL/SCRAM-SHA-256 / SHA-512
 ```properties
 kafka.clusters[0].security.protocol=SASL_PLAINTEXT
 kafka.clusters[0].security.sasl-mechanism=SCRAM-SHA-256
 kafka.clusters[0].security.jaas-config=org.apache.kafka.common.security.scram.ScramLoginModule required username="admin" password="admin-secret";
 ```
 
-### 3. SASL/SCRAM-SHA-512
-
-```properties
-kafka.clusters[0].security.protocol=SASL_PLAINTEXT
-kafka.clusters[0].security.sasl-mechanism=SCRAM-SHA-512
-kafka.clusters[0].security.jaas-config=org.apache.kafka.common.security.scram.ScramLoginModule required username="admin" password="admin-secret";
-```
-
-### 4. SSL/TLS 加密
-
+### SSL/TLS
 ```properties
 kafka.clusters[0].security.protocol=SSL
 kafka.clusters[0].security.ssl-truststore-location=/var/private/ssl/kafka.client.truststore.jks
@@ -70,65 +71,45 @@ kafka.clusters[0].security.ssl-keystore-password=keystore-password
 kafka.clusters[0].security.ssl-key-password=key-password
 ```
 
-### 5. SASL_SSL (SASL + SSL)
-
-```properties
-kafka.clusters[0].security.protocol=SASL_SSL
-kafka.clusters[0].security.sasl-mechanism=PLAIN
-kafka.clusters[0].security.jaas-config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="admin-secret";
-kafka.clusters[0].security.ssl-truststore-location=/var/private/ssl/kafka.client.truststore.jks
-kafka.clusters[0].security.ssl-truststore-password=truststore-password
-```
-
-### 6. Kerberos (GSSAPI)
-
+### Kerberos (GSSAPI)
 ```properties
 kafka.clusters[0].security.protocol=SASL_PLAINTEXT
 kafka.clusters[0].security.sasl-mechanism=GSSAPI
 kafka.clusters[0].security.jaas-config=com.sun.security.auth.module.Krb5LoginModule required useKeyTab=true storeKey=true keyTab="/etc/security/keytabs/kafka_client.keytab" principal="kafka-client-1@EXAMPLE.COM";
 ```
+需额外 JVM 参数：`-Djava.security.krb5.conf=/etc/krb5.conf -Djavax.security.auth.useSubjectCredsOnly=false`
 
-注意：使用Kerberos时，还需要在JVM启动参数中配置：
-```bash
--Djava.security.krb5.conf=/etc/krb5.conf
--Djavax.security.auth.useSubjectCredsOnly=false
-```
-
-### 7. OAuthBearer
-
-```properties
-kafka.clusters[0].security.protocol=SASL_SSL
-kafka.clusters[0].security.sasl-mechanism=OAUTHBEARER
-kafka.clusters[0].security.jaas-config=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required;
-```
-
-## 完整配置示例
-
-### application.properties
+## application.properties 完整示例
 
 ```properties
 spring.application.name=kafkamonitor
 server.port=8080
 
-# Kafka集群配置
+# MySQL 数据源（必须）
+spring.datasource.url=jdbc:mysql://localhost:3306/kafka_monitor?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
+spring.datasource.username=root
+spring.datasource.password=root
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+
+# JPA + Flyway
+spring.jpa.hibernate.ddl-auto=none
+spring.flyway.enabled=true
+spring.flyway.baseline-on-migrate=true
+
+# Session JDBC
+spring.session.store-type=jdbc
+spring.session.jdbc.initialize-schema=always
+spring.session.timeout=30m
+
+# 集群配置（可选，也可通过 Web UI 动态添加）
 kafka.clusters[0].name=local-dev
 kafka.clusters[0].bootstrap-servers=localhost:9092
 kafka.clusters[0].security.protocol=PLAINTEXT
-
-# 可选：添加更多集群
-# kafka.clusters[1].name=prod-cluster
-# kafka.clusters[1].bootstrap-servers=prod-1:9092,prod-2:9092
-# kafka.clusters[1].security.protocol=SASL_SSL
-# kafka.clusters[1].security.sasl-mechanism=SCRAM-SHA-512
-# kafka.clusters[1].security.jaas-config=org.apache.kafka.common.security.scram.ScramLoginModule required username="monitor" password="secret";
 ```
 
-## Docker Compose 快速启动Kafka
-
-创建 `docker-compose.yml`:
+## Docker Compose 启动 Kafka
 
 ```yaml
-version: '3.8'
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:latest
@@ -137,7 +118,6 @@ services:
       ZOOKEEPER_TICK_TIME: 2000
     ports:
       - "2181:2181"
-
   kafka:
     image: confluentinc/cp-kafka:latest
     depends_on:
@@ -149,86 +129,35 @@ services:
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-```
-
-运行：
-```bash
-docker-compose up -d
 ```
 
 ## 运行应用
 
 ```bash
-# 编译
-mvn clean package
-
-# 运行
+mvn clean package -DskipTests
 java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
-
-# 或直接运行
-mvn spring-boot:run
 ```
 
-访问 http://localhost:8080
+访问 http://localhost:8080，首次使用需在「集群配置」页面添加集群。
 
 ## 故障排查
 
-### 1. 连接失败
-- 检查bootstrap-servers地址是否正确
-- 确认网络连通性
-- 验证防火墙设置
-
-### 2. 认证失败
-- 检查用户名和密码
-- 验证JAAS配置格式
-- 确认Kafka服务端配置了对应的认证机制
-
-### 3. SSL证书问题
-- 确保证书路径正确
-- 验证证书密码
-- 检查证书是否过期
-
-### 4. 权限不足
-确保配置的用戶具有以下权限：
-- Describe集群
-- Create/Delete Topics
-- Describe Consumer Groups
-- Read/Write Topics
+| 问题 | 检查项 |
+|------|--------|
+| 连接失败 | bootstrap-servers 地址、网络连通性、防火墙 |
+| 认证失败 | 用户名密码、JAAS 配置格式、Kafka 服务端配置 |
+| SSL 证书 | 证书路径、密码、是否过期 |
+| 权限不足 | Describe/Create 集群权限、Read/Write Topic 权限 |
 
 ## 性能优化
 
-### JVM参数建议
-
 ```bash
-java -Xms512m -Xmx2g \
-     -XX:+UseG1GC \
-     -XX:MaxGCPauseMillis=20 \
-     -jar kafkamonitor-0.0.1-SNAPSHOT.jar
+java -Xms512m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -jar kafkamonitor.jar
 ```
-
-### Kafka Consumer配置优化
-
-在代码中可以根据需要调整：
-- `fetch.min.bytes`: 最小拉取字节数
-- `fetch.max.wait.ms`: 最大等待时间
-- `max.poll.records`: 每次轮询最大记录数
 
 ## 安全建议
 
-1. **生产环境**：
-   - 启用HTTPS
-   - 使用强认证机制（SASL_SSL）
-   - 定期更换密码
-   - 限制管理权限
-
-2. **敏感信息保护**：
-   - 不要将密码硬编码在配置文件中
-   - 使用环境变量或密钥管理服务
-   - 配置文件权限设置为600
-
-3. **网络隔离**：
-   - 限制访问IP
-   - 使用VPN或内网访问
-   - 启用防火墙规则
+- 生产环境使用 SASL_SSL + HTTPS
+- 密码通过环境变量注入，勿硬编码
+- 配置文件权限设为 600
+- 限制访问 IP / 使用内网访问
