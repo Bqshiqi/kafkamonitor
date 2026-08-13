@@ -29,12 +29,15 @@
 | 层级 | 技术 |
 |------|------|
 | 后端框架 | Spring Boot 4.0.6 + Java 17 |
-| 数据库 | MySQL 8 + Flyway 迁移 + Spring Data JPA |
+| 数据库 | MySQL 8 + Flyway 迁移 + Spring Data JPA（另含 H2 作为开发环境备用） |
 | Session | Spring Session JDBC |
-| Kafka | Apache Kafka Clients (AdminClient / Consumer / Producer) |
+| 安全 | Spring Security Crypto（BCrypt 密码加密） |
+| Kafka | Apache Kafka Clients（AdminClient / Consumer / Producer）+ Kafka Streams |
 | 前端 | Bootstrap 5 + Bootstrap Icons + Chart.js + Vanilla JS |
 | 模板 | Thymeleaf（多页面布局） |
-| 构建 | Maven |
+| 构建 | Maven（含 Docker Compose 支持插件） |
+
+> 说明：`pom.xml` 中还引入了 GraphQL、WebSocket、RestClient/WebClient、MyBatis、Spring Data JDBC 等 Starter 依赖（Spring Initializr 生成时默认添加），当前业务代码未实际使用，保留以便后续扩展。
 
 ## 快速开始
 
@@ -95,21 +98,26 @@ templates/
 ### 集群 & 节点
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/clusters` | 获取所有集群 |
+| GET | `/api/clusters` | 获取所有集群（含禁用） |
+| GET | `/api/clusters/enabled` | 获取已启用集群 |
+| GET | `/api/clusters/name/{name}` | 按名称查询集群 |
 | POST | `/api/clusters` | 添加集群 |
 | PUT | `/api/clusters/{id}` | 更新集群 |
 | DELETE | `/api/clusters/{id}` | 删除集群 |
 | PATCH | `/api/clusters/{id}/toggle` | 启用/禁用 |
 | GET | `/api/kafka/{name}/brokers` | 节点列表 |
+| POST | `/api/kafka/{name}/brokers/{id}/config` | 更新 Broker 配置 |
 
 ### Topic
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/kafka/{name}/topics` | Topic列表 |
-| GET | `/api/kafka/{name}/topic-names` | 名称列表（下拉框用） |
+| GET | `/api/kafka/{name}/topics` | Topic列表（`includeInternal` 可选参数） |
+| GET | `/api/kafka/{name}/topic-names` | 名称列表（下拉框用，从 MySQL 读取） |
 | GET | `/api/kafka/{name}/topics/{t}` | Topic详情 |
 | POST | `/api/kafka/{name}/topics` | 创建Topic |
+| POST | `/api/kafka/{name}/topics/batch` | 批量创建Topic |
 | DELETE | `/api/kafka/{name}/topics/{t}` | 删除Topic |
+| POST | `/api/kafka/{name}/topics/{t}/partitions` | 增加分区 |
 
 ### 消费者组
 | 方法 | 路径 | 说明 |
@@ -122,7 +130,9 @@ templates/
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/kafka/{name}/consume` | 消费消息 |
-| POST | `/api/kafka/{name}/produce` | 发送消息 |
+| POST | `/api/kafka/{name}/consume/from-offset` | 从指定分区/offset 消费 |
+| POST | `/api/kafka/{name}/produce` | 发送单条消息 |
+| POST | `/api/kafka/{name}/produce/batch` | 批量发送消息 |
 
 ### 监控
 | 方法 | 路径 | 说明 |
@@ -152,11 +162,12 @@ templates/
 
 ## 注意事项
 
-1. 离线节点探测超时 3 秒，AdminClient 全局超时 15 秒
+1. AdminClient 超时默认值：API 超时 15 秒、请求超时 10 秒、连接超时 5 秒、重试 2 次（防止离线节点无限阻塞）
 2. 消息浏览/生产 Topic 下拉框从 MySQL 读取
 3. Kafka 离线时 Topic 列表回退到 MySQL 缓存
 4. 集群配置优先从数据库读取，配置文件兜底
 5. 首次使用需在「集群配置」页面添加并启用集群
+6. `dto` 包中的 `ConnectorInfo` / `ConnectorPluginInfo` / `TaskInfo` 为 Kafka Connect 预留 DTO，当前版本尚未接入 Connect REST API
 
 ## 许可证
 

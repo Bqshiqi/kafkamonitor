@@ -85,27 +85,38 @@ kafka.clusters[0].security.jaas-config=com.sun.security.auth.module.Krb5LoginMod
 spring.application.name=kafkamonitor
 server.port=8080
 
+# 禁用 Docker Compose 自动启动（如需由 IDE 自动拉起依赖可改为 true）
+spring.docker.compose.enabled=false
+
+# H2 控制台（开发调试用，可访问 /h2-console）
+spring.h2.console.enabled=true
+spring.h2.console.path=/h2-console
+
 # MySQL 数据源（必须）
-spring.datasource.url=jdbc:mysql://localhost:3306/kafka_monitor?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai
+spring.datasource.url=jdbc:mysql://localhost:3306/kafka_monitor?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
 spring.datasource.username=root
 spring.datasource.password=root
 spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
 
 # JPA + Flyway
 spring.jpa.hibernate.ddl-auto=none
+spring.jpa.show-sql=true
+spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.MySQLDialect
 spring.flyway.enabled=true
 spring.flyway.baseline-on-migrate=true
+spring.flyway.locations=classpath:db/migration
 
 # Session JDBC
 spring.session.store-type=jdbc
-spring.session.jdbc.initialize-schema=always
-spring.session.timeout=30m
+server.servlet.session.timeout=30m
 
 # 集群配置（可选，也可通过 Web UI 动态添加）
 kafka.clusters[0].name=local-dev
 kafka.clusters[0].bootstrap-servers=localhost:9092
 kafka.clusters[0].security.protocol=PLAINTEXT
 ```
+
+> 注意：Session 超时在 Spring Boot 4 中使用 `server.servlet.session.timeout` 配置。
 
 ## Docker Compose 启动 Kafka
 
@@ -148,6 +159,18 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | 认证失败 | 用户名密码、JAAS 配置格式、Kafka 服务端配置 |
 | SSL 证书 | 证书路径、密码、是否过期 |
 | 权限不足 | Describe/Create 集群权限、Read/Write Topic 权限 |
+
+## AdminClient 超时配置（内置默认值）
+
+为避免离线节点导致请求无限阻塞，`KafkaAdminService` 会为所有 AdminClient 自动应用以下超时默认值（可通过集群配置覆盖）：
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `default.api.timeout.ms` | 15000 | 所有 AdminClient 操作默认超时 |
+| `request.timeout.ms` | 10000 | 单次请求超时 |
+| `retries` | 2 | 重试次数（默认 Integer.MAX_VALUE，离线时会无限重试） |
+| `socket.connection.setup.timeout.ms` | 5000 | 连接建立超时 |
+| `connections.max.idle.ms` | 300000 | 连接最大空闲时间 |
 
 ## 性能优化
 

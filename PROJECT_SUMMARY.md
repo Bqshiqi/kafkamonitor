@@ -82,15 +82,16 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 所有 API 返回统一格式：`{ success: boolean, data: ..., error: "..." }`
 
 主要端点：
-- `/api/clusters` — 集群 CRUD + 启停
-- `/api/kafka/{name}/brokers` — 节点列表
-- `/api/kafka/{name}/topics` — Topic 管理
+- `/api/clusters` — 集群 CRUD + 启停（含 `/enabled`、`/name/{name}`）
+- `/api/kafka/{name}/brokers` — 节点列表 + 配置更新
+- `/api/kafka/{name}/topics` — Topic 管理（含批量创建、增加分区）
 - `/api/kafka/{name}/consumer-groups` — 消费者组 + 统计
-- `/api/kafka/{name}/consume` / `produce` — 消息操作
+- `/api/kafka/{name}/consume` / `consume/from-offset` — 消息消费
+- `/api/kafka/{name}/produce` / `produce/batch` — 消息生产
 - `/api/kafka/{name}/monitor/overview` — 监控概览
 - `/api/kafka/{name}/monitor/performance` — 实时性能指标
 - `/api/kafka/{name}/monitor/timeseries` — 时序指标查询
-- `/api/auth/login` / `logout` — 认证
+- `/api/auth/login` / `user` / `logout` — 认证
 
 ## 数据库表
 

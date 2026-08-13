@@ -191,7 +191,26 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 
 ---
 
+## 后端已实现但前端未接入的接口
+
+以下 REST API 已在后端实现，但当前前端页面尚未接入，可通过 API 直接调用：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/kafka/{name}/topics/batch` | 批量创建 Topic |
+| POST | `/api/kafka/{name}/topics/{t}/partitions` | 增加分区 |
+| POST | `/api/kafka/{name}/brokers/{id}/config` | 动态更新 Broker 配置 |
+| POST | `/api/kafka/{name}/consume/from-offset` | 从指定分区/offset 消费消息 |
+| POST | `/api/kafka/{name}/produce/batch` | 批量发送消息 |
+
+---
+
 ## 更新日志
+
+### v1.3.0 (2026-08-13)
+- ✅ 补充批量创建 Topic、增加分区、更新 Broker 配置等后端 API
+- ✅ 补充从指定 offset 消费、批量发送消息接口
+- ✅ 完善 AdminClient 超时默认值配置
 
 ### v1.2.0 (2026-06-24)
 - ✅ 多页面架构：单页拆分为 9 个独立页面（Thymeleaf 布局 + 片段）

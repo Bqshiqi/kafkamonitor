@@ -25,7 +25,10 @@ kafkamonitor/
 │   │   │   │   ├── BrokerInfo.java                   # Broker DTO
 │   │   │   │   ├── ConsumerGroupInfo.java            # 消费者组DTO
 │   │   │   │   ├── MessageInfo.java                  # 消息DTO
-│   │   │   │   └── TopicInfo.java                    # Topic DTO
+│   │   │   │   ├── TopicInfo.java                    # Topic DTO
+│   │   │   │   ├── ConnectorInfo.java                # Kafka Connect 连接器DTO（预留）
+│   │   │   │   ├── ConnectorPluginInfo.java          # Connect 插件DTO（预留）
+│   │   │   │   └── TaskInfo.java                     # Connect 任务DTO（预留）
 │   │   │   │
 │   │   │   ├── entity/                                # JPA实体
 │   │   │   │   ├── BrokerNode.java                   # 节点实体
@@ -73,6 +76,7 @@ kafkamonitor/
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
 │   │       ├── static/js/app.js                      # 前端JavaScript
+│   │       ├── graphql/                              # GraphQL schema（预留，当前为空）
 │   │       └── application.properties                # 应用配置
 │   │
 │   └── test/
@@ -82,7 +86,10 @@ kafkamonitor/
 ├── pom.xml
 ├── README.md / STRUCTURE.md / PROJECT_SUMMARY.md
 ├── CONFIGURATION.md / CLUSTER_CONFIG_GUIDE.md / USAGE_GUIDE.md
-└── Dockerfile / docker-compose.yml
+├── HELP.md                                          # Spring Initializr 自动生成的入门文档
+├── database_init.sql                                # 手动建表脚本（含示例数据）
+├── Dockerfile / docker-compose.yml                  # 应用容器化 + Kafka/Zookeeper 编排
+└── compose.yaml                                     # Spring Initializr 默认模板（Redis，未使用）
 ```
 
 ## 核心文件说明
