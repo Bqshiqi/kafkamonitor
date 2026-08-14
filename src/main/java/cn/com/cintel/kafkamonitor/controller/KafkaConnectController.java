@@ -181,6 +181,26 @@ public class KafkaConnectController {
         return response;
     }
 
+    /** 更新 Connector 配置（完整覆盖式） */
+    @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/config")
+    public Map<String, Object> updateConnectorConfig(
+            @PathVariable String clusterName,
+            @PathVariable String connectName,
+            @PathVariable String name,
+            @RequestBody Map<String, Object> config) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> result = connectService.updateConnectorConfig(clusterName, connectName, name, config);
+            response.put("success", true);
+            response.put("data", result);
+            response.put("message", "Connector 配置已更新");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
     /** 删除 Connector */
     @DeleteMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}")
     public Map<String, Object> deleteConnector(

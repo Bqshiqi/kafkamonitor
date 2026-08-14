@@ -2086,6 +2086,7 @@ function renderConnectorsTable(connectors) {
         html += '<td>' + taskCount + '</td>';
         html += '<td><small>' + escapeHtml(c.workerId || '-') + '</small></td>';
         html += '<td class="action-buttons">';
+        html += '<button class="btn-warning-action" onclick="openUpdateConfigModal(\'' + escapeHtml(c.name) + '\')" title="修改配置"><i class="bi bi-sliders"></i></button>';
         if (c.state === 'PAUSED') {
             html += '<button class="btn-info-action" onclick="resumeConnector(\'' + escapeHtml(c.name) + '\')" title="恢复"><i class="bi bi-play-fill"></i></button>';
         } else if (c.state === 'RUNNING') {
@@ -2283,6 +2284,62 @@ async function deleteConnector(name) {
         if (data.success) { showToast('已删除', 'success'); loadConnectors(); }
         else showToast('删除失败: ' + (data.error || ''), 'error');
     } catch (e) { showToast('删除失败: ' + e.message, 'error'); }
+}
+
+// 打开修改 Connector 配置模态框（懒加载现有配置）
+async function openUpdateConfigModal(name) {
+    document.getElementById('updateConfigConnectorName').value = name;
+    document.getElementById('updateConfigJson').value = '// 正在加载现有配置 ...';
+    var modal = new bootstrap.Modal(document.getElementById('updateConfigModal'));
+    modal.show();
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name)));
+        var data = await res.json();
+        if (data.success && data.data && data.data.config) {
+            document.getElementById('updateConfigJson').value = JSON.stringify(data.data.config, null, 2);
+        } else {
+            document.getElementById('updateConfigJson').value = '// 无法加载现有配置: ' + (data.error || '无 config 数据');
+        }
+    } catch (e) {
+        document.getElementById('updateConfigJson').value = '// 加载失败: ' + e.message;
+    }
+}
+
+// 提交修改 Connector 配置
+async function submitUpdateConfig() {
+    var name = document.getElementById('updateConfigConnectorName').value;
+    var jsonStr = document.getElementById('updateConfigJson').value.trim();
+    if (!jsonStr) { showToast('配置 JSON 不能为空', 'error'); return; }
+    if (jsonStr.indexOf('// ') === 0) { showToast('请先等待配置加载完成或填入有效 JSON', 'error'); return; }
+
+    var config;
+    try {
+        config = JSON.parse(jsonStr);
+    } catch (e) {
+        showToast('配置 JSON 格式错误: ' + e.message, 'error');
+        return;
+    }
+
+    if (!confirm('确定使用上述配置完全覆盖 Connector "' + name + '" 吗？\n\n该操作不可恢复，建议先备份当前配置。')) return;
+
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/config'), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(config)
+        });
+        var data = await res.json();
+        if (data.success) {
+            showToast('配置已更新，Connector 将自动重启应用新配置', 'success');
+            var modal = bootstrap.Modal.getInstance(document.getElementById('updateConfigModal'));
+            if (modal) modal.hide();
+            loadConnectors();
+        } else {
+            showToast('更新失败: ' + (data.error || ''), 'error');
+        }
+    } catch (e) {
+        showToast('更新失败: ' + e.message, 'error');
+    }
 }
 
 // ==================== Connect 实例管理 ====================

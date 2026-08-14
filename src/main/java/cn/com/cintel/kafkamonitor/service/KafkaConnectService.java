@@ -192,6 +192,15 @@ public class KafkaConnectService {
                 .body(Map.class);
     }
 
+    /** 更新 Connector 配置（完整覆盖式） */
+    public Map<String, Object> updateConnectorConfig(String clusterName, String connectName, String name, Map<String, Object> config) {
+        return buildClient(clusterName, connectName).put()
+                .uri("/connectors/{name}/config", name)
+                .body(config)
+                .retrieve()
+                .body(Map.class);
+    }
+
     /** 删除 Connector */
     public void deleteConnector(String clusterName, String connectName, String name) {
         buildClient(clusterName, connectName).delete()
