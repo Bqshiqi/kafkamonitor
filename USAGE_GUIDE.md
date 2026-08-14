@@ -160,6 +160,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **统计卡片**：Connector 总数 / 运行中 (RUNNING) / 失败 (FAILED) / 暂停 (PAUSED)
 - **Connector 列表**：名称、类型（source/sink）、状态、Task 数、Worker
 - **操作按钮**：
+  - 修改配置（完整覆盖式 PUT 配置）
   - 暂停 / 恢复（根据当前状态动态显示）
   - 重启 Connector
   - 删除 Connector
@@ -238,6 +239,10 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v1.8.0 (2026-08-14)
+- ✅ 新增 Connector「修改配置」功能（完整覆盖式 PUT /connectors/{name}/config）
+- ✅ 操作列新增橙色「修改配置」按钮，自动加载当前配置
 
 ### v1.7.0 (2026-08-14)
 - ✅ 同一 Kafka 集群下 Connect 实例名称唯一，**跨集群允许重名**（V9 迁移）

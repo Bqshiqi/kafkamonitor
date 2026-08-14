@@ -83,5 +83,22 @@
             <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" onclick="updateConnectInstance()">保存</button></div>
         </div></div>
     </div>
+
+    <!-- 修改 Connector 配置模态框 -->
+    <div class="modal fade" id="updateConfigModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title"><i class="bi bi-sliders me-2"></i>修改 Connector 配置</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" id="updateConfigConnectorName">
+                <div class="alert alert-warning py-2 px-3" style="font-size:13px;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>
+                    该操作为<strong>完整覆盖式</strong>：将使用此处提交的配置完全替换 Connector 现有配置（<code>PUT /connectors/{name}/config</code>）。
+                </div>
+                <div class="mb-3"><label class="form-label">配置 JSON <span class="text-danger">*</span></label><textarea class="form-control" id="updateConfigJson" rows="14" style="font-family:monospace;font-size:13px;"></textarea></div>
+                <small class="text-muted">提示：必须包含 <code>connector.class</code> 与 <code>tasks.max</code> 等必需字段。</small>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-warning" onclick="submitUpdateConfig()"><i class="bi bi-check-lg me-1"></i> 应用配置</button></div>
+        </div></div>
+    </div>
 </th:block>
 </html>

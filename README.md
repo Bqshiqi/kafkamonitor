@@ -162,6 +162,7 @@ templates/
 | GET | `/api/kafka/{clusterName}/connect/{connectName}/connectors` | Connector 列表（含状态） |
 | GET | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}` | Connector 详情 |
 | POST | `/api/kafka/{clusterName}/connect/{connectName}/connectors` | 创建 Connector |
+| PUT | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/config` | 更新 Connector 配置（完整覆盖） |
 | DELETE | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}` | 删除 Connector |
 | PUT | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/pause` | 暂停 Connector |
 | PUT | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/resume` | 恢复 Connector |
