@@ -26,16 +26,16 @@ public class ConnectClusterService {
         return repository.findByClusterName(clusterName);
     }
 
-    /** 按 Connect 实例名称查询 */
-    public Optional<ConnectCluster> getByConnectName(String connectName) {
-        return repository.findByConnectName(connectName);
+    /** 按 Kafka 集群 + Connect 实例名称查询 */
+    public Optional<ConnectCluster> getByClusterAndName(String clusterName, String connectName) {
+        return repository.findByClusterNameAndConnectName(clusterName, connectName);
     }
 
     /** 创建 Connect 实例 */
     @Transactional
     public ConnectCluster create(ConnectCluster connect) {
-        if (repository.existsByConnectName(connect.getConnectName())) {
-            throw new RuntimeException("Connect 实例名称已存在: " + connect.getConnectName());
+        if (repository.existsByClusterNameAndConnectName(connect.getClusterName(), connect.getConnectName())) {
+            throw new RuntimeException("Connect 实例名称已存在: " + connect.getConnectName() + " (集群: " + connect.getClusterName() + ")");
         }
         return repository.save(connect);
     }
@@ -46,16 +46,26 @@ public class ConnectClusterService {
         ConnectCluster connect = repository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Connect 实例不存在: " + id));
 
-        if (updates.containsKey("connectName")) {
-            String newName = (String) updates.get("connectName");
-            if (!newName.equals(connect.getConnectName()) && repository.existsByConnectName(newName)) {
-                throw new RuntimeException("Connect 实例名称已存在: " + newName);
-            }
-            connect.setConnectName(newName);
-        }
+        // 确定更新后的 cluster_name + connect_name 组合
+        String newClusterName = connect.getClusterName();
+        String newConnectName = connect.getConnectName();
         if (updates.containsKey("clusterName")) {
-            connect.setClusterName((String) updates.get("clusterName"));
+            newClusterName = (String) updates.get("clusterName");
         }
+        if (updates.containsKey("connectName")) {
+            newConnectName = (String) updates.get("connectName");
+        }
+
+        boolean nameOrClusterChanged = !newClusterName.equals(connect.getClusterName())
+                || !newConnectName.equals(connect.getConnectName());
+
+        if (nameOrClusterChanged
+                && repository.existsByClusterNameAndConnectName(newClusterName, newConnectName)) {
+            throw new RuntimeException("Connect 实例名称已存在: " + newConnectName + " (集群: " + newClusterName + ")");
+        }
+
+        connect.setClusterName(newClusterName);
+        connect.setConnectName(newConnectName);
         if (updates.containsKey("connectUrl")) {
             connect.setConnectUrl((String) updates.get("connectUrl"));
         }

@@ -150,7 +150,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 管理 Kafka Connect 连接器（Connector）。**一个 Kafka 集群可关联多个 Connect 实例**。
 
-**前置条件**：进入页面后先点击「管理实例」添加 Connect 实例（实例名称 + 地址，如 `http://127.0.0.1:8083`），再从顶部下拉框选择要操作的实例。
+**前置条件**：进入页面后先点击「管理实例」添加 Connect 实例（实例名称 + 地址，如 `http://127.0.0.1:8083`），再从顶部下拉框选择要操作的实例。同一 Kafka 集群下实例名称必须唯一，但**跨集群允许重名**（如不同节点部署相同名称的 Connect）。
 
 - **Connect 实例管理**（「管理实例」按钮）：
   - 列出当前集群下所有 Connect 实例（名称 / 地址 / 状态 / 备注）
@@ -238,6 +238,10 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v1.7.0 (2026-08-14)
+- ✅ 同一 Kafka 集群下 Connect 实例名称唯一，**跨集群允许重名**（V9 迁移）
+- ✅ 路径加入 clusterName，Connector 操作支持多个集群下同名实例独立管理
 
 ### v1.6.0 (2026-08-14)
 - ✅ Connect 支持一个集群关联多个 Connect 实例（connect_cluster 表）

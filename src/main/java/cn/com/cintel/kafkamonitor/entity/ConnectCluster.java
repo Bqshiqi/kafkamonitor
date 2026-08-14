@@ -15,6 +15,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "connect_cluster", indexes = {
         @Index(name = "idx_connect_cluster_name", columnList = "cluster_name")
+}, uniqueConstraints = {
+        @UniqueConstraint(name = "uk_cluster_connect_name", columnNames = {"cluster_name", "connect_name"})
 })
 @Data
 @NoArgsConstructor
@@ -30,8 +32,8 @@ public class ConnectCluster {
     @Column(name = "cluster_name", nullable = false, length = 100)
     private String clusterName;
 
-    /** Connect 实例名称（唯一标识） */
-    @Column(name = "connect_name", nullable = false, unique = true, length = 100)
+    /** Connect 实例名称（同一 Kafka 集群下唯一） */
+    @Column(name = "connect_name", nullable = false, length = 100)
     private String connectName;
 
     /** Connect REST API 地址 */

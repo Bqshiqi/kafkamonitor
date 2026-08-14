@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
 /**
  * Kafka Connect 监控服务
  * 通过 Kafka Connect REST API (默认端口 8083) 管理 Connector
- * 一个 Kafka 集群可关联多个 Connect 实例，通过 connectName 定位
+ * 通过 clusterName + connectName 组合定位（同一 Kafka 集群下允许同名 Connect）
  */
 @Service
 public class KafkaConnectService {
@@ -39,24 +39,26 @@ public class KafkaConnectService {
     }
 
     /**
-     * 根据 connectName 解析 Connect REST 基础地址
-     * 优先从 connect_cluster 表查找；若不存在，则回退到 kafka_cluster 的 connectUrl（兼容旧配置）
+     * 根据 clusterName + connectName 组合解析 Connect REST 基础地址
+     * 优先从 connect_cluster 表按 (cluster_name, connect_name) 组合查找
+     * 兜底回退到 kafka_cluster 的 connectUrl（兼容旧配置）
      */
-    private String resolveBaseUrl(String connectName) {
-        // 1. 从 connect_cluster 表查找
-        Optional<ConnectCluster> connectOpt = connectClusterService.getByConnectName(connectName);
+    private String resolveBaseUrl(String clusterName, String connectName) {
+        // 1. 从 connect_cluster 表按组合查找
+        Optional<ConnectCluster> connectOpt = connectClusterService.getByClusterAndName(clusterName, connectName);
         if (connectOpt.isPresent()) {
             return normalizeUrl(connectOpt.get().getConnectUrl());
         }
 
-        // 2. 回退：connectName 可能是 Kafka 集群名，读取其 connectUrl
+        // 2. 回退：connectName 可能是 Kafka 集群名（兼容旧单实例配置）
         Optional<KafkaCluster> clusterOpt = clusterService.getClusterByName(connectName);
         if (clusterOpt.isPresent() && clusterOpt.get().getConnectUrl() != null
                 && !clusterOpt.get().getConnectUrl().isBlank()) {
             return normalizeUrl(clusterOpt.get().getConnectUrl());
         }
 
-        throw new RuntimeException("未找到 Connect 实例: " + connectName + "，请先在 Connect 页面添加实例");
+        throw new RuntimeException("未找到 Connect 实例: " + clusterName + "/" + connectName
+                + "，请先在 Connect 页面添加实例");
     }
 
     private String normalizeUrl(String url) {
@@ -67,22 +69,22 @@ public class KafkaConnectService {
         return result;
     }
 
-    private RestClient buildClient(String connectName) {
+    private RestClient buildClient(String clusterName, String connectName) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(15000);
         return RestClient.builder()
                 .requestFactory((ClientHttpRequestFactory) factory)
-                .baseUrl(resolveBaseUrl(connectName))
+                .baseUrl(resolveBaseUrl(clusterName, connectName))
                 .build();
     }
 
-    /** 测试 Connect 连接（探测根路径 / 是否可达，返回基础信息） */
-    public Map<String, Object> testConnection(String connectName) {
+    /** 测试 Connect 连接 */
+    public Map<String, Object> testConnection(String clusterName, String connectName) {
         Map<String, Object> result = new HashMap<>();
-        String baseUrl = resolveBaseUrl(connectName);
+        String baseUrl = resolveBaseUrl(clusterName, connectName);
         try {
-            var body = buildClient(connectName).get()
+            var body = buildClient(clusterName, connectName).get()
                     .uri("/")
                     .retrieve()
                     .body(Map.class);
@@ -101,8 +103,8 @@ public class KafkaConnectService {
 
     /** 列出所有 Connector 名称 */
     @SuppressWarnings("unchecked")
-    public List<String> listConnectorNames(String connectName) {
-        var response = buildClient(connectName).get()
+    public List<String> listConnectorNames(String clusterName, String connectName) {
+        var response = buildClient(clusterName, connectName).get()
                 .uri("/connectors")
                 .retrieve()
                 .body(List.class);
@@ -110,12 +112,12 @@ public class KafkaConnectService {
     }
 
     /** 列出所有 Connector（含状态） */
-    public List<ConnectorInfo> listConnectors(String connectName) {
-        List<String> names = listConnectorNames(connectName);
+    public List<ConnectorInfo> listConnectors(String clusterName, String connectName) {
+        List<String> names = listConnectorNames(clusterName, connectName);
         List<ConnectorInfo> result = new ArrayList<>();
         for (String name : names) {
             try {
-                result.add(getConnectorDetail(connectName, name));
+                result.add(getConnectorDetail(clusterName, connectName, name));
             } catch (Exception e) {
                 log.warn("获取 Connector {} 详情失败: {}", name, e.getMessage());
             }
@@ -125,16 +127,14 @@ public class KafkaConnectService {
 
     /** 获取单个 Connector 详情（config + 状态 + tasks） */
     @SuppressWarnings("unchecked")
-    public ConnectorInfo getConnectorDetail(String connectName, String name) {
-        RestClient client = buildClient(connectName);
+    public ConnectorInfo getConnectorDetail(String clusterName, String connectName, String name) {
+        RestClient client = buildClient(clusterName, connectName);
 
-        // 1. 获取 config
         Map<String, Object> configResp = client.get()
                 .uri("/connectors/{name}", name)
                 .retrieve()
                 .body(Map.class);
 
-        // 2. 获取 status
         Map<String, Object> statusResp = client.get()
                 .uri("/connectors/{name}/status", name)
                 .retrieve()
@@ -143,7 +143,6 @@ public class KafkaConnectService {
         String type = configResp != null && configResp.get("type") != null
                 ? String.valueOf(configResp.get("type")) : null;
 
-        // 解析 connector 状态
         String state = null;
         String workerId = null;
         String trace = null;
@@ -154,7 +153,6 @@ public class KafkaConnectService {
             trace = connStatus.get("trace") != null ? String.valueOf(connStatus.get("trace")) : null;
         }
 
-        // 解析 tasks
         List<TaskInfo> tasks = new ArrayList<>();
         if (statusResp != null && statusResp.get("tasks") instanceof List) {
             List<Map<String, Object>> taskList = (List<Map<String, Object>>) statusResp.get("tasks");
@@ -186,8 +184,8 @@ public class KafkaConnectService {
     }
 
     /** 创建 Connector */
-    public Map<String, Object> createConnector(String connectName, Map<String, Object> config) {
-        return buildClient(connectName).post()
+    public Map<String, Object> createConnector(String clusterName, String connectName, Map<String, Object> config) {
+        return buildClient(clusterName, connectName).post()
                 .uri("/connectors")
                 .body(config)
                 .retrieve()
@@ -195,40 +193,40 @@ public class KafkaConnectService {
     }
 
     /** 删除 Connector */
-    public void deleteConnector(String connectName, String name) {
-        buildClient(connectName).delete()
+    public void deleteConnector(String clusterName, String connectName, String name) {
+        buildClient(clusterName, connectName).delete()
                 .uri("/connectors/{name}", name)
                 .retrieve()
                 .toBodilessEntity();
     }
 
     /** 暂停 Connector */
-    public void pauseConnector(String connectName, String name) {
-        buildClient(connectName).put()
+    public void pauseConnector(String clusterName, String connectName, String name) {
+        buildClient(clusterName, connectName).put()
                 .uri("/connectors/{name}/pause", name)
                 .retrieve()
                 .toBodilessEntity();
     }
 
     /** 恢复 Connector */
-    public void resumeConnector(String connectName, String name) {
-        buildClient(connectName).put()
+    public void resumeConnector(String clusterName, String connectName, String name) {
+        buildClient(clusterName, connectName).put()
                 .uri("/connectors/{name}/resume", name)
                 .retrieve()
                 .toBodilessEntity();
     }
 
     /** 重启 Connector */
-    public void restartConnector(String connectName, String name) {
-        buildClient(connectName).post()
+    public void restartConnector(String clusterName, String connectName, String name) {
+        buildClient(clusterName, connectName).post()
                 .uri("/connectors/{name}/restart", name)
                 .retrieve()
                 .toBodilessEntity();
     }
 
     /** 重启 Connector 内的某个 Task */
-    public void restartTask(String connectName, String name, int taskId) {
-        buildClient(connectName).post()
+    public void restartTask(String clusterName, String connectName, String name, int taskId) {
+        buildClient(clusterName, connectName).post()
                 .uri("/connectors/{name}/tasks/{taskId}/restart", name, taskId)
                 .retrieve()
                 .toBodilessEntity();
@@ -236,8 +234,8 @@ public class KafkaConnectService {
 
     /** 列出可用的 Connector 插件 */
     @SuppressWarnings("unchecked")
-    public List<ConnectorPluginInfo> listConnectorPlugins(String connectName) {
-        var response = buildClient(connectName).get()
+    public List<ConnectorPluginInfo> listConnectorPlugins(String clusterName, String connectName) {
+        var response = buildClient(clusterName, connectName).get()
                 .uri("/connector-plugins")
                 .retrieve()
                 .body(List.class);

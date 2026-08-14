@@ -1940,10 +1940,11 @@ var connectorsCache = [];
 var connectInstancesCache = [];
 var currentConnectName = '';
 
-// 拼接 Connect API 地址：/api/connect/{currentConnectName}/...
-// 顶层基础是 /api（不走 API_BASE，因为 Kafka API 是 /api/kafka/...）
+// 拼接 Connect API 地址：/api/kafka/{currentCluster}/connect/{currentConnectName}/...
+// 路径含 clusterName 和 connectName，避免不同集群下同名实例冲突
 function connectApi(path) {
-    return '/api/connect/' + encodeURIComponent(currentConnectName) + (path || '');
+    return API_BASE + '/' + encodeURIComponent(currentCluster) + '/connect/'
+        + encodeURIComponent(currentConnectName) + (path || '');
 }
 
 // 加载 Connect 实例列表（下拉选择器）
@@ -2429,7 +2430,7 @@ async function deleteConnectInstance(id) {
 async function testConnectInstance(connectName) {
     showToast('正在测试连接 ' + connectName + ' ...', 'info');
     try {
-        var res = await fetchWithTimeout('/api/connect/' + encodeURIComponent(connectName) + '/test');
+        var res = await fetchWithTimeout(API_BASE + '/' + encodeURIComponent(currentCluster) + '/connect/' + encodeURIComponent(connectName) + '/test');
         var data = await res.json();
         if (data.success) {
             showToast('连接成功: ' + connectName + ' (版本 ' + (data.version || '未知') + ')', 'success');

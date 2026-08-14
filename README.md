@@ -146,7 +146,7 @@ templates/
 | GET | `/api/kafka/{name}/monitor/performance` | 性能指标（实时） |
 
 ### Connect（Kafka Connect）
-一个 Kafka 集群可关联多个 Connect 实例，通过 `connectName` 定位。
+一个 Kafka 集群可关联多个 Connect 实例，通过 `clusterName + connectName` 组合定位（同一 Kafka 集群下允许 connectName 重名，跨集群独立）。
 
 **Connect 实例管理**：
 | 方法 | 路径 | 说明 |
@@ -159,16 +159,16 @@ templates/
 **Connector 管理**：
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/connect/{connectName}/connectors` | Connector 列表（含状态） |
-| GET | `/api/connect/{connectName}/connectors/{c}` | Connector 详情 |
-| POST | `/api/connect/{connectName}/connectors` | 创建 Connector |
-| DELETE | `/api/connect/{connectName}/connectors/{c}` | 删除 Connector |
-| PUT | `/api/connect/{connectName}/connectors/{c}/pause` | 暂停 Connector |
-| PUT | `/api/connect/{connectName}/connectors/{c}/resume` | 恢复 Connector |
-| POST | `/api/connect/{connectName}/connectors/{c}/restart` | 重启 Connector |
-| POST | `/api/connect/{connectName}/connectors/{c}/tasks/{id}/restart` | 重启 Task |
-| GET | `/api/connect/{connectName}/connector-plugins` | 可用插件列表 |
-| GET | `/api/connect/{connectName}/test` | 测试 Connect 连接 |
+| GET | `/api/kafka/{clusterName}/connect/{connectName}/connectors` | Connector 列表（含状态） |
+| GET | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}` | Connector 详情 |
+| POST | `/api/kafka/{clusterName}/connect/{connectName}/connectors` | 创建 Connector |
+| DELETE | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}` | 删除 Connector |
+| PUT | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/pause` | 暂停 Connector |
+| PUT | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/resume` | 恢复 Connector |
+| POST | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/restart` | 重启 Connector |
+| POST | `/api/kafka/{clusterName}/connect/{connectName}/connectors/{c}/tasks/{id}/restart` | 重启 Task |
+| GET | `/api/kafka/{clusterName}/connect/{connectName}/connector-plugins` | 可用插件列表 |
+| GET | `/api/kafka/{clusterName}/connect/{connectName}/test` | 测试 Connect 连接 |
 
 ### 认证
 | 方法 | 路径 | 说明 |

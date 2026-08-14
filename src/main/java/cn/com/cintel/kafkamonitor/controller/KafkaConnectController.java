@@ -119,17 +119,21 @@ public class KafkaConnectController {
     // ==================== Connector 管理（按 connectName 定位） ====================
 
     /** 测试 Connect 连接 */
-    @GetMapping("/connect/{connectName}/test")
-    public Map<String, Object> testConnection(@PathVariable String connectName) {
-        return connectService.testConnection(connectName);
+    @GetMapping("/kafka/{clusterName}/connect/{connectName}/test")
+    public Map<String, Object> testConnection(
+            @PathVariable String clusterName,
+            @PathVariable String connectName) {
+        return connectService.testConnection(clusterName, connectName);
     }
 
     /** 列出所有 Connector（含状态） */
-    @GetMapping("/connect/{connectName}/connectors")
-    public Map<String, Object> listConnectors(@PathVariable String connectName) {
+    @GetMapping("/kafka/{clusterName}/connect/{connectName}/connectors")
+    public Map<String, Object> listConnectors(
+            @PathVariable String clusterName,
+            @PathVariable String connectName) {
         Map<String, Object> response = new HashMap<>();
         try {
-            List<ConnectorInfo> connectors = connectService.listConnectors(connectName);
+            List<ConnectorInfo> connectors = connectService.listConnectors(clusterName, connectName);
             response.put("success", true);
             response.put("data", connectors);
             response.put("count", connectors.size());
@@ -141,13 +145,14 @@ public class KafkaConnectController {
     }
 
     /** 获取单个 Connector 详情 */
-    @GetMapping("/connect/{connectName}/connectors/{name}")
+    @GetMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}")
     public Map<String, Object> getConnectorDetail(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
         Map<String, Object> response = new HashMap<>();
         try {
-            ConnectorInfo detail = connectService.getConnectorDetail(connectName, name);
+            ConnectorInfo detail = connectService.getConnectorDetail(clusterName, connectName, name);
             response.put("success", true);
             response.put("data", detail);
         } catch (Exception e) {
@@ -158,13 +163,14 @@ public class KafkaConnectController {
     }
 
     /** 创建 Connector */
-    @PostMapping("/connect/{connectName}/connectors")
+    @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors")
     public Map<String, Object> createConnector(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @RequestBody Map<String, Object> config) {
         Map<String, Object> response = new HashMap<>();
         try {
-            Map<String, Object> result = connectService.createConnector(connectName, config);
+            Map<String, Object> result = connectService.createConnector(clusterName, connectName, config);
             response.put("success", true);
             response.put("data", result);
             response.put("message", "Connector 创建成功");
@@ -176,13 +182,14 @@ public class KafkaConnectController {
     }
 
     /** 删除 Connector */
-    @DeleteMapping("/connect/{connectName}/connectors/{name}")
+    @DeleteMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}")
     public Map<String, Object> deleteConnector(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
         Map<String, Object> response = new HashMap<>();
         try {
-            connectService.deleteConnector(connectName, name);
+            connectService.deleteConnector(clusterName, connectName, name);
             response.put("success", true);
             response.put("message", "Connector 已删除");
         } catch (Exception e) {
@@ -193,13 +200,14 @@ public class KafkaConnectController {
     }
 
     /** 暂停 Connector */
-    @PutMapping("/connect/{connectName}/connectors/{name}/pause")
+    @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/pause")
     public Map<String, Object> pauseConnector(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
         Map<String, Object> response = new HashMap<>();
         try {
-            connectService.pauseConnector(connectName, name);
+            connectService.pauseConnector(clusterName, connectName, name);
             response.put("success", true);
             response.put("message", "Connector 已暂停");
         } catch (Exception e) {
@@ -210,13 +218,14 @@ public class KafkaConnectController {
     }
 
     /** 恢复 Connector */
-    @PutMapping("/connect/{connectName}/connectors/{name}/resume")
+    @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/resume")
     public Map<String, Object> resumeConnector(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
         Map<String, Object> response = new HashMap<>();
         try {
-            connectService.resumeConnector(connectName, name);
+            connectService.resumeConnector(clusterName, connectName, name);
             response.put("success", true);
             response.put("message", "Connector 已恢复");
         } catch (Exception e) {
@@ -227,13 +236,14 @@ public class KafkaConnectController {
     }
 
     /** 重启 Connector */
-    @PostMapping("/connect/{connectName}/connectors/{name}/restart")
+    @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/restart")
     public Map<String, Object> restartConnector(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
         Map<String, Object> response = new HashMap<>();
         try {
-            connectService.restartConnector(connectName, name);
+            connectService.restartConnector(clusterName, connectName, name);
             response.put("success", true);
             response.put("message", "Connector 已重启");
         } catch (Exception e) {
@@ -244,14 +254,15 @@ public class KafkaConnectController {
     }
 
     /** 重启 Connector 内的 Task */
-    @PostMapping("/connect/{connectName}/connectors/{name}/tasks/{taskId}/restart")
+    @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/tasks/{taskId}/restart")
     public Map<String, Object> restartTask(
+            @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name,
             @PathVariable int taskId) {
         Map<String, Object> response = new HashMap<>();
         try {
-            connectService.restartTask(connectName, name, taskId);
+            connectService.restartTask(clusterName, connectName, name, taskId);
             response.put("success", true);
             response.put("message", "Task " + taskId + " 已重启");
         } catch (Exception e) {
@@ -262,11 +273,13 @@ public class KafkaConnectController {
     }
 
     /** 列出可用的 Connector 插件 */
-    @GetMapping("/connect/{connectName}/connector-plugins")
-    public Map<String, Object> listConnectorPlugins(@PathVariable String connectName) {
+    @GetMapping("/kafka/{clusterName}/connect/{connectName}/connector-plugins")
+    public Map<String, Object> listConnectorPlugins(
+            @PathVariable String clusterName,
+            @PathVariable String connectName) {
         Map<String, Object> response = new HashMap<>();
         try {
-            List<ConnectorPluginInfo> plugins = connectService.listConnectorPlugins(connectName);
+            List<ConnectorPluginInfo> plugins = connectService.listConnectorPlugins(clusterName, connectName);
             response.put("success", true);
             response.put("data", plugins);
             response.put("count", plugins.size());

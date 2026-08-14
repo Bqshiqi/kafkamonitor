@@ -65,7 +65,8 @@ kafkamonitor/
 │   │       │   ├── V5__Create_topic_record_table.sql
 │   │       │   ├── V6__Create_metrics_snapshot_table.sql
 │   │       │   ├── V7__Add_connect_url_to_cluster.sql
-│   │       │   └── V8__Create_connect_cluster_table.sql
+│   │       │   ├── V8__Create_connect_cluster_table.sql
+│   │       │   └── V9__Relax_connect_name_unique_constraint.sql
 │   │       ├── templates/
 │   │       │   ├── fragments/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
@@ -134,6 +135,7 @@ kafkamonitor/
 | V6 | `metrics_snapshot` | 监控指标快照（consumer_lag, broker_active 等） |
 | V7 | `kafka_cluster.connect_url` | 新增 Kafka Connect REST 地址字段 |
 | V8 | `connect_cluster` | Connect 实例表（一个集群可关联多个 Connect） |
+| V9 | `connect_cluster` | 调整唯一约束为 `(cluster_name, connect_name)` 组合唯一，跨集群允许重名 |
 
 ## 页面架构
 
