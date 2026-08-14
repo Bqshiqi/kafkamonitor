@@ -7,6 +7,7 @@ import cn.com.cintel.kafkamonitor.entity.ConnectCluster;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -203,8 +204,10 @@ public class KafkaConnectService {
 
     /** 删除 Connector */
     public void deleteConnector(String clusterName, String connectName, String name) {
+        // Connect 框架要求所有请求（含无 body 的 DELETE）显式带 Content-Type
         buildClient(clusterName, connectName).delete()
                 .uri("/connectors/{name}", name)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .retrieve()
                 .toBodilessEntity();
     }
@@ -213,6 +216,7 @@ public class KafkaConnectService {
     public void pauseConnector(String clusterName, String connectName, String name) {
         buildClient(clusterName, connectName).put()
                 .uri("/connectors/{name}/pause", name)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .retrieve()
                 .toBodilessEntity();
     }
@@ -221,6 +225,7 @@ public class KafkaConnectService {
     public void resumeConnector(String clusterName, String connectName, String name) {
         buildClient(clusterName, connectName).put()
                 .uri("/connectors/{name}/resume", name)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .retrieve()
                 .toBodilessEntity();
     }
@@ -229,6 +234,7 @@ public class KafkaConnectService {
     public void restartConnector(String clusterName, String connectName, String name) {
         buildClient(clusterName, connectName).post()
                 .uri("/connectors/{name}/restart", name)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .retrieve()
                 .toBodilessEntity();
     }
@@ -237,6 +243,7 @@ public class KafkaConnectService {
     public void restartTask(String clusterName, String connectName, String name, int taskId) {
         buildClient(clusterName, connectName).post()
                 .uri("/connectors/{name}/tasks/{taskId}/restart", name, taskId)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .retrieve()
                 .toBodilessEntity();
     }
