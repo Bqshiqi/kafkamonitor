@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS kafka_cluster (
     ssl_keystore_password VARCHAR(500) DEFAULT NULL COMMENT 'SSL Keystore密码',
     ssl_key_password VARCHAR(500) DEFAULT NULL COMMENT 'SSL Key密码',
     enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用: 1-启用, 0-禁用',
+    connect_url VARCHAR(500) DEFAULT NULL COMMENT 'Kafka Connect REST API 地址（如 http://127.0.0.1:8083）',
     remark VARCHAR(500) DEFAULT NULL COMMENT '备注说明',
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -123,3 +124,17 @@ CREATE TABLE IF NOT EXISTS metrics_snapshot (
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     INDEX idx_metrics_time (cluster_name, metric_type, recorded_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='监控指标快照表';
+
+-- ==================== V8: Kafka Connect 实例表 ====================
+CREATE TABLE IF NOT EXISTS connect_cluster (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    cluster_name VARCHAR(100) NOT NULL COMMENT '所属Kafka集群名称',
+    connect_name VARCHAR(100) NOT NULL COMMENT 'Connect实例名称（唯一）',
+    connect_url VARCHAR(500) NOT NULL COMMENT 'Connect REST API 地址',
+    enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用: 1-启用, 0-禁用',
+    remark VARCHAR(500) DEFAULT NULL COMMENT '备注说明',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_connect_name (connect_name),
+    INDEX idx_connect_cluster_name (cluster_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Kafka Connect 集群实例表';

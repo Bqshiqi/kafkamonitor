@@ -19,6 +19,7 @@ kafkamonitor/
 │   │   │   │   ├── AuthController.java               # 认证（登录/注销）
 │   │   │   │   ├── KafkaClusterController.java       # 集群CRUD
 │   │   │   │   ├── KafkaController.java              # Kafka REST API
+│   │   │   │   ├── KafkaConnectController.java       # Kafka Connect REST API
 │   │   │   │   └── PageController.java               # 页面路由
 │   │   │   │
 │   │   │   ├── dto/                                   # 数据传输对象
@@ -26,19 +27,21 @@ kafkamonitor/
 │   │   │   │   ├── ConsumerGroupInfo.java            # 消费者组DTO
 │   │   │   │   ├── MessageInfo.java                  # 消息DTO
 │   │   │   │   ├── TopicInfo.java                    # Topic DTO
-│   │   │   │   ├── ConnectorInfo.java                # Kafka Connect 连接器DTO（预留）
-│   │   │   │   ├── ConnectorPluginInfo.java          # Connect 插件DTO（预留）
-│   │   │   │   └── TaskInfo.java                     # Connect 任务DTO（预留）
+│   │   │   │   ├── ConnectorInfo.java                # Kafka Connect 连接器DTO
+│   │   │   │   ├── ConnectorPluginInfo.java          # Connect 插件DTO
+│   │   │   │   └── TaskInfo.java                     # Connect 任务DTO
 │   │   │   │
 │   │   │   ├── entity/                                # JPA实体
 │   │   │   │   ├── BrokerNode.java                   # 节点实体
 │   │   │   │   ├── KafkaCluster.java                 # 集群实体
+│   │   │   │   ├── ConnectCluster.java               # Connect 实例实体
 │   │   │   │   ├── MetricsSnapshot.java              # 指标快照实体
 │   │   │   │   ├── TopicRecord.java                  # Topic实体
 │   │   │   │   └── User.java                         # 用户实体
 │   │   │   │
 │   │   │   ├── repository/                            # JPA仓库
 │   │   │   │   ├── BrokerNodeRepository.java
+│   │   │   │   ├── ConnectClusterRepository.java
 │   │   │   │   ├── KafkaClusterRepository.java
 │   │   │   │   ├── MetricsSnapshotRepository.java    # 指标快照仓库
 │   │   │   │   ├── TopicRecordRepository.java
@@ -48,6 +51,8 @@ kafkamonitor/
 │   │   │       ├── KafkaAdminService.java            # AdminClient管理+超时
 │   │   │       ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组/性能指标
 │   │   │       ├── KafkaClusterService.java          # 集群CRUD业务
+│   │   │       ├── KafkaConnectService.java          # Kafka Connect REST API 代理
+│   │   │       ├── ConnectClusterService.java        # Connect 实例管理（一对多）
 │   │   │       ├── KafkaMessageService.java          # 消息收发
 │   │   │       └── MetricsCollectorService.java      # 定时指标采集
 │   │   │
@@ -58,7 +63,9 @@ kafkamonitor/
 │   │       │   ├── V3__Create_spring_session_table.sql
 │   │       │   ├── V4__Create_broker_node_table.sql
 │   │       │   ├── V5__Create_topic_record_table.sql
-│   │       │   └── V6__Create_metrics_snapshot_table.sql
+│   │       │   ├── V6__Create_metrics_snapshot_table.sql
+│   │       │   ├── V7__Add_connect_url_to_cluster.sql
+│   │       │   └── V8__Create_connect_cluster_table.sql
 │   │       ├── templates/
 │   │       │   ├── fragments/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
@@ -72,7 +79,8 @@ kafkamonitor/
 │   │       │   │   ├── producer.html                 # 消息生产
 │   │       │   │   ├── reports.html                  # 巡检报表
 │   │       │   │   ├── monitor.html                  # 监控图表
-│   │       │   │   └── cluster-config.html           # 集群配置
+│   │       │   │   ├── cluster-config.html           # 集群配置
+│   │       │   │   └── connect.html                  # Connect监控
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
 │   │       ├── static/js/app.js                      # 前端JavaScript
@@ -124,6 +132,8 @@ kafkamonitor/
 | V4 | `broker_node` | 节点信息缓存 |
 | V5 | `topic_record` | Topic 信息缓存 |
 | V6 | `metrics_snapshot` | 监控指标快照（consumer_lag, broker_active 等） |
+| V7 | `kafka_cluster.connect_url` | 新增 Kafka Connect REST 地址字段 |
+| V8 | `connect_cluster` | Connect 实例表（一个集群可关联多个 Connect） |
 
 ## 页面架构
 

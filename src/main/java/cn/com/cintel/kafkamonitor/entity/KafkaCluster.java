@@ -54,6 +54,9 @@ public class KafkaCluster {
     @Builder.Default
     private Boolean enabled = true;
     
+    @Column(name = "connect_url", length = 500)
+    private String connectUrl;
+    
     @Column(name = "remark", length = 500)
     private String remark;
     

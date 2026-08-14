@@ -50,6 +50,15 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ### 集群配置管理
 - Web UI 添加/编辑/启用/禁用/删除集群
 - 支持 PLAINTEXT / SSL / SASL_PLAINTEXT / SASL_SSL
+- 可配置 Kafka Connect REST 地址（connect_url）
+
+### Connect 监控
+- 一个 Kafka 集群可关联多个 Connect 实例（connect_cluster 表）
+- Connect 实例管理：添加/编辑/删除实例，顶部下拉切换
+- 查看 Connector 列表（名称/类型/状态/Task 数/Worker）
+- 统计卡片：总数 / 运行中 / 失败 / 暂停
+- 行内展开详情：Task 列表 + 错误 trace + 完整配置
+- 创建 / 删除 / 暂停 / 恢复 / 重启 Connector 与 Task
 
 ### 用户认证
 - 登录/注销（BCrypt 加密），Session JDBC 存储
@@ -93,6 +102,8 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 - `/api/kafka/{name}/monitor/overview` — 监控概览
 - `/api/kafka/{name}/monitor/performance` — 实时性能指标
 - `/api/kafka/{name}/monitor/timeseries` — 时序指标查询
+- `/api/connect/{connectName}/connectors` — Kafka Connect 连接器管理（CRUD + pause/resume/restart）
+- `/api/kafka/{clusterName}/connect-clusters` — Connect 实例管理（一个集群多个实例）
 - `/api/auth/login` / `user` / `logout` — 认证
 
 ## 数据库表

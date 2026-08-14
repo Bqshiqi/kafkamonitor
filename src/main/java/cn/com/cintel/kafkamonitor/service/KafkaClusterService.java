@@ -104,6 +104,9 @@ public class KafkaClusterService {
         if (updates.containsKey("enabled")) {
             cluster.setEnabled((Boolean) updates.get("enabled"));
         }
+        if (updates.containsKey("connectUrl")) {
+            cluster.setConnectUrl((String) updates.get("connectUrl"));
+        }
         if (updates.containsKey("remark")) {
             cluster.setRemark((String) updates.get("remark"));
         }

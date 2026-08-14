@@ -18,6 +18,7 @@
 7. **监控图表** — 节点状态分布饼图、Topic分区排行柱状图、消费者组Lag积压量
 8. **巡检报表** — 消费者组Offset巡检，Lag告警
 9. **集群配置** — 可视化添加/编辑/启用/禁用集群，支持 PLAINTEXT/SSL/SASL/Kerberos
+10. **Connect监控** — Kafka Connect 连接器管理，支持一个集群关联多个 Connect 实例，查看/创建/删除/暂停/恢复/重启 Connector 与 Task
 
 ### 系统
 - **用户认证** — 登录/注销（BCrypt加密 + Session JDBC存储）
@@ -70,6 +71,7 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/reports` | 巡检报表 |
 | `/page/monitor` | 监控图表 |
 | `/page/cluster-config` | 集群配置 |
+| `/page/connect` | Connect监控 |
 
 ## 前端架构
 
@@ -88,7 +90,8 @@ templates/
 │   ├── producer.html    ← 消息生产
 │   ├── reports.html     ← 巡检报表
 │   ├── monitor.html     ← 监控图表
-│   └── cluster-config.html ← 集群配置
+│   ├── cluster-config.html ← 集群配置
+│   └── connect.html     ← Connect监控
 ├── index.html           ← 精简重定向
 └── login.html           ← 登录页
 ```
@@ -142,6 +145,31 @@ templates/
 | GET | `/api/kafka/{name}/monitor/timeseries` | 时序指标 |
 | GET | `/api/kafka/{name}/monitor/performance` | 性能指标（实时） |
 
+### Connect（Kafka Connect）
+一个 Kafka 集群可关联多个 Connect 实例，通过 `connectName` 定位。
+
+**Connect 实例管理**：
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/kafka/{clusterName}/connect-clusters` | 列出集群的 Connect 实例 |
+| POST | `/api/kafka/{clusterName}/connect-clusters` | 创建 Connect 实例 |
+| PUT | `/api/connect-clusters/{id}` | 更新 Connect 实例 |
+| DELETE | `/api/connect-clusters/{id}` | 删除 Connect 实例 |
+
+**Connector 管理**：
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/connect/{connectName}/connectors` | Connector 列表（含状态） |
+| GET | `/api/connect/{connectName}/connectors/{c}` | Connector 详情 |
+| POST | `/api/connect/{connectName}/connectors` | 创建 Connector |
+| DELETE | `/api/connect/{connectName}/connectors/{c}` | 删除 Connector |
+| PUT | `/api/connect/{connectName}/connectors/{c}/pause` | 暂停 Connector |
+| PUT | `/api/connect/{connectName}/connectors/{c}/resume` | 恢复 Connector |
+| POST | `/api/connect/{connectName}/connectors/{c}/restart` | 重启 Connector |
+| POST | `/api/connect/{connectName}/connectors/{c}/tasks/{id}/restart` | 重启 Task |
+| GET | `/api/connect/{connectName}/connector-plugins` | 可用插件列表 |
+| GET | `/api/connect/{connectName}/test` | 测试 Connect 连接 |
+
 ### 认证
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -153,12 +181,13 @@ templates/
 
 | 表名 | 说明 | Flyway |
 |------|------|--------|
-| `kafka_cluster` | 集群配置 | V1 |
+| `kafka_cluster` | 集群配置 | V1（V7 新增 connect_url） |
 | `sys_user` | 系统用户 | V2 |
 | `spring_session` | HTTP Session | V3 |
 | `broker_node` | 节点信息 | V4 |
 | `topic_record` | Topic缓存 | V5 |
 | `metrics_snapshot` | 指标快照 | V6 |
+| `connect_cluster` | Connect 实例 | V8 |
 
 ## 注意事项
 

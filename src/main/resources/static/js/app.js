@@ -59,6 +59,8 @@ function initPage() {
         loadReports();
     } else if (path.includes('/page/monitor')) {
         loadMonitorCharts();
+    } else if (path.includes('/page/connect')) {
+        loadConnectors();
     }
 }
 
@@ -1090,7 +1092,7 @@ async function loadClusterConfigs() {
             if (tbody) {
                 tbody.innerHTML = '';
                 if (allClustersCache.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5"><div class="empty-state"><i class="bi bi-server"></i><h5>暂无集群配置</h5><p class="text-muted">点击"添加集群"按钮添加新的集群</p></div></td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-5"><div class="empty-state"><i class="bi bi-server"></i><h5>暂无集群配置</h5><p class="text-muted">点击"添加集群"按钮添加新的集群</p></div></td></tr>';
                 } else {
                     allClustersCache.forEach(function(cluster) {
                         var row = tbody.insertRow();
@@ -1100,6 +1102,8 @@ async function loadClusterConfigs() {
                             '<td><strong>' + escapeHtml(cluster.clusterName || '') + '</strong>' +
                             (!cluster.enabled ? '<span class="badge badge-secondary ms-2">已停用</span>' : '') + '</td>' +
                             '<td><code>' + escapeHtml(cluster.bootstrapServers || '') + '</code></td>' +
+                            '<td id="connect-cell-' + escapeHtml(cluster.clusterName || '').replace(/[^a-zA-Z0-9_-]/g, '_') + '">' +
+                            (cluster.connectUrl ? '<code>' + escapeHtml(cluster.connectUrl) + '</code>' : '<span class="text-muted">-</span>') + '</td>' +
                             '<td><span class="badge badge-info">' + escapeHtml(cluster.securityProtocol || '') + '</span></td>' +
                             '<td><span class="badge badge-' + (cluster.enabled ? 'success' : 'danger') + '">' + (cluster.enabled ? '启用' : '停用') + '</span></td>' +
                             '<td>' + (escapeHtml(cluster.remark) || '-') + '</td>' +
@@ -1122,11 +1126,43 @@ async function loadClusterConfigs() {
             console.warn('更新集群选择器失败:', selErr);
         }
 
+        // 异步加载每个集群的 Connect 实例徽章
+        loadConnectBadgesForClusters();
+
         hideLoading();
     } catch (error) {
         console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 为集群配置表格加载 Connect 实例徽章
+async function loadConnectBadgesForClusters() {
+    if (!allClustersCache || allClustersCache.length === 0) return;
+    for (var i = 0; i < allClustersCache.length; i++) {
+        var cluster = allClustersCache[i];
+        var cellId = 'connect-cell-' + (cluster.clusterName || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+        var cell = document.getElementById(cellId);
+        if (!cell) continue;
+        try {
+            var res = await fetchWithTimeout(API_BASE + '/' + encodeURIComponent(cluster.clusterName) + '/connect-clusters');
+            var data = await res.json();
+            var instances = (data.success && data.data) ? data.data : [];
+            var badges = instances.map(function(inst) {
+                var cls = inst.enabled ? 'badge-success' : 'badge-secondary';
+                return '<span class="badge ' + cls + '" title="' + escapeHtml(inst.connectUrl) + '" style="margin-right:3px;font-weight:normal;">' +
+                    escapeHtml(inst.connectName) + '</span>';
+            }).join('');
+            if (badges) {
+                // 若有旧的 connectUrl，保留显示
+                var legacy = cluster.connectUrl ? '<code class="me-1">' + escapeHtml(cluster.connectUrl) + '</code>' : '';
+                cell.innerHTML = legacy + badges;
+            }
+            // 否则保留原 connectUrl 显示（或 -）
+        } catch (e) {
+            console.warn('加载 Connect 实例徽章失败:', cluster.clusterName, e.message);
+        }
     }
 }
 
@@ -1215,6 +1251,7 @@ function setupEditMode(cluster) {
     document.getElementById('sslKeystorePassword').value = cluster.sslKeystorePassword || '';
     document.getElementById('sslKeyPassword').value = cluster.sslKeyPassword || '';
     document.getElementById('enabled').checked = cluster.enabled !== undefined ? cluster.enabled : true;
+    document.getElementById('connectUrl').value = cluster.connectUrl || '';
     document.getElementById('remark').value = cluster.remark || '';
 
     toggleSecurityFields();
@@ -1242,6 +1279,7 @@ async function saveCluster() {
         sslKeystorePassword: document.getElementById('sslKeystorePassword').value || null,
         sslKeyPassword: document.getElementById('sslKeyPassword').value || null,
         enabled: document.getElementById('enabled').checked,
+        connectUrl: document.getElementById('connectUrl').value.trim() || null,
         remark: document.getElementById('remark').value.trim() || null
     };
 
@@ -1895,4 +1933,510 @@ function showNoEnabledClustersSimple(sectionId) {
     }
     var chartsRow = section.querySelector('.row.g-4');
     if (chartsRow) chartsRow.innerHTML = '';
+}
+
+// ==================== Kafka Connect 监控 ====================
+var connectorsCache = [];
+var connectInstancesCache = [];
+var currentConnectName = '';
+
+// 拼接 Connect API 地址：/api/connect/{currentConnectName}/...
+// 顶层基础是 /api（不走 API_BASE，因为 Kafka API 是 /api/kafka/...）
+function connectApi(path) {
+    return '/api/connect/' + encodeURIComponent(currentConnectName) + (path || '');
+}
+
+// 加载 Connect 实例列表（下拉选择器）
+async function loadConnectInstances() {
+    try {
+        await ensureClustersLoaded();
+        if (!hasEnabledClusters()) {
+            showToast('没有可用的集群，请先在集群配置中添加并启用集群', 'error');
+            return;
+        }
+
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/connect-clusters');
+        var data = await res.json();
+        connectInstancesCache = (data.success && data.data) ? data.data : [];
+
+        var sel = document.getElementById('connectInstanceSelect');
+        if (!sel) return;
+
+        // 保留当前选中项
+        var prev = currentConnectName;
+        sel.innerHTML = '<option value="">-- 请选择 Connect 实例 --</option>';
+        connectInstancesCache.forEach(function(inst) {
+            var opt = document.createElement('option');
+            opt.value = inst.connectName;
+            opt.textContent = inst.connectName + ' (' + inst.connectUrl + ')';
+            if (!inst.enabled) opt.textContent += ' [已停用]';
+            sel.appendChild(opt);
+        });
+
+        // 恢复或默认选中第一个
+        if (prev && connectInstancesCache.some(function(i) { return i.connectName === prev; })) {
+            sel.value = prev;
+            currentConnectName = prev;
+        } else if (connectInstancesCache.length > 0) {
+            currentConnectName = connectInstancesCache[0].connectName;
+            sel.value = currentConnectName;
+        } else {
+            currentConnectName = '';
+        }
+    } catch (e) {
+        console.warn('加载 Connect 实例失败', e);
+        showToast('加载 Connect 实例失败: ' + e.message, 'error');
+    }
+}
+
+// 切换 Connect 实例
+function onConnectInstanceChange() {
+    var sel = document.getElementById('connectInstanceSelect');
+    currentConnectName = sel ? sel.value : '';
+    if (currentConnectName) {
+        loadConnectors();
+    } else {
+        renderConnectorsTable([]);
+        updateConnectorStats([]);
+    }
+}
+
+// 加载 Connector 列表
+async function loadConnectors() {
+    var table = document.getElementById('connectorsTable');
+    if (!table) return;
+
+    try {
+        await ensureClustersLoaded();
+        if (!hasEnabledClusters()) {
+            showToast('没有可用的集群，请先在集群配置中添加并启用集群', 'error');
+            return;
+        }
+
+        // 首次进入先加载实例列表
+        if (!currentConnectName) {
+            await loadConnectInstances();
+        }
+
+        if (!currentConnectName) {
+            showToast('请先添加 Connect 实例（点击"管理实例"）', 'error');
+            renderConnectorsTable([]);
+            updateConnectorStats([]);
+            return;
+        }
+
+        var res = await fetchWithTimeout(connectApi('/connectors'));
+        var data = await res.json();
+        if (!data.success) {
+            showToast('加载 Connector 失败: ' + (data.error || '未知错误'), 'error');
+            renderConnectorsTable([]);
+            updateConnectorStats([]);
+            return;
+        }
+
+        connectorsCache = data.data || [];
+        renderConnectorsTable(connectorsCache);
+        updateConnectorStats(connectorsCache);
+
+    } catch (e) {
+        console.warn('加载 Connector 失败', e);
+        showToast('加载 Connector 失败: ' + e.message, 'error');
+    }
+}
+
+// 更新统计卡片
+function updateConnectorStats(connectors) {
+    var total = connectors.length;
+    var running = 0, failed = 0, paused = 0;
+    connectors.forEach(function(c) {
+        if (c.state === 'RUNNING') running++;
+        else if (c.state === 'FAILED') failed++;
+        else if (c.state === 'PAUSED') paused++;
+    });
+    setStatText('statConnectorTotal', total);
+    setStatText('statConnectorRunning', running);
+    setStatText('statConnectorFailed', failed);
+    setStatText('statConnectorPaused', paused);
+}
+
+function setStatText(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = value;
+}
+
+// 渲染 Connector 表格
+function renderConnectorsTable(connectors) {
+    var tbody = document.querySelector('#connectorsTable tbody');
+    if (!tbody) return;
+
+    if (!connectors || connectors.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-muted"><i class="bi bi-inbox" style="font-size:2rem;opacity:0.4;"></i><p class="mt-2 mb-0">暂无 Connector</p></td></tr>';
+        return;
+    }
+
+    var html = '';
+    connectors.forEach(function(c) {
+        var taskCount = c.tasks ? c.tasks.length : 0;
+        var stateBadge = connectorStateBadge(c.state);
+        html += '<tr>';
+        html += '<td><button class="btn-toggle-detail" onclick="toggleConnectorDetail(this, \'' + escapeHtml(c.name) + '\')"><span class="toggle-icon">▶</span></button> <span class="topic-name">' + escapeHtml(c.name) + '</span></td>';
+        html += '<td>' + escapeHtml(c.type || '-') + '</td>';
+        html += '<td>' + stateBadge + '</td>';
+        html += '<td>' + taskCount + '</td>';
+        html += '<td><small>' + escapeHtml(c.workerId || '-') + '</small></td>';
+        html += '<td class="action-buttons">';
+        if (c.state === 'PAUSED') {
+            html += '<button class="btn-info-action" onclick="resumeConnector(\'' + escapeHtml(c.name) + '\')" title="恢复"><i class="bi bi-play-fill"></i></button>';
+        } else if (c.state === 'RUNNING') {
+            html += '<button class="btn-warning-action" onclick="pauseConnector(\'' + escapeHtml(c.name) + '\')" title="暂停"><i class="bi bi-pause-fill"></i></button>';
+        }
+        html += '<button class="btn-info-action" onclick="restartConnector(\'' + escapeHtml(c.name) + '\')" title="重启"><i class="bi bi-arrow-clockwise"></i></button>';
+        html += '<button class="btn-danger-action" onclick="deleteConnector(\'' + escapeHtml(c.name) + '\')" title="删除"><i class="bi bi-trash"></i></button>';
+        html += '</td></tr>';
+        // 详情行
+        html += '<tr class="detail-row" id="connect-detail-' + escapeHtml(c.name).replace(/[^a-zA-Z0-9_-]/g, '_') + '"><td colspan="6" class="detail-cell"><div class="detail-inner" id="connect-detail-content-' + escapeHtml(c.name).replace(/[^a-zA-Z0-9_-]/g, '_') + '"></div></td></tr>';
+    });
+    tbody.innerHTML = html;
+}
+
+// Connector 状态徽章
+function connectorStateBadge(state) {
+    if (!state) return '<span class="badge badge-secondary">UNKNOWN</span>';
+    var cls = 'badge-secondary';
+    if (state === 'RUNNING') cls = 'badge-success';
+    else if (state === 'FAILED') cls = 'badge-danger';
+    else if (state === 'PAUSED') cls = 'badge-warning';
+    else if (state === 'UNASSIGNED') cls = 'badge-info';
+    return '<span class="badge ' + cls + '">' + escapeHtml(state) + '</span>';
+}
+
+// 展开/折叠 Connector 详情（懒加载）
+async function toggleConnectorDetail(btn, name) {
+    var safeName = name.replace(/[^a-zA-Z0-9_-]/g, '_');
+    var detailRow = document.getElementById('connect-detail-' + safeName);
+    if (!detailRow) return;
+
+    var isExpanded = detailRow.classList.contains('expanded');
+    if (isExpanded) {
+        detailRow.classList.remove('expanded');
+        btn.classList.remove('expanded');
+        return;
+    }
+
+    detailRow.classList.add('expanded');
+    btn.classList.add('expanded');
+
+    var contentDiv = document.getElementById('connect-detail-content-' + safeName);
+    if (!contentDiv) return;
+
+    // 懒加载详情
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name)));
+        var data = await res.json();
+        if (data.success) {
+            contentDiv.innerHTML = renderConnectorDetail(data.data);
+        } else {
+            contentDiv.innerHTML = '<div class="text-center py-3 text-danger">获取详情失败: ' + escapeHtml(data.error || '未知错误') + '</div>';
+        }
+    } catch (e) {
+        contentDiv.innerHTML = '<div class="text-center py-3 text-danger">请求失败: ' + escapeHtml(e.message) + '</div>';
+    }
+}
+
+// 渲染 Connector 详情内容
+function renderConnectorDetail(connector) {
+    var html = '<div class="detail-meta">';
+    html += '<div class="detail-meta-item"><div class="meta-label">状态</div><div class="meta-value">' + connectorStateBadge(connector.state) + '</div></div>';
+    html += '<div class="detail-meta-item"><div class="meta-label">类型</div><div class="meta-value">' + escapeHtml(connector.type || '-') + '</div></div>';
+    html += '<div class="detail-meta-item"><div class="meta-label">Worker</div><div class="meta-value"><small>' + escapeHtml(connector.workerId || '-') + '</small></div></div>';
+    html += '</div>';
+
+    // Tasks 列表
+    html += '<h6 class="fw-bold mb-2"><i class="bi bi-list-task me-1"></i>Tasks</h6>';
+    if (connector.tasks && connector.tasks.length > 0) {
+        html += '<table class="table table-sm"><thead><tr><th>Task ID</th><th>状态</th><th>Worker</th><th>操作</th></tr></thead><tbody>';
+        connector.tasks.forEach(function(t) {
+            html += '<tr><td>' + t.id + '</td><td>' + connectorStateBadge(t.state) + '</td><td><small>' + escapeHtml(t.workerId || '-') + '</small></td>';
+            html += '<td><button class="btn-info-action" onclick="restartConnectorTask(\'' + escapeHtml(connector.name) + '\', ' + t.id + ')"><i class="bi bi-arrow-clockwise me-1"></i>重启 Task</button></td></tr>';
+            if (t.trace) {
+                html += '<tr><td colspan="4"><div class="alert alert-danger py-2 px-3 mb-0" style="font-size:12px;max-height:120px;overflow:auto;white-space:pre-wrap;">' + escapeHtml(t.trace) + '</div></td></tr>';
+            }
+        });
+        html += '</tbody></table>';
+    } else {
+        html += '<p class="text-muted small">无 Task 信息</p>';
+    }
+
+    // Config 配置
+    html += '<h6 class="fw-bold mb-2 mt-3"><i class="bi bi-gear me-1"></i>配置</h6>';
+    if (connector.config && Object.keys(connector.config).length > 0) {
+        html += '<table class="table table-sm"><thead><tr><th>配置项</th><th>值</th></tr></thead><tbody>';
+        Object.keys(connector.config).forEach(function(key) {
+            html += '<tr><td><code>' + escapeHtml(key) + '</code></td><td><small>' + escapeHtml(connector.config[key] || '-') + '</small></td></tr>';
+        });
+        html += '</tbody></table>';
+    } else {
+        html += '<p class="text-muted small">无配置信息</p>';
+    }
+
+    return html;
+}
+
+// 打开新建 Connector 模态框
+function openCreateConnectorModal() {
+    document.getElementById('connectorName').value = '';
+    document.getElementById('connectorClass').value = '';
+    document.getElementById('connectorTasksMax').value = '1';
+    document.getElementById('connectorConfigJson').value = '';
+    var modal = new bootstrap.Modal(document.getElementById('createConnectorModal'));
+    modal.show();
+}
+
+// 创建 Connector
+async function createConnector() {
+    var name = document.getElementById('connectorName').value.trim();
+    var jsonStr = document.getElementById('connectorConfigJson').value.trim();
+
+    if (!name) { showToast('请输入 Connector 名称', 'error'); return; }
+    if (!jsonStr) { showToast('请输入配置 JSON', 'error'); return; }
+
+    var config;
+    try {
+        config = JSON.parse(jsonStr);
+    } catch (e) {
+        showToast('配置 JSON 格式错误: ' + e.message, 'error');
+        return;
+    }
+
+    // 确保 name 字段与输入框一致
+    config.name = name;
+
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(config)
+        });
+        var data = await res.json();
+        if (data.success) {
+            showToast('Connector 创建成功', 'success');
+            var modal = bootstrap.Modal.getInstance(document.getElementById('createConnectorModal'));
+            if (modal) modal.hide();
+            loadConnectors();
+        } else {
+            showToast('创建失败: ' + (data.error || '未知错误'), 'error');
+        }
+    } catch (e) {
+        showToast('创建失败: ' + e.message, 'error');
+    }
+}
+
+// 暂停 Connector
+async function pauseConnector(name) {
+    if (!confirm('确定暂停 Connector "' + name + '" 吗？')) return;
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/pause'), { method: 'PUT' });
+        var data = await res.json();
+        if (data.success) { showToast('已暂停', 'success'); loadConnectors(); }
+        else showToast('暂停失败: ' + (data.error || ''), 'error');
+    } catch (e) { showToast('暂停失败: ' + e.message, 'error'); }
+}
+
+// 恢复 Connector
+async function resumeConnector(name) {
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/resume'), { method: 'PUT' });
+        var data = await res.json();
+        if (data.success) { showToast('已恢复', 'success'); loadConnectors(); }
+        else showToast('恢复失败: ' + (data.error || ''), 'error');
+    } catch (e) { showToast('恢复失败: ' + e.message, 'error'); }
+}
+
+// 重启 Connector
+async function restartConnector(name) {
+    if (!confirm('确定重启 Connector "' + name + '" 吗？')) return;
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/restart'), { method: 'POST' });
+        var data = await res.json();
+        if (data.success) { showToast('已重启', 'success'); loadConnectors(); }
+        else showToast('重启失败: ' + (data.error || ''), 'error');
+    } catch (e) { showToast('重启失败: ' + e.message, 'error'); }
+}
+
+// 重启 Connector Task
+async function restartConnectorTask(name, taskId) {
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/tasks/' + taskId + '/restart'), { method: 'POST' });
+        var data = await res.json();
+        if (data.success) { showToast('Task ' + taskId + ' 已重启', 'success'); loadConnectors(); }
+        else showToast('重启失败: ' + (data.error || ''), 'error');
+    } catch (e) { showToast('重启失败: ' + e.message, 'error'); }
+}
+
+// 删除 Connector
+async function deleteConnector(name) {
+    if (!confirm('确定删除 Connector "' + name + '" 吗？此操作不可恢复。')) return;
+    try {
+        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name)), { method: 'DELETE' });
+        var data = await res.json();
+        if (data.success) { showToast('已删除', 'success'); loadConnectors(); }
+        else showToast('删除失败: ' + (data.error || ''), 'error');
+    } catch (e) { showToast('删除失败: ' + e.message, 'error'); }
+}
+
+// ==================== Connect 实例管理 ====================
+
+// 打开管理实例模态框
+async function openManageConnectModal() {
+    var modal = new bootstrap.Modal(document.getElementById('manageConnectModal'));
+    modal.show();
+    await renderConnectInstancesTable();
+}
+
+// 渲染实例管理表格
+async function renderConnectInstancesTable() {
+    var tbody = document.querySelector('#connectInstancesTable tbody');
+    if (!tbody) return;
+
+    try {
+        await ensureClustersLoaded();
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/connect-clusters');
+        var data = await res.json();
+        connectInstancesCache = (data.success && data.data) ? data.data : [];
+
+        if (connectInstancesCache.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">暂无 Connect 实例，请在下方添加</td></tr>';
+            return;
+        }
+
+        var html = '';
+        connectInstancesCache.forEach(function(inst) {
+            html += '<tr>';
+            html += '<td><strong>' + escapeHtml(inst.connectName) + '</strong></td>';
+            html += '<td><code>' + escapeHtml(inst.connectUrl) + '</code></td>';
+            html += '<td><span class="badge badge-' + (inst.enabled ? 'success' : 'secondary') + '">' + (inst.enabled ? '启用' : '停用') + '</span></td>';
+            html += '<td>' + (escapeHtml(inst.remark) || '-') + '</td>';
+            html += '<td><div class="action-buttons">' +
+                '<button class="btn-success-action" onclick="testConnectInstance(\'' + escapeHtml(inst.connectName) + '\')" title="测试连接"><i class="bi bi-plug"></i></button>' +
+                '<button class="btn-info-action" onclick="editConnectInstance(' + inst.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+                '<button class="btn-danger-action" onclick="deleteConnectInstance(' + inst.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+                '</div></td></tr>';
+        });
+        tbody.innerHTML = html;
+    } catch (e) {
+        console.warn('加载实例列表失败', e);
+        showToast('加载实例列表失败: ' + e.message, 'error');
+    }
+}
+
+// 添加 Connect 实例
+async function addConnectInstance() {
+    var name = document.getElementById('newConnectName').value.trim();
+    var url = document.getElementById('newConnectUrl').value.trim();
+    var remark = document.getElementById('newConnectRemark').value.trim();
+
+    if (!name) { showToast('请输入实例名称', 'error'); return; }
+    if (!url) { showToast('请输入 Connect 地址', 'error'); return; }
+
+    try {
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/connect-clusters', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connectName: name, connectUrl: url, remark: remark || null, enabled: true })
+        });
+        var data = await res.json();
+        if (data.success) {
+            showToast('实例添加成功', 'success');
+            document.getElementById('newConnectName').value = '';
+            document.getElementById('newConnectUrl').value = '';
+            document.getElementById('newConnectRemark').value = '';
+            await renderConnectInstancesTable();
+            await loadConnectInstances();
+        } else {
+            showToast('添加失败: ' + (data.error || ''), 'error');
+        }
+    } catch (e) {
+        showToast('添加失败: ' + e.message, 'error');
+    }
+}
+
+// 打开编辑实例模态框
+function editConnectInstance(id) {
+    var inst = connectInstancesCache.find(function(i) { return i.id === id; });
+    if (!inst) return;
+    document.getElementById('editConnectId').value = inst.id;
+    document.getElementById('editConnectName').value = inst.connectName || '';
+    document.getElementById('editConnectUrl').value = inst.connectUrl || '';
+    document.getElementById('editConnectRemark').value = inst.remark || '';
+    document.getElementById('editConnectEnabled').checked = inst.enabled !== undefined ? inst.enabled : true;
+    var modal = new bootstrap.Modal(document.getElementById('editConnectModal'));
+    modal.show();
+}
+
+// 更新 Connect 实例
+async function updateConnectInstance() {
+    var id = document.getElementById('editConnectId').value;
+    var name = document.getElementById('editConnectName').value.trim();
+    var url = document.getElementById('editConnectUrl').value.trim();
+    var remark = document.getElementById('editConnectRemark').value.trim();
+    var enabled = document.getElementById('editConnectEnabled').checked;
+
+    if (!name) { showToast('请输入实例名称', 'error'); return; }
+    if (!url) { showToast('请输入 Connect 地址', 'error'); return; }
+
+    try {
+        var res = await fetchWithTimeout('/api/connect-clusters/' + id, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connectName: name, connectUrl: url, remark: remark || null, enabled: enabled })
+        });
+        var data = await res.json();
+        if (data.success) {
+            showToast('实例更新成功', 'success');
+            var modal = bootstrap.Modal.getInstance(document.getElementById('editConnectModal'));
+            if (modal) modal.hide();
+            await renderConnectInstancesTable();
+            await loadConnectInstances();
+        } else {
+            showToast('更新失败: ' + (data.error || ''), 'error');
+        }
+    } catch (e) {
+        showToast('更新失败: ' + e.message, 'error');
+    }
+}
+
+// 删除 Connect 实例
+async function deleteConnectInstance(id) {
+    var inst = connectInstancesCache.find(function(i) { return i.id === id; });
+    var name = inst ? inst.connectName : id;
+    if (!confirm('确定删除 Connect 实例 "' + name + '" 吗？此操作仅删除本系统内的配置，不会删除远端 Connector。')) return;
+    try {
+        var res = await fetchWithTimeout('/api/connect-clusters/' + id, { method: 'DELETE' });
+        var data = await res.json();
+        if (data.success) {
+            showToast('实例已删除', 'success');
+            await renderConnectInstancesTable();
+            await loadConnectInstances();
+        } else {
+            showToast('删除失败: ' + (data.error || ''), 'error');
+        }
+    } catch (e) {
+        showToast('删除失败: ' + e.message, 'error');
+    }
+}
+
+// 测试 Connect 连接
+async function testConnectInstance(connectName) {
+    showToast('正在测试连接 ' + connectName + ' ...', 'info');
+    try {
+        var res = await fetchWithTimeout('/api/connect/' + encodeURIComponent(connectName) + '/test');
+        var data = await res.json();
+        if (data.success) {
+            showToast('连接成功: ' + connectName + ' (版本 ' + (data.version || '未知') + ')', 'success');
+        } else {
+            showToast('连接失败: ' + (data.error || '无法访问 ' + data.url), 'error');
+        }
+    } catch (e) {
+        showToast('测试失败: ' + e.message, 'error');
+    }
 }

@@ -31,6 +31,7 @@
 | 工具 | 巡检报表 | `/page/reports` |
 | 工具 | 监控图表 | `/page/monitor` |
 | 工具 | 集群配置 | `/page/cluster-config` |
+| 工具 | Connect监控 | `/page/connect` |
 
 **侧边栏折叠**：点击标题右侧的 `«` 按钮可折叠侧边栏为图标模式，鼠标悬停图标显示功能名称。
 
@@ -140,10 +141,35 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 管理 Kafka 集群连接配置。
 
-- 列表显示所有集群（含停用），有 ID/名称/地址/协议/状态/备注/操作列
-- **添加集群**：模态框，支持 PLAINTEXT / SSL / SASL 协议
+- 列表显示所有集群（含停用），有 ID/名称/地址/协议/Connect地址/状态/备注/操作列
+- **添加集群**：模态框，支持 PLAINTEXT / SSL / SASL 协议，可配置 Connect 地址
 - **编辑/启停/删除**：操作列按钮
 - 侧边栏下拉框自动同步启用的集群
+
+### 10. Connect监控 ✨
+
+管理 Kafka Connect 连接器（Connector）。**一个 Kafka 集群可关联多个 Connect 实例**。
+
+**前置条件**：进入页面后先点击「管理实例」添加 Connect 实例（实例名称 + 地址，如 `http://127.0.0.1:8083`），再从顶部下拉框选择要操作的实例。
+
+- **Connect 实例管理**（「管理实例」按钮）：
+  - 列出当前集群下所有 Connect 实例（名称 / 地址 / 状态 / 备注）
+  - 添加 / 编辑 / 删除实例
+  - 每个实例可「测试连接」（探测 Connect 是否可达并显示版本）
+- **顶部下拉框**：切换当前要操作的 Connect 实例
+- **统计卡片**：Connector 总数 / 运行中 (RUNNING) / 失败 (FAILED) / 暂停 (PAUSED)
+- **Connector 列表**：名称、类型（source/sink）、状态、Task 数、Worker
+- **操作按钮**：
+  - 暂停 / 恢复（根据当前状态动态显示）
+  - 重启 Connector
+  - 删除 Connector
+- **行内展开详情**（点击名称前的 ▶）：
+  - 状态 / 类型 / Worker 元数据
+  - Task 列表（Task ID / 状态 / Worker / 重启 Task 按钮 / 错误 trace）
+  - 完整配置项（key-value 表格）
+- **新建 Connector**：填写名称、连接器类、任务数，并粘贴配置 JSON
+
+> 后端通过代理 Kafka Connect REST API（默认端口 8083）实现，等价于直接调用 `/connectors/*` 等接口。兼容旧的单地址配置（若集群配置了 `connect_url` 而未建实例，则回退使用该地址）。
 
 ---
 
@@ -212,6 +238,18 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v1.6.0 (2026-08-14)
+- ✅ Connect 支持一个集群关联多个 Connect 实例（connect_cluster 表）
+- ✅ Connect 页面新增实例选择器与实例管理（增删改查）
+- ✅ 实例管理新增「测试连接」按钮
+- ✅ 集群配置页展示每个集群关联的 Connect 实例徽章
+- ✅ 兼容旧的单地址配置（connect_url 兜底）
+
+### v1.5.0 (2026-08-13)
+- ✅ 新增 Kafka Connect 监控页面（/page/connect）
+- ✅ 支持查看/创建/删除/暂停/恢复/重启 Connector 与 Task
+- ✅ 集群配置新增 Connect 地址字段（connect_url）
 
 ### v1.4.0 (2026-08-13)
 - ✅ 性能监控新增最大延迟(P100)、IO 等待率两个统计卡片

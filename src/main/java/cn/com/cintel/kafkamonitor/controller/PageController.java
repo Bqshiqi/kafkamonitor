@@ -60,4 +60,9 @@ public class PageController {
     public String clusterConfigPage() {
         return "pages/cluster-config";
     }
+
+    @GetMapping("/page/connect")
+    public String connectPage() {
+        return "pages/connect";
+    }
 }

@@ -20,6 +20,7 @@
 | `ssl_keystore_location` / `_password` | SSL Keystore |
 | `ssl_key_password` | SSL Key 密码 |
 | `enabled` | 启用状态 |
+| `connect_url` | Kafka Connect REST 地址（如 http://127.0.0.1:8083） |
 | `remark` | 备注 |
 | `create_time` / `update_time` | 时间戳 |
 

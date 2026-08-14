@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='Connect监控', activePage='connect', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div id="connect-section">
+    <div class="section-header">
+        <h2><i class="bi bi-plug me-2"></i>Kafka Connect 监控</h2>
+        <div class="section-actions d-flex align-items-center gap-2">
+            <select id="connectInstanceSelect" class="form-select form-select-sm" style="width:auto;min-width:180px;" onchange="onConnectInstanceChange()">
+                <option value="">-- 请选择 Connect 实例 --</option>
+            </select>
+            <button class="btn btn-outline-secondary" onclick="loadConnectors()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+            <button class="btn btn-success" onclick="openCreateConnectorModal()"><i class="bi bi-plus-lg"></i> 新建 Connector</button>
+            <button class="btn btn-outline-primary" onclick="openManageConnectModal()"><i class="bi bi-gear"></i> 管理实例</button>
+        </div>
+    </div>
+
+    <div class="stats-grid" id="connectStats">
+        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-plug"></i></div><div class="stat-info"><h6>Connector 总数</h6><h3 id="statConnectorTotal">0</h3></div></div>
+        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-play-circle"></i></div><div class="stat-info"><h6>运行中 (RUNNING)</h6><h3 id="statConnectorRunning">0</h3></div></div>
+        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-octagon"></i></div><div class="stat-info"><h6>失败 (FAILED)</h6><h3 id="statConnectorFailed">0</h3></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-pause-circle"></i></div><div class="stat-info"><h6>暂停 (PAUSED)</h6><h3 id="statConnectorPaused">0</h3></div></div>
+    </div>
+
+    <div class="table-container">
+        <table class="table" id="connectorsTable">
+            <thead><tr><th>Connector 名称</th><th>类型</th><th>状态</th><th>Task 数</th><th>Worker</th><th>操作</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    </div>
+
+    <!-- 新建 Connector 模态框 -->
+    <div class="modal fade" id="createConnectorModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i>新建 Connector</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="mb-3"><label class="form-label">Connector 名称 <span class="text-danger">*</span></label><input type="text" class="form-control" id="connectorName" placeholder="例如: test-doris-sink-cluster"></div>
+                <div class="mb-3"><label class="form-label">连接器类 (Connector Class) <span class="text-danger">*</span></label><input type="text" class="form-control" id="connectorClass" placeholder="例如: io.confluent.connect.jdbc.JdbcSinkConnector"></div>
+                <div class="mb-3"><label class="form-label">任务数 (tasks.max)</label><input type="number" class="form-control" id="connectorTasksMax" value="1" min="1"></div>
+                <div class="mb-3"><label class="form-label">配置 JSON <span class="text-danger">*</span></label><textarea class="form-control" id="connectorConfigJson" rows="8" style="font-family:monospace;" placeholder='{"connector.class":"...","topics":"...","name":"..."}'></textarea></div>
+                <small class="text-muted">配置 JSON 将作为 Connector 配置提交，需包含 <code>connector.class</code> 等必需字段。</small>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" onclick="createConnector()"><i class="bi bi-check-lg me-1"></i> 创建</button></div>
+        </div></div>
+    </div>
+
+    <!-- 管理 Connect 实例模态框 -->
+    <div class="modal fade" id="manageConnectModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title"><i class="bi bi-gear me-2"></i>管理 Connect 实例</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="table-responsive mb-3">
+                    <table class="table table-sm" id="connectInstancesTable">
+                        <thead><tr><th>实例名称</th><th>地址</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <hr>
+                <h6 class="fw-bold mb-2"><i class="bi bi-plus-circle me-1"></i>新增实例</h6>
+                <div class="row g-2">
+                    <div class="col-md-3"><input type="text" class="form-control form-control-sm" id="newConnectName" placeholder="实例名称（唯一）"></div>
+                    <div class="col-md-5"><input type="text" class="form-control form-control-sm" id="newConnectUrl" placeholder="http://127.0.0.1:8083"></div>
+                    <div class="col-md-2"><input type="text" class="form-control form-control-sm" id="newConnectRemark" placeholder="备注"></div>
+                    <div class="col-md-2"><button class="btn btn-sm btn-primary w-100" onclick="addConnectInstance()">添加</button></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button></div>
+        </div></div>
+    </div>
+
+    <!-- 编辑 Connect 实例模态框 -->
+    <div class="modal fade" id="editConnectModal" tabindex="-1">
+        <div class="modal-dialog"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>编辑 Connect 实例</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" id="editConnectId">
+                <div class="mb-3"><label class="form-label">实例名称</label><input type="text" class="form-control" id="editConnectName"></div>
+                <div class="mb-3"><label class="form-label">地址</label><input type="text" class="form-control" id="editConnectUrl"></div>
+                <div class="mb-3"><label class="form-label">备注</label><input type="text" class="form-control" id="editConnectRemark"></div>
+                <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="editConnectEnabled" checked><label class="form-check-label" for="editConnectEnabled">启用</label></div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" onclick="updateConnectInstance()">保存</button></div>
+        </div></div>
+    </div>
+</th:block>
+</html>
