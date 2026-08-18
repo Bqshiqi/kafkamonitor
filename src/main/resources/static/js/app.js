@@ -1562,6 +1562,34 @@ function renderLineChart(canvasId, data, title) {
         tension: 0.3, fill: false, pointRadius: 1, borderWidth: 2
     }));
     const labels = datasets.length > 0 ? (data.datasets[0].times || []) : [];
+
+    // 检测是否全部为 0（无实际数据）
+    const allZero = datasets.length > 0 && datasets.every(function(ds) {
+        if (!ds.data || ds.data.length === 0) return true;
+        return ds.data.every(function(v) { return !v || v === 0; });
+    });
+
+    if (datasets.length === 0 || allZero) {
+        // 显示空状态图表
+        const isGroup = canvasId === 'groupMsgRateChart';
+        const msg = isGroup
+            ? '暂无消费数据（消费者组可能处于 Empty 状态，未提交 offset）'
+            : '暂无生产数据';
+        chartInstances[key] = new Chart(ctx, {
+            type: 'bar',
+            data: { labels: [''], datasets: [{ label: 'no-data', data: [0], backgroundColor: '#e5e7eb' }] },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    title: { display: true, text: msg, color: '#9ca3af', font: { size: 13 }, padding: { top: 20 } }
+                },
+                scales: { x: { display: false }, y: { display: false } }
+            }
+        });
+        return;
+    }
+
     chartInstances[key] = new Chart(ctx, {
         type: 'line',
         data: { labels, datasets },
