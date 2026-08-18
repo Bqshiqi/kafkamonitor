@@ -1536,11 +1536,14 @@ function renderConsumerLagChart(groups) {
 const LINE_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#f97316'];
 
 async function loadTimeSeriesCharts() {
-    const types = [];
+    const types = [
+        { type: 'topic_msg_rate', canvasId: 'topicMsgRateChart', title: 'Topic 生产速率（条/分钟）', hours: 1 },
+        { type: 'group_msg_rate', canvasId: 'groupMsgRateChart', title: '消费者组消费速率（条/分钟）', hours: 1 }
+    ];
     for (const t of types) {
         try {
             const res = await fetchWithTimeout(
-                `${API_BASE}/${currentCluster}/monitor/timeseries?type=${t.type}&hours=1`);
+                `${API_BASE}/${currentCluster}/monitor/timeseries?type=${t.type}&hours=${t.hours}`);
             const data = await res.json();
             if (data.success) renderLineChart(t.canvasId, data.data, t.title);
         } catch(e) { console.warn('加载'+t.type+'图表失败', e); }

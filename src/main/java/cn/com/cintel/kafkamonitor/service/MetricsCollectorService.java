@@ -14,11 +14,15 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 监控指标定时采集服务（每 30 秒采集一次）
+ * 消息速率（生产/消费）每分钟采集一次
  */
 @Service
 @EnableScheduling
@@ -31,6 +35,13 @@ public class MetricsCollectorService {
     private final BrokerNodeRepository brokerNodeRepository;
     private final MetricsSnapshotRepository repository;
 
+    /**
+     * 上一次 offset 快照缓存，用于计算消息速率（offset 差值法）
+     * key: "topic:" + clusterName + ":" + name  -> 上次 log end offset 总和
+     * key: "group:" + clusterName + ":" + name  -> 上次 committed offset 总和
+     */
+    private final Map<String, OffsetSnapshot> offsetCache = new ConcurrentHashMap<>();
+
     public MetricsCollectorService(KafkaClusterRepository clusterRepository,
                                    KafkaClusterManager clusterManager,
                                    BrokerNodeRepository brokerNodeRepository,
@@ -39,6 +50,16 @@ public class MetricsCollectorService {
         this.clusterManager = clusterManager;
         this.brokerNodeRepository = brokerNodeRepository;
         this.repository = repository;
+    }
+
+    /** offset 快照（上次的值 + 时间） */
+    private static class OffsetSnapshot {
+        final long value;
+        final LocalDateTime time;
+        OffsetSnapshot(long value, LocalDateTime time) {
+            this.value = value;
+            this.time = time;
+        }
     }
 
     /** 每 30 秒采集一次 */
@@ -116,6 +137,99 @@ public class MetricsCollectorService {
         } catch (Exception e) {
             log.debug("磁盘使用率采集失败: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 每分钟采集一次消息生产/消费速率（offset 差值法）
+     * - Topic 每分钟生产条数：log end offset 总和增量
+     * - 消费者组每分钟消费条数：committed offset 总和增量
+     */
+    @Scheduled(fixedDelay = 60000, initialDelay = 30000)
+    public void collectMessageRate() {
+        List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
+        LocalDateTime now = LocalDateTime.now();
+
+        for (KafkaCluster cluster : clusters) {
+            String clusterName = cluster.getClusterName();
+            try {
+                collectTopicProduceRate(clusterName, now);
+            } catch (Exception e) {
+                log.debug("采集集群 {} Topic 生产速率失败: {}", clusterName, e.getMessage());
+            }
+            try {
+                collectGroupConsumeRate(clusterName, now);
+            } catch (Exception e) {
+                log.debug("采集集群 {} 消费者组消费速率失败: {}", clusterName, e.getMessage());
+            }
+        }
+    }
+
+    /** 计算每个 Topic 每分钟生产条数 */
+    private void collectTopicProduceRate(String clusterName, LocalDateTime now) {
+        Map<String, Long> endOffsets = clusterManager.getTopicEndOffsets(clusterName);
+        for (Map.Entry<String, Long> entry : endOffsets.entrySet()) {
+            String topic = entry.getKey();
+            long currentOffset = entry.getValue();
+            String cacheKey = "topic:" + clusterName + ":" + topic;
+
+            OffsetSnapshot prev = offsetCache.get(cacheKey);
+            // 更新缓存
+            offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
+
+            if (prev == null) {
+                // 首次采集，无基线，速率为 0
+                saveMetric(clusterName, "topic_msg_rate", "topic-" + topic, 0.0, now);
+                continue;
+            }
+
+            long delta = currentOffset - prev.value;
+            double ratePerMin = normalizeRate(delta, prev.time, now);
+            // 保护：offset 回退（如 topic 删除重建、compact）按 0 处理
+            if (delta < 0) {
+                ratePerMin = 0.0;
+            }
+            saveMetric(clusterName, "topic_msg_rate", "topic-" + topic, ratePerMin, now);
+        }
+    }
+
+    /** 计算每个消费者组每分钟消费条数 */
+    private void collectGroupConsumeRate(String clusterName, LocalDateTime now) {
+        Map<String, Long> committedOffsets = clusterManager.getGroupCommittedOffsets(clusterName);
+        for (Map.Entry<String, Long> entry : committedOffsets.entrySet()) {
+            String groupId = entry.getKey();
+            long currentOffset = entry.getValue();
+            String cacheKey = "group:" + clusterName + ":" + groupId;
+
+            OffsetSnapshot prev = offsetCache.get(cacheKey);
+            offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
+
+            if (prev == null) {
+                saveMetric(clusterName, "group_msg_rate", "group-" + groupId, 0.0, now);
+                continue;
+            }
+
+            long delta = currentOffset - prev.value;
+            double ratePerMin = normalizeRate(delta, prev.time, now);
+            if (delta < 0) {
+                ratePerMin = 0.0;
+            }
+            saveMetric(clusterName, "group_msg_rate", "group-" + groupId, ratePerMin, now);
+        }
+    }
+
+    /**
+     * 将 offset 差值归一化为"每分钟条数"
+     * 考虑到定时任务可能延迟，按实际间隔换算
+     */
+    private double normalizeRate(long delta, LocalDateTime prevTime, LocalDateTime now) {
+        if (delta <= 0) {
+            return 0.0;
+        }
+        long seconds = Duration.between(prevTime, now).getSeconds();
+        if (seconds <= 0) {
+            seconds = 60;
+        }
+        return delta * 60.0 / seconds;
     }
 
     private void saveMetric(String clusterName, String type, String key, double value, LocalDateTime time) {

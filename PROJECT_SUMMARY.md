@@ -123,7 +123,8 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 2. **多页面布局** — Thymeleaf 参数化片段，侧边栏自动高亮当前页
 3. **行内展开详情** — 消费者组详情折叠/展开，首次加载后缓存，避免重复请求
 4. **性能指标实时采集** — 30 秒定时 + AdminClient built-in metrics，无需 JMX
-5. **优雅的错误处理** — API 统一响应格式，前端防御性 DOM 操作
+5. **消息速率统计（offset 差值法）** — 每分钟采集各 Topic 的 log end offset 与各消费者组 committed offset，通过两次采样的 offset 增量计算生产/消费速率（条/分钟），存入 `metrics_snapshot` 表，无需真实消费消息
+6. **优雅的错误处理** — API 统一响应格式，前端防御性 DOM 操作
 
 ## 部署
 

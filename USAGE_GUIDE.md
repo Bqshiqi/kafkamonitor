@@ -240,6 +240,12 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 
 ## 更新日志
 
+### v1.9.0 (2026-08-18)
+- ✅ 每分钟采集各 Topic 生产消息速率（offset 差值法），存入 `metrics_snapshot` 表
+- ✅ 每分钟采集各消费者组消费消息速率（committed offset 差值法），存入 `metrics_snapshot` 表
+- ✅ 监控图表页新增「Topic 生产速率」「消费者组消费速率」时序折线图
+- ✅ 修复 `loadTimeSeriesCharts` 空 types 数组导致时序图不加载的问题
+
 ### v1.8.0 (2026-08-14)
 - ✅ 新增 Connector「修改配置」功能（完整覆盖式 PUT /connectors/{name}/config）
 - ✅ 操作列新增橙色「修改配置」按钮，自动加载当前配置

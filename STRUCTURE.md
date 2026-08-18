@@ -132,7 +132,7 @@ kafkamonitor/
 | V3 | `spring_session` | HTTP Session JDBC 存储 |
 | V4 | `broker_node` | 节点信息缓存 |
 | V5 | `topic_record` | Topic 信息缓存 |
-| V6 | `metrics_snapshot` | 监控指标快照（consumer_lag, broker_active 等） |
+| V6 | `metrics_snapshot` | 监控指标快照（consumer_lag, broker_active, topic_msg_rate, group_msg_rate 等） |
 | V7 | `kafka_cluster.connect_url` | 新增 Kafka Connect REST 地址字段 |
 | V8 | `connect_cluster` | Connect 实例表（一个集群可关联多个 Connect） |
 | V9 | `connect_cluster` | 调整唯一约束为 `(cluster_name, connect_name)` 组合唯一，跨集群允许重名 |

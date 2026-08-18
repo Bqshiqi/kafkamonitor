@@ -843,4 +843,72 @@ public class KafkaClusterManager {
         }
         return result;
     }
+
+    // ==================== 消息速率统计（offset 差值法） ====================
+
+    /**
+     * 获取每个 Topic 的 log end offset 总和（用于计算生产消息速率）
+     * @return Map<topicName, 所有分区 end offset 之和>
+     */
+    public Map<String, Long> getTopicEndOffsets(String clusterName) {
+        Map<String, Long> result = new HashMap<>();
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        try {
+            List<TopicInfo> topics = listTopics(clusterName, false);
+            for (TopicInfo topic : topics) {
+                String topicName = topic.getName();
+                try {
+                    // 收集该 topic 的所有分区
+                    List<TopicPartition> partitions = new ArrayList<>();
+                    if (topic.getPartitions() != null) {
+                        for (var p : topic.getPartitions()) {
+                            partitions.add(new TopicPartition(topicName, p.getPartition()));
+                        }
+                    }
+                    if (partitions.isEmpty()) {
+                        continue;
+                    }
+                    Map<TopicPartition, OffsetSpec> specs = partitions.stream()
+                            .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest()));
+                    Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> offsets =
+                            adminClient.listOffsets(specs).all().get(10, TimeUnit.SECONDS);
+                    long total = offsets.values().stream().mapToLong(ListOffsetsResult.ListOffsetsResultInfo::offset).sum();
+                    result.put(topicName, total);
+                } catch (Exception e) {
+                    log.debug("获取 Topic {} end offset 失败: {}", topicName, e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.debug("获取 Topic end offsets 失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    /**
+     * 获取每个消费者组的 committed offset 总和（用于计算消费消息速率）
+     * @return Map<groupId, 所有分区 committed offset 之和>
+     */
+    public Map<String, Long> getGroupCommittedOffsets(String clusterName) {
+        Map<String, Long> result = new HashMap<>();
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        try {
+            List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
+            for (ConsumerGroupInfo g : groups) {
+                String groupId = g.getGroupId();
+                try {
+                    Map<TopicPartition, OffsetAndMetadata> offsets =
+                            adminClient.listConsumerGroupOffsets(groupId)
+                                    .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
+                    long total = offsets.values().stream()
+                            .mapToLong(OffsetAndMetadata::offset).sum();
+                    result.put(groupId, total);
+                } catch (Exception e) {
+                    log.debug("获取消费者组 {} committed offset 失败: {}", groupId, e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.debug("获取消费者组 offsets 失败: {}", e.getMessage());
+        }
+        return result;
+    }
 }
