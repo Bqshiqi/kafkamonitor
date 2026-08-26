@@ -56,8 +56,6 @@ function initPage() {
     } else if (path.includes('/page/producer')) {
         loadTopicSelects();
     } else if (path.includes('/page/monitor')) {
-        loadMonitor();
-    } else if (path.includes('/page/monitor')) {
         loadMonitorCharts();
     } else if (path.includes('/page/connect')) {
         loadConnectors();
