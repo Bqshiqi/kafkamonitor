@@ -18,7 +18,7 @@
 
 ## 页面导航
 
-侧边栏分为三个分组，共 9 个功能页面：
+侧边栏分为三个分组，共 8 个功能页面：
 
 | 分组 | 页面 | 路径 |
 |------|------|------|
@@ -28,7 +28,6 @@
 | 监控 | 性能监控 | `/page/performance` |
 | 消息 | 消息浏览 | `/page/messages` |
 | 消息 | 消息生产 | `/page/producer` |
-| 工具 | 巡检报表 | `/page/reports` |
 | 工具 | 监控图表 | `/page/monitor` |
 | 工具 | 集群配置 | `/page/cluster-config` |
 | 工具 | Connect监控 | `/page/connect` |
@@ -120,15 +119,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **发送单条**：成功后显示 Partition/Offset，清空内容区
 - **批量发送 100 条**：显示汇总（成功 X 条，失败 Y 条）
 
-### 7. 巡检报表
-
-消费者组 Offset 巡检。
-
-- 自动加载所有消费者组的统计信息
-- Lag > 0 红色高亮告警
-- 点击「刷新」更新数据
-
-### 8. 监控图表
+### 7. 监控图表
 
 可视化监控大盘。
 
@@ -137,7 +128,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **Topic 分区排行**：Top 10 柱状图
 - **消费者组 Lag**：Top 15 柱状图（颜色分级：>10K 红 / >1K 黄 / 其余绿）
 
-### 9. 集群配置
+### 8. 集群配置
 
 管理 Kafka 集群连接配置。
 
@@ -146,7 +137,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **编辑/启停/删除**：操作列按钮
 - 侧边栏下拉框自动同步启用的集群
 
-### 10. Connect监控 ✨
+### 9. Connect监控 ✨
 
 管理 Kafka Connect 连接器（Connector）。**一个 Kafka 集群可关联多个 Connect 实例**。
 
@@ -280,7 +271,7 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 - ✅ 完善 AdminClient 超时默认值配置
 
 ### v1.2.0 (2026-06-24)
-- ✅ 多页面架构：单页拆分为 9 个独立页面（Thymeleaf 布局 + 片段）
+- ✅ 多页面架构：单页拆分为 8 个独立页面（Thymeleaf 布局 + 片段）
 - ✅ 性能监控页面：消息吞吐量、读写速率、延迟、IO 效率
 - ✅ 消费者组行内展开详情（成员 + Offsets 合并表格）
 - ✅ 侧边栏可折叠（图标模式 + 悬浮显示名称）

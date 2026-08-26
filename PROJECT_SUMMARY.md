@@ -44,9 +44,6 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ### 监控图表
 - 节点状态分布饼图、Topic 分区排行柱状图、消费者组 Lag 柱状图（颜色分级）
 
-### 巡检报表
-- 消费者组全量统计面板，Lag > 0 红色告警
-
 ### 集群配置管理
 - Web UI 添加/编辑/启用/禁用/删除集群
 - 支持 PLAINTEXT / SSL / SASL_PLAINTEXT / SASL_SSL
@@ -66,7 +63,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ### 界面交互
 - **侧边栏可折叠**：折叠后仅显示图标，鼠标悬停显示名称
 - 多集群下拉切换
-- **多页面架构**：Thymeleaf 布局 + 片段，9 个独立页面
+- **多页面架构**：Thymeleaf 布局 + 片段，8 个独立页面
 
 ## 技术架构
 
@@ -85,7 +82,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ```
 fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
     ├── fragments/sidebar.html (Thymeleaf 片段, activePage 高亮)
-    └── pages/*.html (9个页面, th:replace 注入内容)
+    └── pages/*.html (8个页面, th:replace 注入内容)
 ```
 
 ## API 设计

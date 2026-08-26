@@ -78,7 +78,6 @@ kafkamonitor/
 │   │       │   │   ├── performance.html              # 性能监控
 │   │       │   │   ├── messages.html                 # 消息浏览
 │   │       │   │   ├── producer.html                 # 消息生产
-│   │       │   │   ├── reports.html                  # 巡检报表
 │   │       │   │   ├── monitor.html                  # 监控图表
 │   │       │   │   ├── cluster-config.html           # 集群配置
 │   │       │   │   └── connect.html                  # Connect监控
@@ -120,7 +119,7 @@ kafkamonitor/
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
-| `pages/*.html` | 9 个功能页面，通过 `th:replace` 注入到布局模板 |
+| `pages/*.html` | 8 个功能页面，通过 `th:replace` 注入到布局模板 |
 | `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化 |
 
 ### 数据库迁移脚本
