@@ -92,7 +92,14 @@ templates/
 │   ├── cluster-config.html ← 集群配置
 │   └── connect.html     ← Connect监控
 ├── index.html           ← 精简重定向
-└── login.html           ← 登录页
+├── login.html           ← 登录页
+└── static/
+    ├── js/
+    │   ├── app.js        ← 前端主逻辑（含 WebSocket 实时推送、趋势回看、导出）
+    │   ├── sockjs.min.js ← WebSocket 客户端库（本地，无需 CDN）
+    │   └── stomp.min.js  ← STOMP 客户端库（本地，无需 CDN）
+    └── css/
+        └── style.css
 ```
 
 ## API接口

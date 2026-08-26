@@ -43,6 +43,12 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 
 ### 监控图表
 - 节点状态分布饼图、Topic 分区排行柱状图、消费者组 Lag 柱状图（颜色分级）
+- **实时推送**：基于 WebSocket（STOMP over SockJS），打开「实时推送」开关后每 15 秒自动刷新统计卡片与图表；页面卸载自动断开
+- **历史趋势回看**：时间范围切换 `1h / 6h / 24h`，时序折线图从 `metrics_snapshot` 表读取历史数据
+
+### 数据导出
+- 消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（后端 `ExportController`）
+- WebSocket 客户端库（sockjs、stomp）本地引入（`static/js/`），不依赖外网 CDN
 
 ### 集群配置管理
 - Web UI 添加/编辑/启用/禁用/删除集群
@@ -99,6 +105,8 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 - `/api/kafka/{name}/monitor/overview` — 监控概览
 - `/api/kafka/{name}/monitor/performance` — 实时性能指标
 - `/api/kafka/{name}/monitor/timeseries` — 时序指标查询
+- `/api/kafka/{name}/export?type=consumer-groups|topics|messages&format=csv|json` — 数据导出
+- `STOMP /ws-monitor` + 订阅 `/topic/monitor/{clusterName}` — 监控数据实时推送（每 15s）
 - `/api/connect/{connectName}/connectors` — Kafka Connect 连接器管理（CRUD + pause/resume/restart）
 - `/api/kafka/{clusterName}/connect-clusters` — Connect 实例管理（一个集群多个实例）
 - `/api/auth/login` / `user` / `logout` — 认证
