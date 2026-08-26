@@ -2,6 +2,7 @@ package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.dto.BrokerInfo;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
+import cn.com.cintel.kafkamonitor.dto.MessageInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.TopicRecord;
@@ -36,15 +37,18 @@ public class KafkaClusterManager {
     private final BrokerNodeRepository brokerNodeRepository;
     private final TopicRecordRepository topicRecordRepository;
     private final MetricsSnapshotRepository metricsSnapshotRepository;
-    
+    private final KafkaMessageService messageService;
+
     public KafkaClusterManager(KafkaAdminService adminService,
                                BrokerNodeRepository brokerNodeRepository,
                                TopicRecordRepository topicRecordRepository,
-                               MetricsSnapshotRepository metricsSnapshotRepository) {
+                               MetricsSnapshotRepository metricsSnapshotRepository,
+                               KafkaMessageService messageService) {
         this.adminService = adminService;
         this.brokerNodeRepository = brokerNodeRepository;
         this.topicRecordRepository = topicRecordRepository;
         this.metricsSnapshotRepository = metricsSnapshotRepository;
+        this.messageService = messageService;
     }
     
     /**
@@ -908,6 +912,29 @@ public class KafkaClusterManager {
             }
         } catch (Exception e) {
             log.debug("获取消费者组 offsets 失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    // ==================== 消息导出 ====================
+
+    /**
+     * 导出指定 Topic 的消息为扁平 Map 列表（供 CSV/JSON 导出）
+     */
+    public List<Map<String, Object>> exportMessages(String clusterName, String topic, int maxMessages) {
+        List<MessageInfo> messages = messageService.consumeMessages(
+                clusterName, topic, "export-consumer-" + System.currentTimeMillis(), maxMessages, 5000);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (MessageInfo m : messages) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("topic", m.getTopic());
+            row.put("partition", m.getPartition());
+            row.put("offset", m.getOffset());
+            row.put("key", m.getKey() != null ? m.getKey() : "");
+            row.put("value", m.getValue() != null ? m.getValue() : "");
+            row.put("headers", m.getHeaders() != null ? m.getHeaders().toString() : "");
+            row.put("timestamp", m.getTimestamp() != null ? m.getTimestamp() : "");
+            result.add(row);
         }
         return result;
     }

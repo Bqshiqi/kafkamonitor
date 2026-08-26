@@ -55,6 +55,7 @@
 - 列表显示：Topic 名称、分区数、副本数
 - 点击「详情」查看分区信息（Leader / Replicas / ISR / Offset）
 - 点击「创建Topic」打开模态框，填写名称、分区数、副本数
+- **导出**：点击「导出」下拉菜单，可将 Topic 列表导出为 CSV 或 JSON（含分区数、总大小、总消息数）
 
 > Topic 列表持久化到 MySQL `topic_record` 表，Kafka 离线时回退到缓存。
 
@@ -76,6 +77,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
     - Topic | 分区 | 消费者(Client ID) | Host | Offset | Log End | Lag
   - Lag > 0 红色加粗告警
 - 点击「统计」查看消费者组汇总（消息总量、积压量等）
+- **导出**：点击「导出」下拉菜单，可将消费者组列表导出为 CSV 或 JSON（含状态、成员数、Topic 数、总积压量、总消息数）
 
 ### 4. 性能监控 ✨
 
@@ -107,6 +109,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - 从下拉框选择 Topic（从 MySQL 读取）
 - 设置最大消息数（默认 100）和超时（默认 5000ms）
 - 表格展示：Partition / Offset / Key / Value / Timestamp / Headers
+- **导出消息**：点击「导出消息」下拉菜单，可基于当前所选 Topic 与最大消息数，将消息导出为 CSV 或 JSON
 
 ### 6. 消息生产
 
@@ -127,6 +130,8 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **节点状态分布**：在线/离线饼图
 - **Topic 分区排行**：Top 10 柱状图
 - **消费者组 Lag**：Top 15 柱状图（颜色分级：>10K 红 / >1K 黄 / 其余绿）
+- **实时推送**：打开「实时推送」开关后，通过 WebSocket 每 15 秒自动刷新统计卡片与图表（无需手动刷新）；关闭开关或离开页面时自动断开连接
+- **历史趋势回看**：右上角时间范围切换 `1h / 6h / 24h`，时序折线图（生产速率、消费速率）按所选范围从 MySQL 指标快照读取历史数据
 
 ### 8. 集群配置
 
@@ -230,6 +235,12 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.0.0 (2026-08-26)
+- ✅ 监控图表页「实时推送」：基于 WebSocket（STOMP over SockJS）每 15s 自动刷新统计卡片与图表，无需手动刷新；页面卸载自动断开
+- ✅ 监控图表页「历史趋势回看」：时间范围切换 `1h / 6h / 24h`，时序折线图从 `metrics_snapshot` 表读取历史数据
+- ✅ 数据导出：消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（后端 `ExportController`）
+- ✅ WebSocket 客户端库（sockjs、stomp）改为本地引入（`static/js/`），不再依赖外网 CDN
 
 ### v1.9.0 (2026-08-18)
 - ✅ 每分钟采集各 Topic 生产消息速率（offset 差值法），存入 `metrics_snapshot` 表

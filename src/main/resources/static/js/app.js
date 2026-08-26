@@ -67,6 +67,11 @@ document.addEventListener('DOMContentLoaded', function() {
     initPage();
 });
 
+// 离开页面时关闭 WebSocket
+window.addEventListener('beforeunload', function() {
+    disconnectMonitorWebSocket();
+});
+
 // 确保集群配置已加载到缓存
 async function ensureClustersLoaded() {
     if (allClustersCache.length === 0) {
@@ -1329,9 +1334,28 @@ function toggleSecurityFields() {
 // ==================== 监控图表 ====================
 let chartInstances = {};
 
+// ==================== 监控图表（实时 + 历史回看） ====================
+var monitorChartInstances = {};   // 图表实例缓存，供实时增量更新
+var monitorHours = 1;             // 时序图时间范围（小时）
+var monitorStompClient = null;    // STOMP 客户端
+var monitorRealtime = false;      // 实时推送开关
+
+// 绑定时间范围按钮
+function bindMonitorRangeButtons() {
+    document.querySelectorAll('.range-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            monitorHours = parseInt(btn.getAttribute('data-hours')) || 1;
+            loadTimeSeriesCharts(); // 仅刷新时序图
+        });
+    });
+}
+
 /** 加载监控图表数据 */
 async function loadMonitorCharts() {
     try {
+        bindMonitorRangeButtons();
         await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
             ['statClusterCount','statTopicCount','statGroupCount','statTotalLag']
@@ -1369,8 +1393,86 @@ async function loadMonitorCharts() {
         }
         // 柱状图 — 消费者组 Lag
         if (lagData.success) renderConsumerLagChart(lagData.data || []);
+        // 时序图（生产/消费速率）
+        await loadTimeSeriesCharts();
         hideLoading();
     } catch (e) { hideLoading(); console.warn('加载监控图表失败', e); }
+}
+
+// 实时推送开关
+function toggleRealtime(enabled) {
+    monitorRealtime = enabled;
+    const statusEl = document.getElementById('wsStatus');
+    if (enabled) {
+        connectMonitorWebSocket();
+        if (statusEl) { statusEl.style.display = 'block'; statusEl.textContent = '正在连接实时推送…'; }
+    } else {
+        disconnectMonitorWebSocket();
+        if (statusEl) { statusEl.style.display = 'none'; }
+    }
+}
+
+// 建立 WebSocket 连接
+function connectMonitorWebSocket() {
+    if (!currentCluster || monitorStompClient) return;
+    if (typeof SockJS === 'undefined' || typeof Stomp === 'undefined') {
+        console.warn('SockJS/Stomp 未加载');
+        return;
+    }
+    const socket = new SockJS('/ws-monitor');
+    monitorStompClient = Stomp.over(socket);
+    monitorStompClient.connect({}, function (frame) {
+        const statusEl = document.getElementById('wsStatus');
+        if (statusEl) statusEl.textContent = '● 实时推送已连接';
+        monitorStompClient.subscribe('/topic/monitor/' + currentCluster, function (message) {
+            try {
+                const payload = JSON.parse(message.body);
+                updateMonitorFromSnapshot(payload);
+            } catch (e) { console.warn('实时消息解析失败', e); }
+        });
+    }, function (error) {
+        const statusEl = document.getElementById('wsStatus');
+        if (statusEl) statusEl.textContent = '✕ 实时推送连接失败，请手动刷新';
+        console.warn('WebSocket 连接错误', error);
+        monitorStompClient = null;
+    });
+}
+
+// 断开 WebSocket
+function disconnectMonitorWebSocket() {
+    if (monitorStompClient) {
+        try { monitorStompClient.disconnect(); } catch (e) {}
+        monitorStompClient = null;
+    }
+}
+
+// 根据实时快照增量更新图表与统计卡片
+function updateMonitorFromSnapshot(payload) {
+    const overview = payload.overview;
+    const lag = payload.consumerLag;
+    if (!overview || !overview.success) return;
+
+    const d = overview.data;
+    document.getElementById('statClusterCount').textContent = '1';
+    document.getElementById('statTopicCount').textContent = d.topicCount || 0;
+
+    let totalLag = 0;
+    if (lag && lag.success) {
+        totalLag = lag.data.reduce((s, g) => s + (g.totalLag || 0), 0);
+        document.getElementById('statGroupCount').textContent = lag.data.length;
+    }
+    const elLag = document.getElementById('statTotalLag');
+    if (elLag) elLag.textContent = totalLag >= 1000000
+        ? (totalLag / 1000000).toFixed(1) + 'M' : totalLag >= 1000
+        ? (totalLag / 1000).toFixed(1) + 'K' : totalLag;
+
+    const bStatus = d.brokerStatus || {};
+    renderBrokerStatusChart(bStatus.online || 0, bStatus.offline || 0);
+    renderTopicPartitionChart(d.topicPartitions || []);
+    if (lag && lag.success) renderConsumerLagChart(lag.data || []);
+
+    // 时序图实时追加一个点
+    appendTimeSeriesPoint();
 }
 
 function renderBrokerStatusChart(online, offline) {
@@ -1443,8 +1545,14 @@ function renderConsumerLagChart(groups) {
             }
         }
     });
-    // 同时加载时间序列折线图
-    loadTimeSeriesCharts();
+}
+
+// 实时模式下追加时序点（轻量刷新折线图，避免全量重拉）
+async function appendTimeSeriesPoint() {
+    if (!monitorRealtime) return;
+    try {
+        await loadTimeSeriesCharts();
+    } catch (e) { console.warn('时序图追加失败', e); }
 }
 
 // ==================== 时间序列折线图 ====================
@@ -1452,8 +1560,8 @@ const LINE_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4'
 
 async function loadTimeSeriesCharts() {
     const types = [
-        { type: 'topic_msg_rate', canvasId: 'topicMsgRateChart', title: 'Topic 生产速率（条/分钟）', hours: 1 },
-        { type: 'group_msg_rate', canvasId: 'groupMsgRateChart', title: '消费者组消费速率（条/分钟）', hours: 1 }
+        { type: 'topic_msg_rate', canvasId: 'topicMsgRateChart', title: 'Topic 生产速率（条/分钟）', hours: monitorHours },
+        { type: 'group_msg_rate', canvasId: 'groupMsgRateChart', title: '消费者组消费速率（条/分钟）', hours: monitorHours }
     ];
     for (const t of types) {
         try {
@@ -1879,6 +1987,27 @@ function showNoEnabledClustersSimple(sectionId) {
     }
     var chartsRow = section.querySelector('.row.g-4');
     if (chartsRow) chartsRow.innerHTML = '';
+}
+
+// ==================== 数据导出 ====================
+
+// 导出消费者组 / Topic 列表（CSV 或 JSON）
+function exportData(type, format) {
+    if (!currentCluster) { showToast('请先选择集群', 'error'); return; }
+    const url = `${API_BASE}/${currentCluster}/export?type=${type}&format=${format}`;
+    window.open(url, '_blank');
+    showToast('已开始导出 ' + type, 'success');
+}
+
+// 导出消息（基于当前选择的 Topic 与最大消息数）
+function exportMessages(format) {
+    if (!currentCluster) { showToast('请先选择集群', 'error'); return; }
+    const topic = document.getElementById('consumeTopic')?.value;
+    if (!topic) { showToast('请先在消息浏览页选择 Topic', 'error'); return; }
+    const maxMessages = document.getElementById('maxMessages')?.value || 100;
+    const url = `${API_BASE}/${currentCluster}/export?type=messages&format=${format}&topic=${encodeURIComponent(topic)}&maxMessages=${maxMessages}`;
+    window.open(url, '_blank');
+    showToast('已开始导出消息: ' + topic, 'success');
 }
 
 // ==================== Kafka Connect 监控 ====================

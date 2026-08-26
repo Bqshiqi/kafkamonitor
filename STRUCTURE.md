@@ -13,13 +13,15 @@ kafkamonitor/
 │   │   │   ├── config/                                # 配置类
 │   │   │   │   ├── KafkaClusterConfig.java           # Kafka集群配置
 │   │   │   │   ├── LoginInterceptor.java             # 登录拦截器
-│   │   │   │   └── WebMvcConfig.java                 # Web MVC配置
+│   │   │   │   ├── WebMvcConfig.java                 # Web MVC配置
+│   │   │   │   └── WebSocketConfig.java             # WebSocket STOMP 配置
 │   │   │   │
 │   │   │   ├── controller/                            # 控制器
 │   │   │   │   ├── AuthController.java               # 认证（登录/注销）
 │   │   │   │   ├── KafkaClusterController.java       # 集群CRUD
 │   │   │   │   ├── KafkaController.java              # Kafka REST API
 │   │   │   │   ├── KafkaConnectController.java       # Kafka Connect REST API
+│   │   │   │   ├── ExportController.java             # 数据导出(CSV/JSON)
 │   │   │   │   └── PageController.java               # 页面路由
 │   │   │   │
 │   │   │   ├── dto/                                   # 数据传输对象
@@ -54,7 +56,8 @@ kafkamonitor/
 │   │   │       ├── KafkaConnectService.java          # Kafka Connect REST API 代理
 │   │   │       ├── ConnectClusterService.java        # Connect 实例管理（一对多）
 │   │   │       ├── KafkaMessageService.java          # 消息收发
-│   │   │       └── MetricsCollectorService.java      # 定时指标采集
+│   │   │       ├── MetricsCollectorService.java      # 定时指标采集
+│   │   │       └── MonitorWebSocketService.java      # 监控数据实时推送(15s)
 │   │   │
 │   │   └── resources/
 │   │       ├── db/migration/                          # Flyway迁移脚本
@@ -84,6 +87,8 @@ kafkamonitor/
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
 │   │       ├── static/js/app.js                      # 前端JavaScript
+│   │       ├── static/js/sockjs.min.js               # WebSocket 客户端库（本地，无需 CDN）
+│   │       ├── static/js/stomp.min.js                # STOMP 客户端库（本地，无需 CDN）
 │   │       ├── graphql/                              # GraphQL schema（预留，当前为空）
 │   │       └── application.properties                # 应用配置
 │   │
@@ -120,7 +125,7 @@ kafkamonitor/
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
 | `pages/*.html` | 8 个功能页面，通过 `th:replace` 注入到布局模板 |
-| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化 |
+| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出逻辑 |
 
 ### 数据库迁移脚本
 

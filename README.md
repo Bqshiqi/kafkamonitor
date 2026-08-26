@@ -15,9 +15,11 @@
 6. **消息生产** — 发送单条/批量100条消息，支持压缩和确认模式配置
 
 ### 工具
-7. **监控图表** — 节点状态分布饼图、Topic分区排行柱状图、消费者组Lag积压量、Topic生产速率与消费者组消费速率时序折线
+7. **监控图表** — 节点状态分布饼图、Topic分区排行柱状图、消费者组Lag积压量、Topic生产速率与消费者组消费速率时序折线；支持 **WebSocket 实时推送**（打开「实时推送」开关自动刷新）、**历史趋势回看**（1h/6h/24h 时间范围切换）
 8. **集群配置** — 可视化添加/编辑/启用/禁用集群，支持 PLAINTEXT/SSL/SASL/Kerberos
 9. **Connect监控** — Kafka Connect 连接器管理，支持一个集群关联多个 Connect 实例，查看/创建/删除/暂停/恢复/重启 Connector 与 Task
+
+**数据导出**：消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（各页「导出」下拉菜单）
 
 ### 系统
 - **用户认证** — 登录/注销（BCrypt加密 + Session JDBC存储）
@@ -37,7 +39,7 @@
 | 模板 | Thymeleaf（多页面布局） |
 | 构建 | Maven（含 Docker Compose 支持插件） |
 
-> 说明：`pom.xml` 中还引入了 GraphQL、WebSocket、RestClient/WebClient、MyBatis、Spring Data JDBC 等 Starter 依赖（Spring Initializr 生成时默认添加），当前业务代码未实际使用，保留以便后续扩展。
+> 说明：`pom.xml` 中还引入了 GraphQL、RestClient/WebClient、MyBatis、Spring Data JDBC 等 Starter 依赖（Spring Initializr 生成时默认添加），当前业务代码未实际使用，保留以便后续扩展；WebSocket Starter 已用于监控图表「实时推送」功能。
 
 ## 快速开始
 
@@ -124,6 +126,14 @@ templates/
 |------|------|------|
 | GET | `/api/kafka/{name}/consumer-groups` | 列表 |
 | GET | `/api/kafka/{name}/consumer-groups/{g}` | 详情 |
+| GET | `/api/kafka/{name}/export?type=consumer-groups\|topics\|messages&format=csv\|json` | 数据导出 |
+
+### 实时监控（WebSocket）
+| 端点 | 说明 |
+|------|------|
+| `STOMP` `/ws-monitor`（SockJS） | WebSocket 连接入口 |
+| 订阅 `/topic/monitor/{clusterName}` | 每 15s 推送监控概览 + 消费者组 Lag 快照 |
+| 客户端库 | 本地 `/js/sockjs.min.js`、`/js/stomp.min.js`（无需外网 CDN） |
 
 ### 消息
 | 方法 | 路径 | 说明 |
