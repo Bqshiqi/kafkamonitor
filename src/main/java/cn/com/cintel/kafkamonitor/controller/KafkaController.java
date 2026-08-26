@@ -45,7 +45,7 @@ public class KafkaController {
     
     /**
      * 更新Broker配置
-     */
+     */ 
     @PostMapping("/{clusterName}/brokers/{brokerId}/config")
     public Map<String, Object> updateBrokerConfig(
             @PathVariable String clusterName,
@@ -349,52 +349,6 @@ public class KafkaController {
         return response;
     }
     
-    // ==================== Offset巡检报表 ====================
-    
-    /**
-     * 获取消费者组统计信息（积压量等）
-     */
-    @GetMapping("/{clusterName}/consumer-groups/{groupId}/stats")
-    public Map<String, Object> getConsumerGroupStats(
-            @PathVariable String clusterName,
-            @PathVariable String groupId) {
-        Map<String, Object> response = new HashMap<>();
-        try {
-            ConsumerGroupInfo groupDetail = clusterManager.getConsumerGroupDetail(clusterName, groupId);
-            
-            // 计算统计数据
-            long totalLag = 0;
-            long totalMessages = 0;
-            long totalCommitted = 0;
-            
-            for (ConsumerGroupInfo.TopicOffsetInfo offset : groupDetail.getOffsets()) {
-                totalLag += offset.getLag();
-                totalMessages += offset.getLogEndOffset();
-                totalCommitted += offset.getCurrentOffset();
-            }
-            
-            Map<String, Object> stats = new HashMap<>();
-            stats.put("groupId", groupId);
-            stats.put("state", groupDetail.getState());
-            stats.put("totalMessages", totalMessages);
-            stats.put("totalCommitted", totalCommitted);
-            stats.put("totalLag", totalLag);
-            stats.put("topicCount", groupDetail.getOffsets().stream()
-                    .map(ConsumerGroupInfo.TopicOffsetInfo::getTopic)
-                    .distinct()
-                    .count());
-            stats.put("partitionCount", groupDetail.getOffsets().size());
-            stats.put("memberCount", groupDetail.getMembers().size());
-            
-            response.put("success", true);
-            response.put("data", stats);
-        } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-        }
-        return response;
-    }
-
     // ==================== 监控图表 ====================
 
     /**

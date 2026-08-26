@@ -46,11 +46,6 @@ public class PageController {
         return "pages/producer";
     }
 
-    @GetMapping("/page/reports")
-    public String reportsPage() {
-        return "pages/reports";
-    }
-
     @GetMapping("/page/monitor")
     public String monitorPage() {
         return "pages/monitor";

@@ -55,8 +55,8 @@ function initPage() {
         loadTopicSelects();
     } else if (path.includes('/page/producer')) {
         loadTopicSelects();
-    } else if (path.includes('/page/reports')) {
-        loadReports();
+    } else if (path.includes('/page/monitor')) {
+        loadMonitor();
     } else if (path.includes('/page/monitor')) {
         loadMonitorCharts();
     } else if (path.includes('/page/connect')) {
@@ -888,89 +888,6 @@ async function doProduce(topic, key, value, compressionType, showResult) {
     } catch (error) {
         if (showResult) showToast('请求失败: ' + error.message, 'error');
         return false;
-    }
-}
-
-// 加载报表
-async function loadReports() {
-    try {
-        showLoading();
-        const groupsResponse = await fetch(`${API_BASE}/${currentCluster}/consumer-groups`);
-        const groupsData = await groupsResponse.json();
-
-        if (groupsData.success) {
-            if (!groupsData.data || groupsData.data.length === 0) {
-                document.getElementById('reportsContent').innerHTML = `
-                    <div class="card">
-                        <div class="card-body">
-                            <div class="empty-state">
-                                <i class="bi bi-graph-up"></i>
-                                <h5>暂无报表数据</h5>
-                                <p class="text-muted">当前集群没有消费者组</p>
-                            </div>
-                        </div>
-                    </div>
-                `;
-                hideLoading();
-                return;
-            }
-
-            let reportHtml = '<div class="row">';
-
-            for (const group of groupsData.data) {
-                try {
-                    const statsResponse = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(group.groupId)}/stats`);
-                    const statsData = await statsResponse.json();
-
-                    if (statsData.success) {
-                        const stats = statsData.data;
-                        reportHtml += `
-                            <div class="col-lg-6 mb-4">
-                                <div class="report-card">
-                                    <h5>
-                                        <i class="bi bi-people me-2"></i>${escapeHtml(stats.groupId)}
-                                        <span class="badge badge-${getStateColor(stats.state)} ms-2">${stats.state}</span>
-                                    </h5>
-                                    <div class="report-stat">
-                                        <span class="report-stat-label"><i class="bi bi-chat-left-text me-1"></i>消息总量</span>
-                                        <span class="report-stat-value">${formatNumber(stats.totalMessages)}</span>
-                                    </div>
-                                    <div class="report-stat">
-                                        <span class="report-stat-label"><i class="bi bi-check-circle me-1"></i>已提交总量</span>
-                                        <span class="report-stat-value">${formatNumber(stats.totalCommitted)}</span>
-                                    </div>
-                                    <div class="report-stat">
-                                        <span class="report-stat-label"><i class="bi bi-hourglass-split me-1"></i>积压量</span>
-                                        <span class="${stats.totalLag > 0 ? 'lag-warning' : 'lag-ok'}">${formatNumber(stats.totalLag)}</span>
-                                    </div>
-                                    <div class="report-stat">
-                                        <span class="report-stat-label"><i class="bi bi-collection me-1"></i>Topics</span>
-                                        <span class="report-stat-value">${stats.topicCount}</span>
-                                    </div>
-                                    <div class="report-stat">
-                                        <span class="report-stat-label"><i class="bi bi-distribute-vertical me-1"></i>Partitions</span>
-                                        <span class="report-stat-value">${stats.partitionCount}</span>
-                                    </div>
-                                    <div class="report-stat">
-                                        <span class="report-stat-label"><i class="bi bi-person-check me-1"></i>成员数量</span>
-                                        <span class="report-stat-value">${stats.memberCount}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        `;
-                    }
-                } catch (error) {
-                    console.warn('获取报表失败:', group.groupId);
-                }
-            }
-
-            reportHtml += '</div>';
-            document.getElementById('reportsContent').innerHTML = reportHtml;
-        }
-        hideLoading();
-    } catch (error) {
-        hideLoading();
-        showToast('加载报表失败: ' + error.message, 'error');
     }
 }
 

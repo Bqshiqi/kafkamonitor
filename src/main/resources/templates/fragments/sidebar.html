@@ -32,7 +32,6 @@
         <div class="nav-section">
             <div class="nav-section-title">工具</div>
             <ul class="nav flex-column">
-                <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'reports' ? 'active' : ''}" href="/page/reports" data-tooltip="巡检报表"><i class="bi bi-graph-up"></i><span>巡检报表</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'monitor' ? 'active' : ''}" href="/page/monitor" data-tooltip="监控图表"><i class="bi bi-bar-chart-line"></i><span>监控图表</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'cluster-config' ? 'active' : ''}" href="/page/cluster-config" data-tooltip="集群配置"><i class="bi bi-gear"></i><span>集群配置</span></a></li>
             </ul>
