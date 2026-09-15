@@ -22,6 +22,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +33,9 @@ import java.util.stream.Collectors;
 public class KafkaClusterManager {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaClusterManager.class);
+
+    /** 时序图时间刻度格式 HH:mm:ss */
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
     
     private final KafkaAdminService adminService;
     private final BrokerNodeRepository brokerNodeRepository;
@@ -348,6 +352,7 @@ public class KafkaClusterManager {
 
     /**
      * 获取时间序列指标数据（折线图用）
+     * 返回 { times: [HH:mm:ss 统一时间轴], metrics: [所有 metricKey], datasets: [{label, times, values}] }
      */
     public Map<String, Object> getTimeSeriesMetrics(String clusterName, String type, int hours) {
         Map<String, Object> result = new HashMap<>();
@@ -360,11 +365,14 @@ public class KafkaClusterManager {
         List<String> distinctKeys = metricsSnapshotRepository.findDistinctKeys(
                 clusterName, type, start, end);
 
-        // 按 metric_key 分组，构建 { labels: [时间], datasets: [{label: key, data: [值]}] }
+        // 按 metric_key 分组；同时构建统一时间轴（查询结果已按 recorded_at 升序，去重即为刻度）
         Map<String, List<Object[]>> groupedByKey = new LinkedHashMap<>();
+        LinkedHashSet<String> axisSet = new LinkedHashSet<>();
         for (MetricsSnapshot s : snapshots) {
+            String label = formatMetricTime(s.getRecordedAt());
+            axisSet.add(label);
             groupedByKey.computeIfAbsent(s.getMetricKey(), k -> new ArrayList<>())
-                    .add(new Object[]{s.getRecordedAt(), s.getMetricValue()});
+                    .add(new Object[]{label, toDouble(s.getMetricValue())});
         }
 
         List<Map<String, Object>> datasets = new ArrayList<>();
@@ -374,7 +382,7 @@ public class KafkaClusterManager {
             List<String> times = new ArrayList<>();
             List<Double> values = new ArrayList<>();
             for (Object[] point : entry.getValue()) {
-                times.add(point[0].toString().substring(11, 19)); // HH:mm:ss
+                times.add((String) point[0]);
                 values.add((Double) point[1]);
             }
             ds.put("times", times);
@@ -382,9 +390,84 @@ public class KafkaClusterManager {
             datasets.add(ds);
         }
 
+        result.put("times", new ArrayList<>(axisSet));
         result.put("metrics", distinctKeys);
         result.put("datasets", datasets);
         return result;
+    }
+
+    /**
+     * 获取多个指标类型的时序数据，并构建统一时间轴，保证多个图表 x 轴完全一致。
+     * 返回 { times: [HH:mm:ss...], series: { 指标类型: [{label, values}] } }
+     * 各序列已按 times 对齐，未采样的时间点为 null。
+     */
+    public Map<String, Object> getMultiTimeSeriesMetrics(String clusterName, List<String> types, int hours) {
+        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime start = end.minusHours(Math.min(hours, 24));
+
+        // 1. 按类型查询，同时收集所有采样时间
+        Map<String, List<MetricsSnapshot>> byType = new LinkedHashMap<>();
+        Set<LocalDateTime> timeSet = new TreeSet<>();
+        for (String type : types) {
+            List<MetricsSnapshot> snapshots = metricsSnapshotRepository
+                    .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
+                            clusterName, type, start, end);
+            byType.put(type, snapshots);
+            for (MetricsSnapshot s : snapshots) {
+                if (s.getRecordedAt() != null) {
+                    timeSet.add(s.getRecordedAt());
+                }
+            }
+        }
+
+        // 2. 统一时间轴（TreeSet 按真实时间升序，跨零点也正确）
+        List<LocalDateTime> slots = new ArrayList<>(timeSet);
+        Map<LocalDateTime, Integer> slotIndex = new HashMap<>();
+        List<String> axis = new ArrayList<>(slots.size());
+        for (int i = 0; i < slots.size(); i++) {
+            slotIndex.put(slots.get(i), i);
+            axis.add(formatMetricTime(slots.get(i)));
+        }
+
+        // 3. 各类型序列按统一时间轴对齐（无采样的位置为 null）
+        Map<String, Object> series = new LinkedHashMap<>();
+        for (String type : types) {
+            Map<String, Double[]> aligned = new LinkedHashMap<>();
+            for (MetricsSnapshot s : byType.getOrDefault(type, Collections.emptyList())) {
+                Integer idx = slotIndex.get(s.getRecordedAt());
+                if (idx == null) {
+                    continue;
+                }
+                Double[] arr = aligned.computeIfAbsent(s.getMetricKey(), k -> new Double[axis.size()]);
+                arr[idx] = toDouble(s.getMetricValue());
+            }
+            List<Map<String, Object>> datasets = new ArrayList<>();
+            for (Map.Entry<String, Double[]> entry : aligned.entrySet()) {
+                Map<String, Object> ds = new LinkedHashMap<>();
+                ds.put("label", entry.getKey());
+                ds.put("values", Arrays.asList(entry.getValue()));
+                datasets.add(ds);
+            }
+            series.put(type, datasets);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("times", axis);
+        result.put("series", series);
+        return result;
+    }
+
+    /**
+     * 安全格式化采集时间。
+     * 注意：LocalDateTime.toString() 在秒为 0 时会省略秒（如 2026-09-15T15:49），
+     * 直接 substring 会导致越界异常，故统一使用 DateTimeFormatter。
+     */
+    private String formatMetricTime(LocalDateTime time) {
+        return time == null ? "" : time.format(TIME_FORMATTER);
+    }
+
+    private double toDouble(Object value) {
+        return value instanceof Number ? ((Number) value).doubleValue() : 0.0;
     }
     
     /**
@@ -913,6 +996,141 @@ public class KafkaClusterManager {
         } catch (Exception e) {
             log.debug("获取消费者组 offsets 失败: {}", e.getMessage());
         }
+        return result;
+    }
+
+    // ==================== Topic / 消费者组 拓扑 ====================
+
+    /**
+     * 构建 Topic ↔ 消费者组 拓扑关系（供拓扑图展示）
+     * <p>
+     * 返回结构：
+     * - topics: 每个 Topic 的分区数与总偏移量（所有分区 log end offset 之和）
+     * - groups: 每个消费者组消费的分区、总偏移量、已消费偏移量、未消费偏移量（Lag），
+     *           并按所消费的 Topic 细分
+     * - links:  Topic → 消费者组 的连线（含分区列表、总/已消费/未消费偏移量）
+     */
+    public Map<String, Object> getTopology(String clusterName) {
+        Map<String, Object> result = new HashMap<>();
+
+        // 1. Topic 节点
+        List<Map<String, Object>> topicNodes = new ArrayList<>();
+        try {
+            List<TopicInfo> topicList = listTopics(clusterName, false);
+            for (TopicInfo t : topicList) {
+                long totalOffset = 0;
+                int partitionCount = 0;
+                if (t.getPartitions() != null) {
+                    partitionCount = t.getPartitions().size();
+                    for (TopicInfo.PartitionInfo p : t.getPartitions()) {
+                        totalOffset += p.getLatestOffset();
+                    }
+                }
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("name", t.getName());
+                node.put("internal", t.isInternal());
+                node.put("partitionCount", partitionCount);
+                node.put("totalOffset", totalOffset);
+                topicNodes.add(node);
+            }
+        } catch (Exception e) {
+            log.debug("拓扑图获取 Topic 失败: {}", e.getMessage());
+        }
+
+        // 2. 消费者组节点 + 连线
+        List<Map<String, Object>> groupNodes = new ArrayList<>();
+        List<Map<String, Object>> links = new ArrayList<>();
+        long globalLag = 0;
+
+        try {
+            List<ConsumerGroupInfo> groupList = listConsumerGroups(clusterName);
+            for (ConsumerGroupInfo g : groupList) {
+                try {
+                    ConsumerGroupInfo detail = getConsumerGroupDetail(clusterName, g.getGroupId());
+
+                    // 按 Topic 聚合 offset 信息
+                    Map<String, List<ConsumerGroupInfo.TopicOffsetInfo>> byTopic = new LinkedHashMap<>();
+                    if (detail.getOffsets() != null) {
+                        for (ConsumerGroupInfo.TopicOffsetInfo o : detail.getOffsets()) {
+                            byTopic.computeIfAbsent(o.getTopic(), k -> new ArrayList<>()).add(o);
+                        }
+                    }
+
+                    long groupTotal = 0;
+                    long groupCommitted = 0;
+                    long groupLag = 0;
+                    int groupPartitions = 0;
+                    List<Map<String, Object>> topicDetails = new ArrayList<>();
+
+                    for (Map.Entry<String, List<ConsumerGroupInfo.TopicOffsetInfo>> entry : byTopic.entrySet()) {
+                        long tTotal = 0, tCommitted = 0, tLag = 0;
+                        List<Integer> partitions = new ArrayList<>();
+                        for (ConsumerGroupInfo.TopicOffsetInfo o : entry.getValue()) {
+                            tTotal += o.getLogEndOffset();
+                            tCommitted += o.getCurrentOffset();
+                            tLag += o.getLag();
+                            partitions.add(o.getPartition());
+                        }
+                        Collections.sort(partitions);
+
+                        groupTotal += tTotal;
+                        groupCommitted += tCommitted;
+                        groupLag += tLag;
+                        groupPartitions += partitions.size();
+
+                        Map<String, Object> td = new LinkedHashMap<>();
+                        td.put("topic", entry.getKey());
+                        td.put("partitions", partitions);
+                        td.put("partitionCount", partitions.size());
+                        td.put("totalOffset", tTotal);
+                        td.put("committedOffset", tCommitted);
+                        td.put("lag", tLag);
+                        topicDetails.add(td);
+
+                        // 连线：Topic → 消费者组
+                        Map<String, Object> link = new LinkedHashMap<>();
+                        link.put("topic", entry.getKey());
+                        link.put("group", g.getGroupId());
+                        link.put("partitions", partitions);
+                        link.put("partitionCount", partitions.size());
+                        link.put("totalOffset", tTotal);
+                        link.put("committedOffset", tCommitted);
+                        link.put("lag", tLag);
+                        links.add(link);
+                    }
+
+                    Map<String, Object> gn = new LinkedHashMap<>();
+                    gn.put("groupId", g.getGroupId());
+                    gn.put("state", detail.getState());
+                    gn.put("protocol", detail.getProtocol());
+                    gn.put("memberCount", detail.getMembers() != null ? detail.getMembers().size() : 0);
+                    gn.put("topicCount", topicDetails.size());
+                    gn.put("partitionCount", groupPartitions);
+                    gn.put("totalOffset", groupTotal);
+                    gn.put("committedOffset", groupCommitted);
+                    gn.put("lag", groupLag);
+                    gn.put("topics", topicDetails);
+                    groupNodes.add(gn);
+
+                    globalLag += groupLag;
+                } catch (Exception e) {
+                    log.debug("拓扑图构建消费者组 {} 失败: {}", g.getGroupId(), e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.debug("拓扑图获取消费者组失败: {}", e.getMessage());
+        }
+
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("topicCount", topicNodes.size());
+        stats.put("groupCount", groupNodes.size());
+        stats.put("linkCount", links.size());
+        stats.put("totalLag", globalLag);
+
+        result.put("topics", topicNodes);
+        result.put("groups", groupNodes);
+        result.put("links", links);
+        result.put("stats", stats);
         return result;
     }
 

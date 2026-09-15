@@ -46,6 +46,11 @@ public class PageController {
         return "pages/producer";
     }
 
+    @GetMapping("/page/topology")
+    public String topologyPage() {
+        return "pages/topology";
+    }
+
     @GetMapping("/page/monitor")
     public String monitorPage() {
         return "pages/monitor";

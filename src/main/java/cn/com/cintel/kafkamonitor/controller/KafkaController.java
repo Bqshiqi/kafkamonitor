@@ -6,6 +6,7 @@ import cn.com.cintel.kafkamonitor.service.KafkaMessageService;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -352,6 +353,24 @@ public class KafkaController {
     // ==================== 监控图表 ====================
 
     /**
+     * 获取 Topic ↔ 消费者组 拓扑数据（拓扑图用）
+     * 含每个消费者组消费的分区、总偏移量、已消费偏移量、未消费偏移量（Lag）
+     */
+    @GetMapping("/{clusterName}/topology")
+    public Map<String, Object> getTopology(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getTopology(clusterName);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
      * 获取集群监控概览（节点状态分布、Topic/消费者组统计）
      */
     @GetMapping("/{clusterName}/monitor/overview")
@@ -398,6 +417,34 @@ public class KafkaController {
         Map<String, Object> response = new HashMap<>();
         try {
             Map<String, Object> data = clusterManager.getTimeSeriesMetrics(clusterName, type, hours);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 获取多个指标类型的时序数据（共用同一条时间轴，保证多个图表 x 轴一致）
+     * @param types 逗号分隔的指标类型，如 topic_msg_rate,group_msg_rate
+     * @param hours 查询最近 N 小时（默认 1，最大 24）
+     */
+    @GetMapping("/{clusterName}/monitor/timeseries/multi")
+    public Map<String, Object> getMultiTimeSeriesMetrics(
+            @PathVariable String clusterName,
+            @RequestParam String types,
+            @RequestParam(defaultValue = "1") int hours) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<String> typeList = new ArrayList<>();
+            for (String t : types.split(",")) {
+                if (!t.trim().isEmpty()) {
+                    typeList.add(t.trim());
+                }
+            }
+            Map<String, Object> data = clusterManager.getMultiTimeSeriesMetrics(clusterName, typeList, hours);
             response.put("success", true);
             response.put("data", data);
         } catch (Exception e) {

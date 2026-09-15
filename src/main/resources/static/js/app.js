@@ -49,6 +49,8 @@ function initPage() {
         loadTopics();
     } else if (path.includes('/page/consumers')) {
         loadConsumerGroups();
+    } else if (path.includes('/page/topology')) {
+        loadTopology();
     } else if (path.includes('/page/performance')) {
         loadPerformanceMetrics();
     } else if (path.includes('/page/messages')) {
@@ -1563,41 +1565,100 @@ async function loadTimeSeriesCharts() {
         { type: 'topic_msg_rate', canvasId: 'topicMsgRateChart', title: 'Topic 生产速率（条/分钟）', hours: monitorHours },
         { type: 'group_msg_rate', canvasId: 'groupMsgRateChart', title: '消费者组消费速率（条/分钟）', hours: monitorHours }
     ];
-    for (const t of types) {
-        try {
-            const res = await fetchWithTimeout(
-                `${API_BASE}/${currentCluster}/monitor/timeseries?type=${t.type}&hours=${t.hours}`);
-            const data = await res.json();
-            if (data.success) renderLineChart(t.canvasId, data.data, t.title);
-        } catch(e) { console.warn('加载'+t.type+'图表失败', e); }
+    // 一次性拉取全部指标，由后端返回统一时间轴，保证多个图表 x 轴完全一致
+    let axis = null;
+    let seriesMap = {};
+    let errorMsg = null;
+    const typeNames = types.map(t => t.type).join(',');
+    try {
+        const res = await fetchWithTimeout(
+            `${API_BASE}/${currentCluster}/monitor/timeseries/multi?types=${typeNames}&hours=${monitorHours}`);
+        const data = await res.json();
+        if (data && data.success && data.data) {
+            axis = (Array.isArray(data.data.times) && data.data.times.length > 0) ? data.data.times : null;
+            seriesMap = data.data.series || {};
+        } else {
+            errorMsg = (data && data.error) ? data.error : '接口返回异常';
+        }
+    } catch (e) {
+        errorMsg = (e && e.message) ? e.message : '网络请求失败';
+        console.warn('加载速率时序图失败', e);
     }
+
+    // 无论成功失败都渲染，保证画布有提示且两图共用同一时间轴
+    types.forEach(function (t) {
+        try {
+            renderLineChart(t.canvasId, { times: axis, datasets: seriesMap[t.type] || [] },
+                t.title, errorMsg);
+        } catch (e) {
+            console.warn('渲染' + t.type + '图表失败', e);
+        }
+    });
 }
 
-function renderLineChart(canvasId, data, title) {
+/** 将序列值按统一时间轴对齐，缺失的时间点补 null */
+function alignSeriesToAxis(axis, times, values) {
+    if (!Array.isArray(times) || times.length === 0) {
+        return Array.isArray(values) ? values : [];
+    }
+    const map = {};
+    times.forEach(function (t, i) { map[t] = values[i]; });
+    return axis.map(function (t) { return map[t] === undefined ? null : map[t]; });
+}
+
+function renderLineChart(canvasId, data, title, errorMsg) {
     const key = 'line_' + canvasId;
-    if (chartInstances[key]) chartInstances[key].destroy();
-    const ctx = document.getElementById(canvasId)?.getContext('2d');
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    if (chartInstances[key]) {
+        chartInstances[key].destroy();
+        delete chartInstances[key];
+    }
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const datasets = (data.datasets || []).map((ds, i) => ({
-        label: ds.label, data: ds.values,
+
+    data = data || {};
+    const rawDatasets = Array.isArray(data.datasets) ? data.datasets : [];
+    const axis = (Array.isArray(data.times) && data.times.length > 0) ? data.times : null;
+
+    const datasets = rawDatasets.map((ds, i) => ({
+        label: ds.label,
+        data: axis ? alignSeriesToAxis(axis, ds.times, ds.values) : (ds.values || []),
         borderColor: LINE_COLORS[i % LINE_COLORS.length],
         backgroundColor: LINE_COLORS[i % LINE_COLORS.length] + '20',
-        tension: 0.3, fill: false, pointRadius: 1, borderWidth: 2
+        tension: 0.3, fill: false, pointRadius: 1, borderWidth: 2, spanGaps: true
     }));
-    const labels = datasets.length > 0 ? (data.datasets[0].times || []) : [];
+    const labels = axis || (rawDatasets.length > 0 ? (rawDatasets[0].times || []) : []);
 
-    // 检测是否全部为 0（无实际数据）
-    const allZero = datasets.length > 0 && datasets.every(function(ds) {
-        if (!ds.data || ds.data.length === 0) return true;
-        return ds.data.every(function(v) { return !v || v === 0; });
+    // 统计数据有效性：区分「无采样点」与「有采样但全为 0」
+    let hasAnyValue = false;
+    let hasNonZero = false;
+    datasets.forEach(function (ds) {
+        (ds.data || []).forEach(function (v) {
+            if (v !== null && v !== undefined) {
+                hasAnyValue = true;
+                if (v !== 0) hasNonZero = true;
+            }
+        });
     });
+    const noData = datasets.length === 0 || !hasAnyValue;
+    const allZero = !hasNonZero;
 
-    if (datasets.length === 0 || allZero) {
-        // 显示空状态图表
+    if (noData || allZero) {
+        // 空状态 / 加载失败占位，保证画布始终有提示
         const isGroup = canvasId === 'groupMsgRateChart';
-        const msg = isGroup
-            ? '暂无消费数据（消费者组可能处于 Empty 状态，未提交 offset）'
-            : '暂无生产数据';
+        let msg;
+        if (errorMsg) {
+            const brief = String(errorMsg).length > 80
+                ? String(errorMsg).substring(0, 80) + '…' : String(errorMsg);
+            msg = '加载失败：' + brief;
+        } else if (!noData) {
+            msg = isGroup ? '近期消费速率为 0（无消费活动）' : '近期生产速率为 0（无生产活动）';
+        } else {
+            msg = isGroup
+                ? '该时间范围内暂无消费速率采样数据（消费者组可能处于 Empty 状态，未提交 offset）'
+                : '该时间范围内暂无生产速率采样数据（指标每分钟采集一次，请稍后刷新）';
+        }
         chartInstances[key] = new Chart(ctx, {
             type: 'bar',
             data: { labels: [''], datasets: [{ label: 'no-data', data: [0], backgroundColor: '#e5e7eb' }] },
@@ -1988,6 +2049,364 @@ function showNoEnabledClustersSimple(sectionId) {
     var chartsRow = section.querySelector('.row.g-4');
     if (chartsRow) chartsRow.innerHTML = '';
 }
+
+// ==================== Topic / 消费者组 拓扑图 ====================
+var topologyData = null;
+
+function topoSetText(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = value;
+}
+
+function topoLagClass(lag) {
+    lag = lag || 0;
+    return lag > 1000 ? 'topo-lag-danger' : lag > 0 ? 'topo-lag-warn' : 'topo-lag-ok';
+}
+
+function topoEdgeClass(lag) {
+    lag = lag || 0;
+    return lag > 1000 ? 'edge-danger' : lag > 0 ? 'edge-warn' : 'edge-ok';
+}
+
+/** 分区列表压缩展示： [0,1,2,5] -> "p0-p2, p5" */
+function topoFormatPartitions(parts) {
+    if (!parts || parts.length === 0) return '-';
+    var sorted = parts.slice().sort(function (a, b) { return a - b; });
+    var ranges = [];
+    var start = sorted[0], prev = sorted[0];
+    for (var i = 1; i < sorted.length; i++) {
+        if (sorted[i] === prev + 1) { prev = sorted[i]; continue; }
+        ranges.push(start === prev ? 'p' + start : 'p' + start + '-p' + prev);
+        start = prev = sorted[i];
+    }
+    ranges.push(start === prev ? 'p' + start : 'p' + start + '-p' + prev);
+    if (ranges.length > 3) {
+        return ranges.slice(0, 3).join(', ') + ' …(+' + (ranges.length - 3) + ')';
+    }
+    return ranges.join(', ');
+}
+
+/** 加载拓扑数据 */
+async function loadTopology() {
+    var canvas = document.getElementById('topoCanvas');
+    if (!canvas) return;
+    try {
+        await ensureClustersLoaded();
+        if (!hasEnabledClusters()) {
+            canvas.innerHTML = '<div class="empty-state"><i class="bi bi-diagram-2"></i>' +
+                '<h5>无可用集群</h5><p class="text-muted">请先在「集群配置」页面添加并启用集群</p></div>';
+            ['statTopoTopicCount', 'statTopoGroupCount', 'statTopoLinkCount', 'statTopoTotalLag']
+                .forEach(function (id) { topoSetText(id, '-'); });
+            return;
+        }
+        showLoading();
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/topology');
+        var data = await res.json();
+        hideLoading();
+        if (!data.success) {
+            showToast('加载拓扑图失败: ' + data.error, 'error');
+            return;
+        }
+        topologyData = data.data || {};
+        var st = topologyData.stats || {};
+        topoSetText('statTopoTopicCount', st.topicCount || 0);
+        topoSetText('statTopoGroupCount', st.groupCount || 0);
+        topoSetText('statTopoLinkCount', st.linkCount || 0);
+        topoSetText('statTopoTotalLag', formatNumber(st.totalLag || 0));
+        renderTopology();
+    } catch (e) {
+        hideLoading();
+        console.warn('加载拓扑图失败', e);
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+/** 构建 Topic 节点 */
+function topoBuildTopicNode(t) {
+    var el = document.createElement('div');
+    el.className = 'topo-node topo-node-topic';
+    el.setAttribute('data-topic', t.name);
+    el.innerHTML =
+        '<div class="topo-node-title"><i class="bi bi-collection"></i>' +
+        '<span class="topo-name" title="' + escapeHtml(t.name) + '">' + escapeHtml(t.name) + '</span>' +
+        (t.internal ? '<span class="badge badge-secondary ms-1">内部</span>' : '') +
+        '</div>' +
+        '<div class="topo-node-meta">分区 <b>' + (t.partitionCount || 0) + '</b>' +
+        ' · 总偏移量 <b>' + formatNumber(t.totalOffset || 0) + '</b></div>';
+    return el;
+}
+
+/** 构建消费者组节点 */
+function topoBuildGroupNode(g, groupLinks) {
+    var el = document.createElement('div');
+    el.className = 'topo-node topo-node-group';
+    el.setAttribute('data-group', g.groupId);
+
+    var rows = (groupLinks || []).slice().sort(function (a, b) {
+        return (b.lag || 0) - (a.lag || 0);
+    });
+    var MAX_ROWS = 4;
+
+    var listHtml = rows.slice(0, MAX_ROWS).map(function (l) {
+        var tip = l.topic + '｜消费分区: ' + topoFormatPartitions(l.partitions) +
+            '｜总偏移量: ' + formatNumber(l.totalOffset) +
+            '｜消费的偏移量: ' + formatNumber(l.committedOffset) +
+            '｜未消费的偏移量: ' + formatNumber(l.lag);
+        var partsText = (l.partitions && l.partitions.length > 4)
+            ? ('p' + l.partitions[0] + '…（' + l.partitions.length + '个分区）')
+            : topoFormatPartitions(l.partitions);
+        return '<div class="topo-topic-row" title="' + escapeHtml(tip) + '">' +
+            '<span class="topo-topic-row-name">' + escapeHtml(l.topic) + '</span>' +
+            '<span class="topo-topic-row-parts">' + escapeHtml(partsText) + '</span>' +
+            '<span class="topo-lag ' + topoLagClass(l.lag) + '">' + formatNumber(l.lag || 0) + '</span>' +
+            '</div>';
+    }).join('');
+
+    if (rows.length > MAX_ROWS) {
+        listHtml += '<div class="topo-topic-more">+ 还有 ' + (rows.length - MAX_ROWS) + ' 个 Topic</div>';
+    }
+
+    el.innerHTML =
+        '<div class="topo-node-title"><i class="bi bi-people"></i>' +
+        '<span class="topo-name" title="' + escapeHtml(g.groupId) + '">' + escapeHtml(g.groupId) + '</span>' +
+        '<span class="badge badge-' + getStateColor(g.state) + ' ms-1">' + escapeHtml(g.state || 'UNKNOWN') + '</span>' +
+        '</div>' +
+        '<div class="topo-node-meta">成员 <b>' + (g.memberCount || 0) + '</b>' +
+        ' · Topic <b>' + (g.topicCount || 0) + '</b>' +
+        ' · 消费分区 <b>' + (g.partitionCount || 0) + '</b></div>' +
+        '<div class="topo-metrics">' +
+        '<div class="topo-metric"><span>总偏移量</span><b>' + formatNumber(g.totalOffset || 0) + '</b></div>' +
+        '<div class="topo-metric"><span>消费的偏移量</span><b>' + formatNumber(g.committedOffset || 0) + '</b></div>' +
+        '<div class="topo-metric"><span>未消费的偏移量</span><b class="' + topoLagClass(g.lag) + '">' + formatNumber(g.lag || 0) + '</b></div>' +
+        '</div>' +
+        (listHtml ? '<div class="topo-topic-list">' + listHtml + '</div>' : '');
+
+    if ((g.topicCount || 0) === 0) {
+        var hint = document.createElement('div');
+        hint.className = 'topo-noconsume';
+        hint.innerHTML = '<i class="bi bi-info-circle me-1"></i>当前未消费任何 Topic（可能处于 Empty 状态）';
+        el.appendChild(hint);
+    }
+    return el;
+}
+
+/** 渲染拓扑图（节点 + 贝塞尔连线 + 悬浮高亮） */
+function renderTopology() {
+    var canvas = document.getElementById('topoCanvas');
+    if (!canvas || !topologyData) return;
+
+    var searchEl = document.getElementById('topoSearch');
+    var lagOnlyEl = document.getElementById('topoLagOnly');
+    var search = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    var lagOnly = !!(lagOnlyEl && lagOnlyEl.checked);
+
+    var allLinks = topologyData.links || [];
+    var topics = (topologyData.topics || []).slice();
+    var groups = (topologyData.groups || []).slice();
+    var links = allLinks.slice();
+
+    // 邻接表
+    var linkByTopic = {}, linkByGroup = {};
+    allLinks.forEach(function (l) {
+        (linkByTopic[l.topic] = linkByTopic[l.topic] || []).push(l);
+        (linkByGroup[l.group] = linkByGroup[l.group] || []).push(l);
+    });
+
+    // 补齐：消费者组消费但未出现在 Topic 列表中的主题（如内部 Topic），避免连线丢失
+    var knownTopic = {};
+    topics.forEach(function (t) { knownTopic[t.name] = 1; });
+    allLinks.forEach(function (l) {
+        if (!knownTopic[l.topic]) {
+            knownTopic[l.topic] = 1;
+            topics.push({
+                name: l.topic,
+                internal: true,
+                partitionCount: l.partitionCount || 0,
+                totalOffset: l.totalOffset || 0
+            });
+        }
+    });
+
+    // 筛选：仅显示有积压
+    if (lagOnly) {
+        groups = groups.filter(function (g) { return (g.lag || 0) > 0; });
+        links = links.filter(function (l) { return (l.lag || 0) > 0; });
+        var usedTopics = {};
+        links.forEach(function (l) { usedTopics[l.topic] = 1; });
+        topics = topics.filter(function (t) { return usedTopics[t.name]; });
+    }
+
+    // 筛选：关键字（命中节点及其关联节点一起保留）
+    if (search) {
+        var keepT = {}, keepG = {};
+        topics.forEach(function (t) { if (t.name.toLowerCase().indexOf(search) >= 0) keepT[t.name] = 1; });
+        groups.forEach(function (g) { if (g.groupId.toLowerCase().indexOf(search) >= 0) keepG[g.groupId] = 1; });
+        Object.keys(keepG).forEach(function (gid) {
+            (linkByGroup[gid] || []).forEach(function (l) { keepT[l.topic] = 1; });
+        });
+        Object.keys(keepT).forEach(function (tn) {
+            (linkByTopic[tn] || []).forEach(function (l) { keepG[l.group] = 1; });
+        });
+        topics = topics.filter(function (t) { return keepT[t.name]; });
+        groups = groups.filter(function (g) { return keepG[g.groupId]; });
+        links = links.filter(function (l) { return keepT[l.topic] && keepG[l.group]; });
+    }
+
+    topoSetText('topoLeftCount', topics.length);
+    topoSetText('topoRightCount', groups.length);
+
+    if (topics.length === 0 && groups.length === 0) {
+        canvas.innerHTML = '<div class="empty-state"><i class="bi bi-diagram-2"></i>' +
+            '<h5>暂无拓扑数据</h5><p class="text-muted">当前筛选条件下没有可展示的 Topic 或消费者组</p></div>';
+        return;
+    }
+
+    // 消费者组按 Topic 重心排序，减少连线交叉
+    var topicIndex = {};
+    topics.forEach(function (t, i) { topicIndex[t.name] = i; });
+    groups.forEach(function (g) {
+        var sum = 0, cnt = 0;
+        (g.topics || []).forEach(function (td) {
+            if (topicIndex[td.topic] !== undefined) { sum += topicIndex[td.topic]; cnt++; }
+        });
+        g._bary = cnt > 0 ? sum / cnt : topics.length;
+    });
+    groups.sort(function (a, b) {
+        if (a._bary !== b._bary) return a._bary - b._bary;
+        return (b.lag || 0) - (a.lag || 0);
+    });
+
+    // 重建 DOM
+    canvas.innerHTML = '';
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'topo-svg');
+    canvas.appendChild(svg);
+
+    var leftCol = document.createElement('div');
+    leftCol.className = 'topo-col topo-col-left';
+    var midCol = document.createElement('div');
+    midCol.className = 'topo-mid';
+    var rightCol = document.createElement('div');
+    rightCol.className = 'topo-col topo-col-right';
+    canvas.appendChild(leftCol);
+    canvas.appendChild(midCol);
+    canvas.appendChild(rightCol);
+
+    var topicNodeEls = {}, groupNodeEls = {};
+    topics.forEach(function (t) {
+        var el = topoBuildTopicNode(t);
+        leftCol.appendChild(el);
+        topicNodeEls[t.name] = el;
+    });
+    groups.forEach(function (g) {
+        var el = topoBuildGroupNode(g, linkByGroup[g.groupId] || []);
+        rightCol.appendChild(el);
+        groupNodeEls[g.groupId] = el;
+    });
+
+    // SVG 尺寸与 canvas 一致
+    var width = Math.max(canvas.scrollWidth, canvas.clientWidth);
+    var height = Math.max(canvas.scrollHeight, canvas.clientHeight);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+
+    // 连线
+    var edgeEls = [];
+    links.forEach(function (l) {
+        var a = topicNodeEls[l.topic], b = groupNodeEls[l.group];
+        if (!a || !b) return;
+        var x1 = a.offsetLeft + a.offsetWidth;
+        var y1 = a.offsetTop + a.offsetHeight / 2;
+        var x2 = b.offsetLeft;
+        var y2 = b.offsetTop + b.offsetHeight / 2;
+        var dx = Math.max(30, (x2 - x1) * 0.5);
+
+        var path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('d', 'M' + x1 + ',' + y1 +
+            ' C' + (x1 + dx) + ',' + y1 + ' ' + (x2 - dx) + ',' + y2 + ' ' + x2 + ',' + y2);
+        path.setAttribute('class', 'topo-edge ' + topoEdgeClass(l.lag));
+        path.setAttribute('data-topic', l.topic);
+        path.setAttribute('data-group', l.group);
+
+        var title = document.createElementNS(SVG_NS, 'title');
+        title.textContent = l.topic + ' → ' + l.group +
+            '｜消费分区: ' + topoFormatPartitions(l.partitions) +
+            '｜总偏移量: ' + formatNumber(l.totalOffset) +
+            '｜消费的偏移量: ' + formatNumber(l.committedOffset) +
+            '｜未消费的偏移量: ' + formatNumber(l.lag);
+        path.appendChild(title);
+
+        svg.appendChild(path);
+        edgeEls.push(path);
+    });
+
+    // 悬浮高亮
+    var nodeEls = [];
+    Object.keys(topicNodeEls).forEach(function (k) { nodeEls.push(topicNodeEls[k]); });
+    Object.keys(groupNodeEls).forEach(function (k) { nodeEls.push(groupNodeEls[k]); });
+
+    var topicPartners = {}, groupPartners = {};
+    links.forEach(function (l) {
+        (topicPartners[l.topic] = topicPartners[l.topic] || {})[l.group] = 1;
+        (groupPartners[l.group] = groupPartners[l.group] || {})[l.topic] = 1;
+    });
+
+    function clearFocus() {
+        nodeEls.forEach(function (n) { n.classList.remove('dim', 'hl'); });
+        edgeEls.forEach(function (p) { p.classList.remove('dim', 'hl'); });
+    }
+
+    function focusTopic(name) {
+        var partners = topicPartners[name] || {};
+        edgeEls.forEach(function (p) {
+            var on = p.getAttribute('data-topic') === name;
+            p.classList.toggle('hl', on);
+            p.classList.toggle('dim', !on);
+        });
+        nodeEls.forEach(function (n) {
+            var t = n.getAttribute('data-topic');
+            var g = n.getAttribute('data-group');
+            var on = (t === name) || (g && partners[g]);
+            n.classList.toggle('hl', on);
+            n.classList.toggle('dim', !on);
+        });
+    }
+
+    function focusGroup(name) {
+        var partners = groupPartners[name] || {};
+        edgeEls.forEach(function (p) {
+            var on = p.getAttribute('data-group') === name;
+            p.classList.toggle('hl', on);
+            p.classList.toggle('dim', !on);
+        });
+        nodeEls.forEach(function (n) {
+            var t = n.getAttribute('data-topic');
+            var g = n.getAttribute('data-group');
+            var on = (g === name) || (t && partners[t]);
+            n.classList.toggle('hl', on);
+            n.classList.toggle('dim', !on);
+        });
+    }
+
+    Object.keys(topicNodeEls).forEach(function (name) {
+        topicNodeEls[name].addEventListener('mouseenter', function () { focusTopic(name); });
+    });
+    Object.keys(groupNodeEls).forEach(function (name) {
+        groupNodeEls[name].addEventListener('mouseenter', function () { focusGroup(name); });
+    });
+    // 用属性赋值避免重复渲染时累积监听器
+    canvas.onmouseleave = clearFocus;
+}
+
+// 窗口尺寸变化时重绘拓扑（防抖）
+var topoResizeTimer = null;
+window.addEventListener('resize', function () {
+    if (!topologyData || !document.getElementById('topoCanvas')) return;
+    if (topoResizeTimer) clearTimeout(topoResizeTimer);
+    topoResizeTimer = setTimeout(function () { renderTopology(); }, 200);
+});
 
 // ==================== 数据导出 ====================
 

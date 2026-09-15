@@ -78,6 +78,7 @@ kafkamonitor/
 │   │       │   │   ├── cluster.html                  # 集群节点
 │   │       │   │   ├── topics.html                   # Topic管理
 │   │       │   │   ├── consumers.html                # 消费者组
+│   │       │   │   ├── topology.html                 # 拓扑图（Topic↔消费者组）
 │   │       │   │   ├── performance.html              # 性能监控
 │   │       │   │   ├── messages.html                 # 消息浏览
 │   │       │   │   ├── producer.html                 # 消息生产
@@ -124,8 +125,8 @@ kafkamonitor/
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
-| `pages/*.html` | 8 个功能页面，通过 `th:replace` 注入到布局模板 |
-| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出逻辑 |
+| `pages/*.html` | 9 个功能页面，通过 `th:replace` 注入到布局模板 |
+| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、拓扑图 SVG 渲染逻辑 |
 
 ### 数据库迁移脚本
 
@@ -178,6 +179,6 @@ pages/cluster.html ──→  th:replace="~{fragments/layout :: layout(...)}"
 
 ## 扩展点
 
-- **新页面**: 在 `pages/` 创建 HTML → `PageController` 添加 `@GetMapping` → `initPage` 添加路由匹配
+- **新页面**: 在 `pages/` 创建 HTML → `PageController` 添加 `@GetMapping` → `initPage` 添加路由匹配 → `fragments/sidebar.html` 添加导航项
 - **新 API**: `KafkaController` 添加端点 → `KafkaClusterManager` 实现逻辑 → `app.js` 调用
 - **新认证协议**: `KafkaAdminService.buildAdminProperties()` 添加配置项
