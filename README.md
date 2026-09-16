@@ -37,11 +37,13 @@
 | Session | Spring Session JDBC |
 | 安全 | Spring Security Crypto（BCrypt 密码加密） |
 | Kafka | Apache Kafka Clients（AdminClient / Consumer / Producer）+ Kafka Streams |
-| 前端 | Bootstrap 5 + Bootstrap Icons + Chart.js + Vanilla JS |
+| 前端 | Bootstrap 5.3 + Bootstrap Icons + Chart.js 4.4 + Vanilla JS |
 | 模板 | Thymeleaf（多页面布局） |
 | 构建 | Maven（含 Docker Compose 支持插件） |
 
 > 说明：`pom.xml` 中还引入了 GraphQL、RestClient/WebClient、MyBatis、Spring Data JDBC 等 Starter 依赖（Spring Initializr 生成时默认添加），当前业务代码未实际使用，保留以便后续扩展；WebSocket Starter 已用于监控图表「实时推送」功能。
+
+> 前端依赖库（Bootstrap CSS/JS、Bootstrap Icons 及图标字体、Chart.js、SockJS、STOMP）已全部下载到 `src/main/resources/static/`，页面通过 `/css/**`、`/js/**` 本地引用，**纯内网无外网环境可正常渲染**。
 
 ## 快速开始
 

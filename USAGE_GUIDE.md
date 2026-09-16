@@ -291,6 +291,27 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 
 ## 更新日志
 
+### v2.2.4 (2026-09-16)
+- ✅ 前端依赖库全部本地化，彻底去除外网 CDN 依赖（适配纯内网部署）：
+  - Bootstrap 5.3.0（CSS + JS Bundle）→ `static/css/bootstrap.min.css`、`static/js/bootstrap.bundle.min.js`
+  - Bootstrap Icons（样式 + woff/woff2 图标字体）→ `static/css/bootstrap-icons.css`、`static/css/fonts/`
+  - Chart.js 4.4.0 → `static/js/chart.umd.min.js`
+  - `layout.html`、`login.html`、`monitor.html` 改用 Thymeleaf `th:href` / `th:src` 本地路径引用
+- ✅ 静态资源路径均落在登录拦截器已放行的 `/css/**`、`/js/**` 下，登录页可正常加载样式
+
+### v2.2.3 (2026-09-16)
+- ✅ 全局界面视觉升级（仅样式层，功能与 DOM 结构不变）：
+  - 引入设计令牌（品牌色/文本层级/阴影层级/圆角），统一全部组件的配色与间距
+  - 页面背景改为柔和径向渐变，新增全局细滚动条
+  - 侧边栏改为深色渐变 + 品牌光效，选中项增加左侧指示条与光晕
+  - 统计卡片新增左侧彩色标识条（按语义色）、悬浮上浮、更大字号数值
+  - 表格表头加渐变底色、行悬浮左侧高亮条；徽章改为胶囊形柔和配色
+  - 按钮统一圆角/阴影/悬浮位移，表单聚焦与开关控件统一品牌色
+  - 空状态图标改为柔和圆形底板，Toast 增加左侧状态色条，加载动画改为品牌色圆环
+  - 下拉菜单、时间范围切换按钮、明细展开区统一新主题
+  - 新增区块入场淡入动画，并支持 `prefers-reduced-motion` 减少动效偏好
+- ✅ 性能监控页统计卡片改用语义色类（`stat-icon success/primary/...`），与其它页面保持一致
+
 ### v2.2.2 (2026-09-16)
 - ✅ 性能监控页移除「消息写入速率趋势」图表（其内容与「读写速率对比」中的"写入"序列重复，统计卡片仍保留消息写入速率）
 - ✅ 性能监控页移除「节点健康度（在线占比）」图表（该指标取自 `broker_node` 表活跃节点比例，参考价值有限）

@@ -31,7 +31,7 @@
         <div class="col-md-12"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-upload me-1"></i>Topic 生产速率（条/分钟）</h6><div style="height:280px"><canvas id="topicMsgRateChart"></canvas></div></div></div></div>
         <div class="col-md-12"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-download me-1"></i>消费者组消费速率（条/分钟）</h6><div style="height:280px"><canvas id="groupMsgRateChart"></canvas></div></div></div></div>
     </div>
-    <script src="/js/sockjs.min.js"></script>
-    <script src="/js/stomp.min.js"></script>
+    <script th:src="@{/js/sockjs.min.js}"></script>
+    <script th:src="@{/js/stomp.min.js}"></script>
 </th:block>
 </html>

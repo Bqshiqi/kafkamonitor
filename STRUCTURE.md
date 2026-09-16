@@ -88,9 +88,16 @@ kafkamonitor/
 │   │       │   │   └── connect.html                  # Connect监控
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
-│   │       ├── static/js/app.js                      # 前端JavaScript
-│   │       ├── static/js/sockjs.min.js               # WebSocket 客户端库（本地，无需 CDN）
-│   │       ├── static/js/stomp.min.js                # STOMP 客户端库（本地，无需 CDN）
+│   │       ├── static/                               # 静态资源（全部本地引入，无外网依赖）
+│   │       │   ├── css/bootstrap.min.css             # Bootstrap 5.3.0 样式
+│   │       │   ├── css/bootstrap-icons.css           # Bootstrap Icons 图标样式
+│   │       │   ├── css/fonts/bootstrap-icons.woff2   # 图标字体（woff2）
+│   │       │   ├── css/fonts/bootstrap-icons.woff    # 图标字体（woff 回退）
+│   │       │   ├── js/app.js                         # 前端主逻辑
+│   │       │   ├── js/bootstrap.bundle.min.js        # Bootstrap JS（含 Popper）
+│   │       │   ├── js/chart.umd.min.js               # Chart.js 4.4.0
+│   │       │   ├── js/sockjs.min.js                  # WebSocket 客户端库
+│   │       │   └── js/stomp.min.js                   # STOMP 客户端库
 │   │       ├── graphql/                              # GraphQL schema（预留，当前为空）
 │   │       └── application.properties                # 应用配置
 │   │
@@ -128,6 +135,7 @@ kafkamonitor/
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
 | `pages/*.html` | 10 个功能页面，通过 `th:replace` 注入到布局模板 |
 | `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、拓扑图 SVG 渲染逻辑 |
+| `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
 ### 数据库迁移脚本
 

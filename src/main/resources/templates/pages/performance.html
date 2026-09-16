@@ -20,12 +20,12 @@
         </div>
     </div>
     <div class="stats-grid" id="perfStats">
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-arrow-up-circle text-success"></i></div><div class="stat-info"><div class="stat-label">消息写入速率</div><div class="stat-value" id="statBytesIn"><span class="text-muted">--</span> 条/分钟</div></div></div>
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-arrow-down-circle text-primary"></i></div><div class="stat-info"><div class="stat-label">消息读取速率</div><div class="stat-value" id="statBytesOut"><span class="text-muted">--</span> 条/分钟</div></div></div>
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-lightning-charge text-warning"></i></div><div class="stat-info"><div class="stat-label">请求速率</div><div class="stat-value" id="statReqRate"><span class="text-muted">--</span> req/s</div></div></div>
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-clock-history text-danger"></i></div><div class="stat-info"><div class="stat-label">平均延迟</div><div class="stat-value" id="statLatency"><span class="text-muted">--</span> ms</div></div></div>
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-exclamation-triangle text-danger"></i></div><div class="stat-info"><div class="stat-label">最大延迟 (P100)</div><div class="stat-value" id="statLatencyMax"><span class="text-muted">--</span> ms</div></div></div>
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-hdd-stack text-warning"></i></div><div class="stat-info"><div class="stat-label">IO 等待率</div><div class="stat-value" id="statIoWait"><span class="text-muted">--</span> %</div></div></div>
+        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-arrow-up-circle"></i></div><div class="stat-info"><div class="stat-label">消息写入速率</div><div class="stat-value" id="statBytesIn"><span class="text-muted">--</span> 条/分钟</div></div></div>
+        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-arrow-down-circle"></i></div><div class="stat-info"><div class="stat-label">消息读取速率</div><div class="stat-value" id="statBytesOut"><span class="text-muted">--</span> 条/分钟</div></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-lightning-charge"></i></div><div class="stat-info"><div class="stat-label">请求速率</div><div class="stat-value" id="statReqRate"><span class="text-muted">--</span> req/s</div></div></div>
+        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-clock-history"></i></div><div class="stat-info"><div class="stat-label">平均延迟</div><div class="stat-value" id="statLatency"><span class="text-muted">--</span> ms</div></div></div>
+        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><div class="stat-label">最大延迟 (P100)</div><div class="stat-value" id="statLatencyMax"><span class="text-muted">--</span> ms</div></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-hdd-stack"></i></div><div class="stat-info"><div class="stat-label">IO 等待率</div><div class="stat-value" id="statIoWait"><span class="text-muted">--</span> %</div></div></div>
     </div>
     <div class="row g-4">
         <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-arrow-left-right me-1"></i>读写速率对比（生产 vs 消费，条/分钟）</h6><div style="height:240px"><canvas id="perfBytesChart"></canvas></div></div></div></div>
