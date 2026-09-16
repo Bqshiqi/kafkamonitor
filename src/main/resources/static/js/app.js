@@ -57,8 +57,6 @@ async function initPage() {
         loadTopics();
     } else if (path.includes('/page/consumers')) {
         loadConsumerGroups();
-    } else if (path.includes('/page/topology')) {
-        loadTopology();
     } else if (path.includes('/page/performance')) {
         loadPerformanceMetrics();
         // 按开关状态启动自动刷新
@@ -78,7 +76,9 @@ async function initPage() {
     } else if (path.includes('/page/connect')) {
         loadConnectors();
     } else if (path.includes('/page/overview')) {
+        // 集群总览已合并拓扑图：上层为全局健康卡片，下层为当前集群拓扑
         loadOverview();
+        loadTopology();
     } else if (path.includes('/page/alerts')) {
         loadAlerts();
     } else if (path.includes('/page/broker-health')) {
@@ -97,7 +97,11 @@ document.addEventListener('DOMContentLoaded', function() {
 // 集群切换时重新加载当前页面数据（兼容新增页面）
 function reloadCurrentPage() {
     var p = window.location.pathname;
-    if (p.includes('/page/overview') && typeof loadOverview === 'function') loadOverview();
+    if (p.includes('/page/overview')) {
+        // 合并页：切换集群时刷新健康卡片高亮 + 当前集群拓扑
+        if (typeof loadOverview === 'function') loadOverview();
+        if (typeof loadTopology === 'function') loadTopology();
+    }
     else if (p.includes('/page/alerts') && typeof loadAlerts === 'function') loadAlerts();
     else if (p.includes('/page/broker-health') && typeof loadBrokerHealth === 'function') loadBrokerHealth();
     else if (p.includes('/page/rebalance') && typeof loadRebalance === 'function') loadRebalance();
@@ -2385,6 +2389,7 @@ async function loadTopology() {
         }
         topologyData = data.data || {};
         var st = topologyData.stats || {};
+        topoSetText('topoClusterName', currentCluster);
         topoSetText('statTopoTopicCount', st.topicCount || 0);
         topoSetText('statTopoGroupCount', st.groupCount || 0);
         topoSetText('statTopoLinkCount', st.linkCount || 0);

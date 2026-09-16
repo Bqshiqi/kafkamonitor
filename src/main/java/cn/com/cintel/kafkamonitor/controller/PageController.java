@@ -46,9 +46,10 @@ public class PageController {
         return "pages/producer";
     }
 
+    /** 拓扑图已合并进「集群总览」，保留旧链接做重定向 */
     @GetMapping("/page/topology")
     public String topologyPage() {
-        return "pages/topology";
+        return "redirect:/page/overview";
     }
 
     @GetMapping("/page/producers")

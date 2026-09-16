@@ -13,11 +13,111 @@
         </div>
     </div>
 
+    <!-- 第一层：全局集群健康卡片 -->
     <div id="overviewCards" class="row g-4"></div>
+
+    <!-- 第二层：当前集群拓扑 -->
+    <div class="section-header" id="topologySection" style="margin-top:30px;">
+        <h2><i class="bi bi-diagram-2 me-2"></i>当前集群拓扑 <span class="text-muted" id="topoClusterName" style="font-size:13px;font-weight:400;"></span></h2>
+        <div class="section-actions">
+            <div class="form-check form-switch d-inline-flex align-items-center me-2">
+                <input class="form-check-input" type="checkbox" id="topoLagOnly" onchange="renderTopology()">
+                <label class="form-check-label ms-1" for="topoLagOnly">仅显示有积压</label>
+            </div>
+            <input type="text" class="form-control form-control-sm" id="topoSearch"
+                   placeholder="搜索 Topic / 消费者组" style="width:220px" oninput="renderTopology()">
+            <button class="btn btn-outline-secondary" onclick="loadTopology()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数量</h6><h3 id="statTopoTopicCount">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon info"><i class="bi bi-people"></i></div><div class="stat-info"><h6>消费者组</h6><h3 id="statTopoGroupCount">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-share"></i></div><div class="stat-info"><h6>订阅关系</h6><h3 id="statTopoLinkCount">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>未消费总量</h6><h3 id="statTopoTotalLag">-</h3></div></div>
+    </div>
+
+    <div class="card topo-card">
+        <div class="card-body">
+            <div class="topo-toolbar">
+                <span class="topo-chip"><i class="bi bi-collection me-1"></i>Topic <b id="topoLeftCount">0</b></span>
+                <i class="bi bi-arrow-right topo-arrow"></i>
+                <span class="topo-chip"><i class="bi bi-people me-1"></i>消费者组 <b id="topoRightCount">0</b></span>
+                <span class="topo-legend">
+                    <span class="topo-legend-item"><i class="topo-dot ok"></i>无积压</span>
+                    <span class="topo-legend-item"><i class="topo-dot warn"></i>Lag ≤ 1K</span>
+                    <span class="topo-legend-item"><i class="topo-dot danger"></i>Lag &gt; 1K</span>
+                </span>
+            </div>
+            <div class="topo-scroll">
+                <div class="topo-canvas" id="topoCanvas">
+                    <div class="empty-state">
+                        <i class="bi bi-diagram-2"></i>
+                        <h5>加载中…</h5>
+                        <p class="text-muted">正在构建 Topic 与消费者组的拓扑关系</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <style>
+        .topo-card { margin-top: 4px; }
+        .topo-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #f0f0f0; }
+        .topo-chip { background: #f3f4f6; color: #374151; border-radius: 20px; padding: 5px 14px; font-size: 13px; }
+        .topo-chip b { color: #667eea; }
+        .topo-arrow { color: #9ca3af; font-size: 13px; }
+        .topo-legend { margin-left: auto; display: flex; gap: 16px; font-size: 12px; color: #6b7280; }
+        .topo-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+        .topo-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+        .topo-dot.ok { background: #10b981; }
+        .topo-dot.warn { background: #f59e0b; }
+        .topo-dot.danger { background: #ef4444; }
+        .topo-scroll { overflow-x: auto; }
+        .topo-canvas { position: relative; display: flex; gap: 56px; min-width: 900px; min-height: 520px; padding: 10px 0 20px; }
+        .topo-canvas > .empty-state { width: 100%; }
+        .topo-svg { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; overflow: visible; }
+        .topo-col { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+        .topo-col-left { flex: 0 0 248px; width: 248px; }
+        .topo-mid { flex: 1 1 auto; min-width: 120px; }
+        .topo-col-right { flex: 0 0 344px; width: 344px; }
+        .topo-node { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); transition: opacity .2s, box-shadow .2s, transform .2s; cursor: default; }
+        .topo-node:hover { box-shadow: 0 6px 20px rgba(0,0,0,0.12); }
+        .topo-node-topic { border-left: 4px solid #667eea; }
+        .topo-node-group { border-left: 4px solid #10b981; }
+        .topo-node-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #1f2937; font-size: 13px; }
+        .topo-node-title .bi { color: #9ca3af; flex-shrink: 0; }
+        .topo-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 168px; }
+        .topo-node-meta { color: #6b7280; font-size: 11.5px; margin-top: 6px; }
+        .topo-node-meta b { color: #374151; }
+        .topo-metrics { margin-top: 8px; border-top: 1px dashed #eef0f3; padding-top: 8px; }
+        .topo-metric { display: flex; justify-content: space-between; font-size: 12px; padding: 2px 0; }
+        .topo-metric span { color: #6b7280; }
+        .topo-metric b { color: #1f2937; font-weight: 600; }
+        .topo-topic-list { margin-top: 8px; border-top: 1px dashed #eef0f3; padding-top: 6px; }
+        .topo-topic-row { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 2px 0; }
+        .topo-topic-row-name { color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 108px; flex: 1 1 auto; }
+        .topo-topic-row-parts { color: #9ca3af; font-family: 'Monaco','Menlo',monospace; flex: 0 0 auto; max-width: 108px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .topo-topic-more { font-size: 11px; color: #9ca3af; padding-top: 3px; }
+        .topo-lag { font-weight: 600; flex: 0 0 auto; }
+        .topo-lag-ok { color: #10b981; }
+        .topo-lag-warn { color: #d97706; }
+        .topo-lag-danger { color: #dc2626; }
+        .topo-edge { fill: none; stroke-width: 1.6; opacity: .5; transition: opacity .2s, stroke-width .2s; }
+        .topo-edge.edge-ok { stroke: #10b981; }
+        .topo-edge.edge-warn { stroke: #f59e0b; }
+        .topo-edge.edge-danger { stroke: #ef4444; }
+        .topo-edge.dim { opacity: .06; }
+        .topo-edge.hl { opacity: 1; stroke-width: 2.8; }
+        .topo-node.dim { opacity: .3; }
+        .topo-node.hl { box-shadow: 0 0 0 2px #667eea, 0 6px 20px rgba(102,126,234,0.25); }
+        .topo-noconsume { display: inline-block; margin-top: 4px; font-size: 11px; color: #9ca3af; }
+    </style>
 
     <script>
       let ovTimer = null;
 
+      // ============ 第一层：全局集群健康卡片 ============
       async function loadOverview() {
         const el = document.getElementById('overviewCards');
         if (!el) return;
@@ -41,13 +141,14 @@
             const cell = function (v, warn, label) {
               return '<div class="col-4"><div class="report-stat-value ' + (warn ? 'lag-warning' : '') + '">' + v + '</div><div class="report-stat-label">' + label + '</div></div>';
             };
+            const name = escapeHtml(c.clusterName);
             return '' +
               '<div class="col-lg-4 col-md-6">' +
-                '<div class="card h-100" style="' + cardStyle + '">' +
+                '<div class="card h-100 ov-cluster-card" data-cluster="' + name + '" style="' + cardStyle + '">' +
                   '<div class="card-body">' +
                     '<div class="d-flex justify-content-between align-items-center mb-3">' +
-                      '<h5 class="mb-0"><i class="bi bi-hdd-network me-2" style="color:var(--brand-1)"></i>' + escapeHtml(c.clusterName) +
-                        (isCurrent ? ' <span class="badge badge-primary ms-1">当前</span>' : '') + '</h5>' +
+                      '<h5 class="mb-0"><i class="bi bi-hdd-network me-2" style="color:var(--brand-1)"></i>' + name +
+                        '<span class="badge badge-primary ms-1 ov-current-badge" style="' + (isCurrent ? '' : 'display:none;') + '">当前</span></h5>' +
                       '<span class="badge badge-' + statusColor + '">' + badge + '</span>' +
                     '</div>' +
                     '<div class="row text-center g-2">' +
@@ -59,8 +160,9 @@
                       cell(c.activeAlerts || 0, (c.activeAlerts || 0) > 0, '活跃告警') +
                     '</div>' +
                     '<div class="d-flex gap-2 mt-3">' +
-                      '<button class="btn btn-outline-primary btn-sm flex-fill" onclick="gotoCluster(\'' + escapeHtml(c.clusterName) + '\',\'/page/broker-health\')"><i class="bi bi-hdd-stack me-1"></i>Broker健康</button>' +
-                      '<button class="btn btn-outline-secondary btn-sm flex-fill" onclick="gotoCluster(\'' + escapeHtml(c.clusterName) + '\',\'/page/alerts\')"><i class="bi bi-bell me-1"></i>告警</button>' +
+                      '<button class="btn btn-outline-primary btn-sm flex-fill" onclick="gotoClusterTopology(\'' + name + '\')" title="查看该集群拓扑"><i class="bi bi-diagram-2 me-1"></i>拓扑</button>' +
+                      '<button class="btn btn-outline-secondary btn-sm flex-fill" onclick="gotoCluster(\'' + name + '\',\'/page/broker-health\')" title="Broker / 分区级健康"><i class="bi bi-hdd-stack me-1"></i>健康</button>' +
+                      '<button class="btn btn-outline-secondary btn-sm flex-fill" onclick="gotoCluster(\'' + name + '\',\'/page/alerts\')" title="告警中心"><i class="bi bi-bell me-1"></i>告警</button>' +
                     '</div>' +
                   '</div>' +
                 '</div>' +
@@ -69,6 +171,30 @@
         } catch (e) {
           el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>请求失败</h5><p>' + e.message + '</p></div></div>';
         }
+      }
+
+      /** 仅切换卡片高亮，避免重新请求 */
+      function highlightOverviewCard() {
+        document.querySelectorAll('#overviewCards .ov-cluster-card').forEach(function (card) {
+          const on = card.getAttribute('data-cluster') === currentCluster;
+          card.style.borderColor = on ? 'var(--brand-1)' : '';
+          card.style.boxShadow = on ? '0 0 0 3px var(--brand-soft),var(--card-shadow-hover)' : '';
+          const badge = card.querySelector('.ov-current-badge');
+          if (badge) badge.style.display = on ? '' : 'none';
+        });
+      }
+
+      /** 跳到指定集群：同步侧边栏选择器 + 定位拓扑区 + 加载拓扑 */
+      function gotoClusterTopology(name) {
+        const sel = document.getElementById('clusterSelect');
+        if (sel && Array.from(sel.options).some(function (o) { return o.value === name; })) {
+          sel.value = name;
+        }
+        currentCluster = name;
+        highlightOverviewCard();
+        const sec = document.getElementById('topologySection');
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (typeof loadTopology === 'function') loadTopology();
       }
 
       function gotoCluster(name, url) {

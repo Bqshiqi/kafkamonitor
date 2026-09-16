@@ -78,7 +78,6 @@ kafkamonitor/
 │   │       │   │   ├── cluster.html                  # 集群节点
 │   │       │   │   ├── topics.html                   # Topic管理
 │   │       │   │   ├── consumers.html                # 消费者组
-│   │       │   │   ├── topology.html                 # 拓扑图（Topic↔消费者组）
 │   │       │   │   ├── producers.html                # 生产者监控
 │   │       │   │   ├── performance.html              # 性能监控
 │   │       │   │   ├── messages.html                 # 消息浏览
