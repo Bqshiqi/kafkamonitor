@@ -278,7 +278,8 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ### v2.1.7 (2026-09-16)
 - ✅ 性能监控 4 张图改为**历史趋势图**：后端每 30 秒采集 `perf_bytes_in/out`、`perf_latency_avg/max`、`perf_io_ratio`、`perf_io_wait_ratio`、`perf_conn_count/rate` 落库 `metrics_snapshot`，前端一次请求取回并共用统一时间轴（原先仅靠浏览器内存累积，最多 20 点，刚打开页面只有 1 个孤点）
 - ✅ 「连接与IO效率」由单位混用的柱状图改为**双 Y 轴趋势图**：左轴 IO 使用率/等待率（百分比），右轴连接数/创建速率
-- ✅ 修正 IO 使用率/等待率的单位：Kafka `io-ratio`/`io-wait-ratio` 为 0~1 比例值，此前直接标注为 `%`（0.7 显示成 0.7%），现统一 ×100 展示
+- ✅ 修正 IO 使用率/等待率的单位：Kafka `io-ratio`/`io-wait-ratio` 为 0~1 比例值，此前直接标注为 `%`（0.7 显示成 0.7%），现统一 ×100 展示；该比例偶尔会略大于 1（Kafka 内部统计窗口差异），展示时按 100% 截断
+- ✅ 修复 4 张趋势图「有时间轴但无折线」的问题：multi 接口返回的 `series[类型]` 是数据集数组 `[{label,values}]` 而非值数组，此前直接按数值换算导致所有点为 `NaN`；新增 `perfTrendValues()` 统一取出值数组
 - ✅ 新增「自动刷新」开关（默认开启，20 秒一次），关闭后仅手动刷新
 - ✅ 图表关闭动画、去掉数据点、x 轴刻度限 10 个，渲染更流畅；历史采样点不足时用实时值兜底显示单点
 

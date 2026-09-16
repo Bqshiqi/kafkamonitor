@@ -1880,8 +1880,8 @@ async function loadPerformanceMetrics() {
         var latencyMax = perf.requestLatencyMax || 0;
         var ioWaitRatio = perf.ioWaitRatio || 0;
 
-        // 更新统计卡片（io-ratio / io-wait-ratio 为 0~1 的比例值，展示时换算为百分比）
-        var ioWaitPct = ioWaitRatio * 100;
+        // 更新统计卡片（io-ratio / io-wait-ratio 为 0~1 的比例值，展示时换算为百分比并截断到 100%）
+        var ioWaitPct = perfRatioToPercent(ioWaitRatio);
         updateStatCard('statBytesIn', formatBytes(bytesInRate), 'text-success');
         updateStatCard('statBytesOut', formatBytes(bytesOutRate), 'text-primary');
         updateStatCard('statReqRate', formatNumber(Math.round(reqRate)), 'text-warning');
@@ -1944,6 +1944,7 @@ function renderPerfTrendCharts(trend) {
     var series = (trend && trend.series) || {};
 
     // 后端暂无历史采样点（应用刚启动）时用实时值构造单点，避免图表空白
+    // 此处构造的是「值数组」，perfTrendValues() 会同时兼容两种形态
     if (axis.length === 0 && perfLiveSnapshot) {
         var p = perfLiveSnapshot;
         axis = [new Date().toLocaleTimeString('zh-CN', { hour12: false })];
@@ -1959,10 +1960,10 @@ function renderPerfTrendCharts(trend) {
         };
     }
 
-    var bytesIn = perfToKb(series.perf_bytes_in);
-    var bytesOut = perfToKb(series.perf_bytes_out);
-    var ioRatioPct = perfToPercent(series.perf_io_ratio);
-    var ioWaitPct = perfToPercent(series.perf_io_wait_ratio);
+    var bytesIn = perfToKb(perfTrendValues(series, 'perf_bytes_in'));
+    var bytesOut = perfToKb(perfTrendValues(series, 'perf_bytes_out'));
+    var ioRatioPct = perfToPercent(perfTrendValues(series, 'perf_io_ratio'));
+    var ioWaitPct = perfToPercent(perfTrendValues(series, 'perf_io_wait_ratio'));
 
     // 1. 消息吞吐量（写入速率，KB/s）
     renderTrendLineChart('perfMsgRateChart', '吞吐量 (KB/s)', axis, [
@@ -1977,13 +1978,26 @@ function renderPerfTrendCharts(trend) {
 
     // 3. 请求延迟分布（平均 / 最大，ms）
     renderTrendLineChart('perfLatencyChart', '延迟 (ms)', axis, [
-        { label: '平均延迟', data: series.perf_latency_avg || [], color: '#ef4444' },
-        { label: '最大延迟', data: series.perf_latency_max || [], color: '#f59e0b' }
+        { label: '平均延迟', data: perfTrendValues(series, 'perf_latency_avg'), color: '#ef4444' },
+        { label: '最大延迟', data: perfTrendValues(series, 'perf_latency_max'), color: '#f59e0b' }
     ]);
 
     // 4. 连接与 IO 效率（双 Y 轴：左=百分比，右=连接数/速率）
     renderPerfEfficiencyChart(axis, ioRatioPct, ioWaitPct,
-        series.perf_conn_count || [], series.perf_conn_rate || []);
+        perfTrendValues(series, 'perf_conn_count'),
+        perfTrendValues(series, 'perf_conn_rate'));
+}
+
+/**
+ * 取出某指标的值数组。
+ * 后端 multi 接口返回的是「数据集数组」（单指标单序列，metricKey=cluster），
+ * 形如 [{label:'cluster', values:[...]}]；同时兼容直接传入值数组的调用方。
+ */
+function perfTrendValues(series, type) {
+    var ds = series ? series[type] : null;
+    if (!Array.isArray(ds) || ds.length === 0) return [];
+    if (ds[0] && typeof ds[0] === 'object' && Array.isArray(ds[0].values)) return ds[0].values;
+    return ds;
 }
 
 // B/s -> KB/s
@@ -1993,11 +2007,14 @@ function perfToKb(values) {
     });
 }
 
-// 0~1 比例 -> 百分比
+// 0~1 比例 -> 百分比（Kafka 的 io-ratio/io-wait-ratio 偶尔会略大于 1，展示时按 100% 截断）
+function perfRatioToPercent(v) {
+    if (v === null || v === undefined) return null;
+    return Math.min(100, Math.round(v * 100 * 100) / 100);
+}
+
 function perfToPercent(values) {
-    return (values || []).map(function (v) {
-        return (v === null || v === undefined) ? null : Math.round(v * 100 * 100) / 100;
-    });
+    return (values || []).map(function (v) { return perfRatioToPercent(v); });
 }
 
 // 加载时序图表（Lag 积压趋势 + 节点健康度）
