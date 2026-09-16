@@ -389,6 +389,47 @@ public class KafkaController {
         return response;
     }
 
+    // ==================== Topic 生产者监控 ====================
+
+    /**
+     * Topic 生产者监控概览（各 Topic 消息总量与生产速率）
+     * @param minutes 速率统计窗口（分钟，默认 60，最大 1440）
+     */
+    @GetMapping("/{clusterName}/producers")
+    public Map<String, Object> getProducerOverview(
+            @PathVariable String clusterName,
+            @RequestParam(defaultValue = "60") int minutes) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getProducerOverview(clusterName, minutes);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 指定 Topic 的活跃生产者（幂等 / 事务生产者才会持有 producerId）
+     */
+    @GetMapping("/{clusterName}/producers/{topic}")
+    public Map<String, Object> getTopicProducers(
+            @PathVariable String clusterName,
+            @PathVariable String topic) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getTopicProducers(clusterName, topic);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
     /**
      * 获取集群监控概览（节点状态分布、Topic/消费者组统计）
      */

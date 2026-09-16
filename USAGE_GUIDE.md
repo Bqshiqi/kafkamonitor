@@ -18,7 +18,7 @@
 
 ## 页面导航
 
-侧边栏分为三个分组，共 9 个功能页面：
+侧边栏分为三个分组，共 10 个功能页面：
 
 | 分组 | 页面 | 路径 |
 |------|------|------|
@@ -26,6 +26,7 @@
 | 监控 | Topic管理 | `/page/topics` |
 | 监控 | 消费者组 | `/page/consumers` |
 | 监控 | 拓扑图 | `/page/topology` |
+| 监控 | 生产者监控 | `/page/producers` |
 | 监控 | 性能监控 | `/page/performance` |
 | 消息 | 消息浏览 | `/page/messages` |
 | 消息 | 消息生产 | `/page/producer` |
@@ -108,7 +109,24 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 数据来源：`GET /api/kafka/{cluster}/topology`，后端聚合 `listTopics` + `getConsumerGroupDetail`。
 
-### 5. 性能监控 ✨
+### 5. 生产者监控
+
+按 Topic 监控消息生产情况（对**任意生产者**都有效，无需开启幂等）。
+
+- **统计卡片**：Topic 数量 / 活跃 Topic（最新速率 > 0）/ 总生产速率（条/分钟）/ 消息总量
+- **生产速率排行（Top 10）**：横向柱状图，颜色分级（> 1000 条/分钟 红 / 有生产 绿 / 空闲 灰）
+- **生产速率趋势**：折线图，展示活跃度最高的 12 个 Topic 的速率曲线（与其它页面共用统一时间轴）
+- **明细表格**：Topic、分区数、消息总量、最新速率、平均速率、窗口内新增、最后活跃时间、状态（生产中 / 空闲）
+- **活跃生产者**：点击行内「生产者」按钮查看明细
+  - 分区、Producer ID、Epoch、Last Sequence、最后写入时间、Coordinator Epoch、事务起始位点（事务进行中会标红）
+  - 一个分区可能存在多个活跃生产者（例如发生过 leader 切换）
+  - ⚠️ **仅「幂等 / 事务」生产者会持有 producerId**。Kafka 3.0+ 客户端默认开启幂等（`enable.idempotence=true`）；若生产者显式关闭幂等，则不会出现在该列表中——此时请以「生产速率」判断是否有数据写入
+- **时间范围切换**（1/6/24 小时）与**自动刷新**（20 秒，默认开启）；表格支持 Topic 关键字搜索
+
+> **速率统计口径**：由后端每 60 秒采集各 Topic 的 log end offset 差值计算（条/分钟），不依赖生产者上报任何指标。
+> **局限说明**：生产者客户端的细粒度指标（record-send-rate、压缩率、发送重试次数等）属于生产者应用自身的 JMX 指标，需在生产者侧开启 JMX 才能采集，本系统不涉及。
+
+### 6. 性能监控 ✨
 
 实时监控 Kafka 集群性能指标。
 
@@ -132,7 +150,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 数据来源：统计卡片读取 AdminClient 内置 metrics（实时值）；4 张趋势图读取 `metrics_snapshot` 表（后端每 30 秒采集一次，保留最近 24 小时），无需额外 JMX 配置。应用刚启动、历史采样点不足 1 个时，图表会用实时值兜底显示单点，约 1 分钟后自动累积成趋势线。
 
-### 6. 消息浏览
+### 7. 消息浏览
 
 消费并查看 Kafka 消息。
 
@@ -141,7 +159,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - 表格展示：Partition / Offset / Key / Value / Timestamp / Headers
 - **导出消息**：点击「导出消息」下拉菜单，可基于当前所选 Topic 与最大消息数，将消息导出为 CSV 或 JSON
 
-### 7. 消息生产
+### 8. 消息生产
 
 向 Kafka 发送消息。
 
@@ -152,7 +170,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **发送单条**：成功后显示 Partition/Offset，清空内容区
 - **批量发送 100 条**：显示汇总（成功 X 条，失败 Y 条）
 
-### 8. 监控图表
+### 9. 监控图表
 
 可视化监控大盘。
 
@@ -166,7 +184,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 性能说明：时序数据后端缓存 30 秒（指标本身每分钟才采集一次，刷新/切换时间范围几乎瞬时）；序列超过 12 个时仅显示活跃度（峰值）最高的 12 个，时间点超过 360 个时按分钟桶降采样（取桶内最大值以保留峰值），因此 `24h` 视图下图表会显示「已按 N 分钟聚合」提示。
 
-### 9. 集群配置
+### 10. 集群配置
 
 管理 Kafka 集群连接配置。
 
@@ -175,7 +193,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **编辑/启停/删除**：操作列按钮
 - 侧边栏下拉框自动同步启用的集群
 
-### 10. Connect监控 ✨
+### 11. Connect监控 ✨
 
 管理 Kafka Connect 连接器（Connector）。**一个 Kafka 集群可关联多个 Connect 实例**。
 
@@ -274,6 +292,14 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.2.0 (2026-09-16)
+- ✅ 新增「生产者监控」页面（`/page/producers`）：按 Topic 展示消息总量与生产速率（条/分钟），含统计卡片、速率排行 Top 10、速率趋势 Top 12、明细表格
+- ✅ 新增接口 `GET /api/kafka/{name}/producers`（概览）与 `GET /api/kafka/{name}/producers/{topic}`（活跃生产者）
+- ✅ 活跃生产者详情基于 `AdminClient.describeProducers`：展示 producerId / epoch / lastSequence / 最后写入时间 / Coordinator Epoch / 事务起始位点（仅幂等与事务生产者会上报）
+- ✅ 适配 Kafka 4.x 的 `DescribeProducersResult.PartitionProducerState#activeProducers()`（单分区可返回多个活跃生产者，如 leader 切换后）
+- ✅ 折线图图例统一去除指标键前缀（`topic-xxx` → `xxx`），监控图表页同步受益
+- ✅ 生产者监控支持时间范围切换（1/6/24 小时）、Topic 搜索与自动刷新（20 秒）
 
 ### v2.1.7 (2026-09-16)
 - ✅ 性能监控 4 张图改为**历史趋势图**：后端每 30 秒采集 `perf_bytes_in/out`、`perf_latency_avg/max`、`perf_io_ratio`、`perf_io_wait_ratio`、`perf_conn_count/rate` 落库 `metrics_snapshot`，前端一次请求取回并共用统一时间轴（原先仅靠浏览器内存累积，最多 20 点，刚打开页面只有 1 个孤点）

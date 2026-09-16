@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='生产者监控', activePage='producers', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-send-check me-2"></i>Topic 生产者监控</h2>
+        <div class="section-actions d-flex align-items-center gap-2">
+            <select id="producerTimeRange" class="form-select form-select-sm" style="width:auto;" onchange="onProducerTimeRangeChange()">
+                <option value="1">近 1 小时</option>
+                <option value="6">近 6 小时</option>
+                <option value="24">近 24 小时</option>
+            </select>
+            <div class="form-check form-switch d-inline-flex align-items-center mb-0">
+                <input class="form-check-input" type="checkbox" id="producerAutoRefresh" checked onchange="toggleProducerAutoRefresh(this.checked)">
+                <label class="form-check-label ms-1" for="producerAutoRefresh">自动刷新</label>
+            </div>
+            <button class="btn btn-outline-secondary" onclick="loadProducers()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数量</h6><h3 id="statProducerTopicCount">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-broadcast"></i></div><div class="stat-info"><h6>活跃 Topic</h6><h3 id="statProducerActiveCount">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon info"><i class="bi bi-upload"></i></div><div class="stat-info"><h6>总生产速率（条/分钟）</h6><h3 id="statProducerTotalRate">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-database"></i></div><div class="stat-info"><h6>消息总量</h6><h3 id="statProducerTotalMessages">-</h3></div></div>
+    </div>
+
+    <div class="row g-4 mb-4">
+        <div class="col-md-5"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-bar-chart me-1"></i>生产速率排行（Top 10）</h6><div style="height:300px"><canvas id="producerRankChart"></canvas></div></div></div></div>
+        <div class="col-md-7"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-graph-up me-1"></i>生产速率趋势（条/分钟）<span class="text-muted" style="font-size:11px;font-weight:400;">（活跃度 Top 12）</span></h6><div style="height:300px"><canvas id="producerRateChart"></canvas></div></div></div></div>
+    </div>
+
+    <div class="table-container">
+        <div class="d-flex align-items-center justify-content-between px-3 py-2 border-bottom">
+            <span class="text-muted" style="font-size:12px;">
+                <i class="bi bi-info-circle me-1"></i>速率基于 log end offset 差值统计（每 60 秒采集一次）；
+                点击「生产者」查看该 Topic 的活跃生产者（仅幂等/事务生产者会持有 producerId）
+            </span>
+            <input type="text" class="form-control form-control-sm" id="producerSearch"
+                   placeholder="搜索 Topic" style="width:200px" oninput="renderProducersTable()">
+        </div>
+        <table class="table" id="producersTable">
+            <thead><tr>
+                <th><i class="bi bi-tag me-1"></i>Topic</th>
+                <th><i class="bi bi-distribute-vertical me-1"></i>分区数</th>
+                <th><i class="bi bi-database me-1"></i>消息总量</th>
+                <th><i class="bi bi-speedometer2 me-1"></i>最新速率</th>
+                <th><i class="bi bi-bar-chart-line me-1"></i>平均速率</th>
+                <th><i class="bi bi-plus-circle me-1"></i>窗口内新增</th>
+                <th><i class="bi bi-clock-history me-1"></i>最后活跃</th>
+                <th><i class="bi bi-circle-fill me-1"></i>状态</th>
+                <th><i class="bi bi-gear me-1"></i>操作</th>
+            </tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</th:block>
+</html>

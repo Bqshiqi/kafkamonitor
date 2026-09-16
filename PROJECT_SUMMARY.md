@@ -27,6 +27,14 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 消费者组节点展示：消费的分区、总偏移量、消费的偏移量、未消费的偏移量（Lag）
 - 连线按 Lag 分级着色（绿/黄/红），悬浮高亮关联链路，支持搜索与「仅显示有积压」
 
+### 生产者监控
+- 按 Topic 统计消息总量与生产速率（条/分钟，基于 log end offset 差值，每 60 秒采集）
+- 统计卡片：Topic 数量 / 活跃 Topic / 总生产速率 / 消息总量
+- 图表：生产速率排行 Top 10（横向柱状图）、生产速率趋势 Top 12（折线图，统一时间轴）
+- 明细表格：分区数、消息总量、最新速率、平均速率、窗口内新增、最后活跃时间、生产中/空闲状态
+- 活跃生产者详情（`adminClient.describeProducers`）：producerId、epoch、lastSequence、最后写入时间、Coordinator Epoch、事务起始位点（仅幂等/事务生产者会上报）
+- 支持时间范围切换（1/6/24 小时）、Topic 搜索、自动刷新（20 秒）
+
 ### 性能监控
 - **统计卡片（6个）**：消息写入/读取速率 (KB/s)、请求速率 (req/s)、平均延迟 (ms)、最大延迟 P100 (ms)、IO 等待率 (%)
 - **实时图表（4个）**：消息吞吐量折线图、读写速率对比、请求延迟分布（平均+最大）、连接与IO效率柱状图
@@ -74,7 +82,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ### 界面交互
 - **侧边栏可折叠**：折叠后仅显示图标，鼠标悬停显示名称
 - 多集群下拉切换
-- **多页面架构**：Thymeleaf 布局 + 片段，9 个独立页面
+- **多页面架构**：Thymeleaf 布局 + 片段，10 个独立页面
 
 ## 技术架构
 
@@ -93,7 +101,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ```
 fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
     ├── fragments/sidebar.html (Thymeleaf 片段, activePage 高亮)
-    └── pages/*.html (9个页面, th:replace 注入内容)
+    └── pages/*.html (10个页面, th:replace 注入内容)
 ```
 
 ## API 设计
@@ -111,6 +119,8 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 - `/api/kafka/{name}/monitor/performance` — 实时性能指标
 - `/api/kafka/{name}/monitor/timeseries` — 时序指标查询
 - `/api/kafka/{name}/topology` — Topic/消费者组拓扑数据（分区、总/已消费/未消费偏移量）
+- `/api/kafka/{name}/producers` — 生产者监控概览（各 Topic 消息总量与生产速率）
+- `/api/kafka/{name}/producers/{t}` — 指定 Topic 的活跃生产者（幂等/事务）
 - `/api/kafka/{name}/export?type=consumer-groups|topics|messages&format=csv|json` — 数据导出
 - `STOMP /ws-monitor` + 订阅 `/topic/monitor/{clusterName}` — 监控数据实时推送（每 15s）
 - `/api/connect/{connectName}/connectors` — Kafka Connect 连接器管理（CRUD + pause/resume/restart）

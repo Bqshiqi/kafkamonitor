@@ -9,16 +9,17 @@
 2. **Topic管理** — 查看/创建/删除Topic，查看分区详情和配置信息，支持修改（增加）分区数
 3. **消费者组管理** — 查看消费者组，展开行内详情（成员列表 + Offsets合并表格），查看消费统计
 4. **拓扑图** — Topic ↔ 消费者组 关系拓扑，直观展示每个消费者组消费的分区、总偏移量、已消费偏移量与未消费偏移量（Lag），支持关键字搜索、仅显示有积压、悬浮高亮关联链路
-5. **性能监控** — 消息写入/读取速率、请求吞吐量、平均/最大延迟、IO效率（6 个实时统计卡片）；4 张历史趋势图（消息吞吐量、读写速率对比、请求延迟、连接与 IO 效率双轴图）与 2 张时序图（消费者组 Lag 积压趋势、节点健康度）共用统一时间轴，支持时间范围切换（1/6/12/24 小时）与自动刷新（20 秒）
+5. **生产者监控** — 按 Topic 统计消息总量与**生产速率（条/分钟）**：速率排行 Top 10、速率趋势（活跃度 Top 12）、明细表格（最新/平均速率、窗口内新增、最后活跃时间、生产中/空闲），并可查看 Topic 的**活跃生产者**（producerId / epoch / lastSequence / 最后写入时间 / 事务起始位点，仅幂等与事务生产者会上报）；支持时间范围切换与自动刷新
+6. **性能监控** — 消息写入/读取速率、请求吞吐量、平均/最大延迟、IO效率（6 个实时统计卡片）；4 张历史趋势图（消息吞吐量、读写速率对比、请求延迟、连接与 IO 效率双轴图）与 2 张时序图（消费者组 Lag 积压趋势、节点健康度）共用统一时间轴，支持时间范围切换（1/6/12/24 小时）与自动刷新（20 秒）
 
 ### 消息
-6. **消息浏览** — 按Topic消费消息，表格展示 Partition/Offset/Key/Value/Timestamp/Headers
-7. **消息生产** — 发送单条/批量100条消息，支持压缩和确认模式配置
+7. **消息浏览** — 按Topic消费消息，表格展示 Partition/Offset/Key/Value/Timestamp/Headers
+8. **消息生产** — 发送单条/批量100条消息，支持压缩和确认模式配置
 
 ### 工具
-8. **监控图表** — 节点状态分布饼图、Topic分区排行柱状图、消费者组Lag积压量、Topic生产速率与消费者组消费速率时序折线；支持 **WebSocket 实时推送**（打开「实时推送」开关自动刷新）、**历史趋势回看**（1h/6h/24h 时间范围切换）
-9. **集群配置** — 可视化添加/编辑/启用/禁用集群，支持 PLAINTEXT/SSL/SASL/Kerberos
-10. **Connect监控** — Kafka Connect 连接器管理，支持一个集群关联多个 Connect 实例，查看/创建/删除/暂停/恢复/重启 Connector 与 Task
+9. **监控图表** — 节点状态分布饼图、Topic分区排行柱状图、消费者组Lag积压量、Topic生产速率与消费者组消费速率时序折线；支持 **WebSocket 实时推送**（打开「实时推送」开关自动刷新）、**历史趋势回看**（1h/6h/24h 时间范围切换）
+10. **集群配置** — 可视化添加/编辑/启用/禁用集群，支持 PLAINTEXT/SSL/SASL/Kerberos
+11. **Connect监控** — Kafka Connect 连接器管理，支持一个集群关联多个 Connect 实例，查看/创建/删除/暂停/恢复/重启 Connector 与 Task
 
 **数据导出**：消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（各页「导出」下拉菜单）
 
@@ -68,6 +69,7 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/topics` | Topic管理 |
 | `/page/consumers` | 消费者组 |
 | `/page/topology` | 拓扑图 |
+| `/page/producers` | 生产者监控 |
 | `/page/performance` | 性能监控 |
 | `/page/messages` | 消息浏览 |
 | `/page/producer` | 消息生产 |
@@ -88,6 +90,7 @@ templates/
 │   ├── topics.html      ← Topic管理
 │   ├── consumers.html   ← 消费者组
 │   ├── topology.html    ← 拓扑图
+│   ├── producers.html   ← 生产者监控
 │   ├── performance.html ← 性能监控
 │   ├── messages.html    ← 消息浏览
 │   ├── producer.html    ← 消息生产
@@ -163,6 +166,8 @@ templates/
 | GET | `/api/kafka/{name}/monitor/timeseries/multi` | 多指标时序（共用统一时间轴） |
 | GET | `/api/kafka/{name}/monitor/performance` | 性能指标（实时） |
 | GET | `/api/kafka/{name}/topology` | Topic/消费者组拓扑数据（分区、总/已消费/未消费偏移量） |
+| GET | `/api/kafka/{name}/producers` | 生产者监控概览（各 Topic 消息总量与生产速率） |
+| GET | `/api/kafka/{name}/producers/{t}` | 指定 Topic 的活跃生产者（幂等/事务） |
 
 ### Connect（Kafka Connect）
 一个 Kafka 集群可关联多个 Connect 实例，通过 `clusterName + connectName` 组合定位（同一 Kafka 集群下允许 connectName 重名，跨集群独立）。

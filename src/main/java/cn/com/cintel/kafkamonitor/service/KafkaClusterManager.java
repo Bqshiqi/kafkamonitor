@@ -1260,6 +1260,173 @@ public class KafkaClusterManager {
         return result;
     }
 
+    // ==================== Topic 生产者监控 ====================
+
+    /**
+     * Topic 生产者监控概览：各 Topic 的消息总量与生产速率（条/分钟）
+     * <p>
+     * 速率来源于 metrics_snapshot 的 topic_msg_rate（每 60 秒采集一次，基于 log end offset 差值），
+     * 因此对任意生产者（无论是否开启幂等）都有效。
+     */
+    public Map<String, Object> getProducerOverview(String clusterName, int minutes) {
+        int window = Math.max(5, Math.min(minutes, 1440));
+        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime start = end.minusMinutes(window);
+
+        // 1. 各 Topic 的生产速率采样
+        Map<String, List<MetricsSnapshot>> rateByTopic = new LinkedHashMap<>();
+        List<MetricsSnapshot> snapshots = metricsSnapshotRepository
+                .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
+                        clusterName, "topic_msg_rate", start, end);
+        for (MetricsSnapshot s : snapshots) {
+            rateByTopic.computeIfAbsent(s.getMetricKey(), k -> new ArrayList<>()).add(s);
+        }
+
+        // 2. 汇总每个 Topic 的总消息量与速率指标
+        List<Map<String, Object>> topics = new ArrayList<>();
+        long totalMessages = 0;
+        int activeCount = 0;
+        double totalRate = 0;
+
+        try {
+            for (TopicInfo t : listTopics(clusterName, false)) {
+                List<MetricsSnapshot> rates = rateByTopic.getOrDefault("topic-" + t.getName(),
+                        Collections.emptyList());
+
+                double latestRate = 0;
+                double sumRate = 0;
+                String lastActiveAt = null;
+                for (MetricsSnapshot m : rates) {
+                    double v = m.getMetricValue() == null ? 0 : m.getMetricValue();
+                    latestRate = v;   // 已按时间升序，最后一次即最新速率
+                    sumRate += v;
+                    if (v > 0) {
+                        lastActiveAt = formatMetricTime(m.getRecordedAt());
+                    }
+                }
+
+                long topicMessages = 0;
+                int partitionCount = 0;
+                if (t.getPartitions() != null) {
+                    partitionCount = t.getPartitions().size();
+                    for (TopicInfo.PartitionInfo p : t.getPartitions()) {
+                        topicMessages += p.getLatestOffset();
+                    }
+                }
+
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("name", t.getName());
+                row.put("internal", t.isInternal());
+                row.put("partitionCount", partitionCount);
+                row.put("totalMessages", topicMessages);
+                row.put("latestRate", round2(latestRate));
+                row.put("avgRate", rates.isEmpty() ? 0.0 : round2(sumRate / rates.size()));
+                row.put("recentAdded", Math.round(sumRate));  // 窗口内累计新增（各分钟速率之和，近似值）
+                row.put("lastActiveAt", lastActiveAt);
+                row.put("active", latestRate > 0);
+                topics.add(row);
+
+                totalMessages += topicMessages;
+                totalRate += latestRate;
+                if (latestRate > 0) {
+                    activeCount++;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("生产者监控获取 Topic 失败: {}", e.getMessage());
+        }
+
+        // 按最新速率倒序（活跃的排在前面）
+        topics.sort((a, b) -> Double.compare((Double) b.get("latestRate"), (Double) a.get("latestRate")));
+
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("topicCount", topics.size());
+        stats.put("activeTopicCount", activeCount);
+        stats.put("totalRate", round2(totalRate));
+        stats.put("totalMessages", totalMessages);
+        stats.put("windowMinutes", window);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("topics", topics);
+        result.put("stats", stats);
+        return result;
+    }
+
+    /**
+     * 获取指定 Topic 的活跃生产者状态（AdminClient.describeProducers）
+     * <p>
+     * 注意：生产者 ID 由 broker 为「幂等 / 事务」生产者分配，未开启幂等的生产者不会上报，
+     * 因此结果可能为空。
+     */
+    public Map<String, Object> getTopicProducers(String clusterName, String topic) {
+        List<Map<String, Object>> producers = new ArrayList<>();
+        int partitionCount = 0;
+        String message = null;
+
+        try {
+            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            TopicInfo detail = getTopicDetail(clusterName, topic);
+
+            List<TopicPartition> partitions = new ArrayList<>();
+            if (detail != null && detail.getPartitions() != null) {
+                partitionCount = detail.getPartitions().size();
+                for (TopicInfo.PartitionInfo p : detail.getPartitions()) {
+                    partitions.add(new TopicPartition(topic, p.getPartition()));
+                }
+            }
+
+            if (!partitions.isEmpty()) {
+                // 单次请求按分区分发，逐分区取结果以容忍个别分区失败
+                DescribeProducersResult describe = adminClient.describeProducers(partitions);
+                for (TopicPartition tp : partitions) {
+                    try {
+                        DescribeProducersResult.PartitionProducerState state =
+                                describe.partitionResult(tp).get(10, TimeUnit.SECONDS);
+                        if (state == null || state.activeProducers() == null) {
+                            continue;
+                        }
+                        // 一个分区可能存在多个活跃生产者（如发生过 leader 切换）
+                        for (ProducerState st : state.activeProducers()) {
+                            Map<String, Object> row = new LinkedHashMap<>();
+                            row.put("partition", tp.partition());
+                            row.put("producerId", st.producerId());
+                            row.put("producerEpoch", st.producerEpoch());
+                            row.put("lastSequence", st.lastSequence());
+                            row.put("lastTimestamp", st.lastTimestamp());
+                            row.put("coordinatorEpoch", st.coordinatorEpoch().isPresent()
+                                    ? (Object) st.coordinatorEpoch().getAsInt() : null);
+                            row.put("currentTxnStartOffset", st.currentTransactionStartOffset().isPresent()
+                                    ? (Object) st.currentTransactionStartOffset().getAsLong() : null);
+                            producers.add(row);
+                        }
+                    } catch (Exception ignored) {
+                        // 该分区暂无生产者状态或查询失败，跳过
+                    }
+                }
+            }
+
+            producers.sort(Comparator.comparingLong(m -> ((Number) m.get("partition")).longValue()));
+            if (producers.isEmpty()) {
+                message = "未检测到活跃生产者。仅「幂等 / 事务」生产者会持有 producerId（Kafka 3.0+ 客户端默认开启幂等），"
+                        + "普通非幂等生产者不会上报，此时可参考上方「生产速率」判断是否有写入。";
+            }
+        } catch (Exception e) {
+            log.debug("获取 Topic {} 活跃生产者失败: {}", topic, e.getMessage());
+            message = "查询活跃生产者失败: " + e.getMessage();
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("topic", topic);
+        result.put("partitionCount", partitionCount);
+        result.put("producers", producers);
+        result.put("message", message);
+        return result;
+    }
+
+    private double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
     // ==================== Topic / 消费者组 拓扑 ====================
 
     /**

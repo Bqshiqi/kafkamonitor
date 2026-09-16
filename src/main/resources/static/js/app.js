@@ -58,6 +58,11 @@ function initPage() {
         if (autoEl && autoEl.checked) togglePerfAutoRefresh(true);
     } else if (path.includes('/page/messages')) {
         loadTopicSelects();
+    } else if (path.includes('/page/producers')) {
+        // 注意：必须在 /page/producer 之前判断，否则会被其匹配
+        loadProducers();
+        const pAutoEl = document.getElementById('producerAutoRefresh');
+        if (pAutoEl && pAutoEl.checked) toggleProducerAutoRefresh(true);
     } else if (path.includes('/page/producer')) {
         loadTopicSelects();
     } else if (path.includes('/page/monitor')) {
@@ -1720,6 +1725,13 @@ function alignSeriesToAxis(axis, times, values) {
     return axis.map(function (t) { return map[t] === undefined ? null : map[t]; });
 }
 
+/** 去掉指标键前缀（后端 metricKey 形如 topic-xxx / group-yyy，展示时更直观） */
+function stripMetricKeyPrefix(label) {
+    if (!label) return label;
+    if (label.indexOf('topic-') === 0 || label.indexOf('group-') === 0) return label.substring(6);
+    return label;
+}
+
 function renderLineChart(canvasId, data, title, errorMsg) {
     const key = 'line_' + canvasId;
     const canvas = document.getElementById(canvasId);
@@ -1736,7 +1748,7 @@ function renderLineChart(canvasId, data, title, errorMsg) {
     const axis = (Array.isArray(data.times) && data.times.length > 0) ? data.times : null;
 
     const datasets = rawDatasets.map((ds, i) => ({
-        label: ds.label,
+        label: stripMetricKeyPrefix(ds.label),
         data: axis ? alignSeriesToAxis(axis, ds.times, ds.values) : (ds.values || []),
         borderColor: LINE_COLORS[i % LINE_COLORS.length],
         backgroundColor: LINE_COLORS[i % LINE_COLORS.length] + '20',
@@ -2643,6 +2655,272 @@ window.addEventListener('resize', function () {
     if (topoResizeTimer) clearTimeout(topoResizeTimer);
     topoResizeTimer = setTimeout(function () { renderTopology(); }, 200);
 });
+
+// ==================== Topic 生产者监控 ====================
+var producerData = null;
+var producerTimeRangeHours = 1;
+var producerAutoRefreshTimer = null;
+var PRODUCER_AUTO_REFRESH_MS = 20000;
+var producerChartInstances = {};
+
+// 时间范围切换
+function onProducerTimeRangeChange() {
+    var sel = document.getElementById('producerTimeRange');
+    producerTimeRangeHours = sel ? (parseInt(sel.value) || 1) : 1;
+    loadProducers();
+}
+
+// 自动刷新开关
+function toggleProducerAutoRefresh(enabled) {
+    if (producerAutoRefreshTimer) {
+        clearInterval(producerAutoRefreshTimer);
+        producerAutoRefreshTimer = null;
+    }
+    if (enabled) {
+        producerAutoRefreshTimer = setInterval(function () { loadProducers(); },
+            PRODUCER_AUTO_REFRESH_MS);
+    }
+}
+
+// 离开页面时清理定时器
+window.addEventListener('beforeunload', function () {
+    if (producerAutoRefreshTimer) clearInterval(producerAutoRefreshTimer);
+});
+
+function setProducerText(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = value;
+}
+
+/** 加载生产者监控数据 */
+async function loadProducers() {
+    var tbody = document.querySelector('#producersTable tbody');
+    if (!tbody) return;
+    try {
+        await ensureClustersLoaded();
+        if (!hasEnabledClusters()) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center py-5"><div class="empty-state">' +
+                '<i class="bi bi-send-check"></i><h5>无可用集群</h5>' +
+                '<p class="text-muted">请先在「集群配置」页面添加并启用集群</p></div></td></tr>';
+            return;
+        }
+        showLoading();
+        // 概览（速率/总量）与趋势图并发请求
+        var trendPromise = loadProducerTrendChart();
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+            + '/producers?minutes=' + (producerTimeRangeHours * 60));
+        var data = await res.json();
+        if (!data.success) {
+            hideLoading();
+            showToast('加载生产者监控失败: ' + data.error, 'error');
+            return;
+        }
+        producerData = data.data || {};
+        var st = producerData.stats || {};
+        setProducerText('statProducerTopicCount', st.topicCount || 0);
+        setProducerText('statProducerActiveCount', st.activeTopicCount || 0);
+        setProducerText('statProducerTotalRate', formatNumber(st.totalRate || 0));
+        setProducerText('statProducerTotalMessages', formatNumber(st.totalMessages || 0));
+
+        renderProducersTable();
+        renderProducerRankChart();
+        await trendPromise;
+        hideLoading();
+    } catch (e) {
+        hideLoading();
+        console.warn('加载生产者监控失败', e);
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+/** 渲染 Topic 明细表格 */
+function renderProducersTable() {
+    var tbody = document.querySelector('#producersTable tbody');
+    if (!tbody || !producerData) return;
+
+    var searchEl = document.getElementById('producerSearch');
+    var search = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    var topics = producerData.topics || [];
+    if (search) {
+        topics = topics.filter(function (t) { return t.name.toLowerCase().indexOf(search) >= 0; });
+    }
+
+    if (topics.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center py-5"><div class="empty-state">' +
+            '<i class="bi bi-inbox"></i><h5>暂无数据</h5>' +
+            '<p class="text-muted">当前集群没有匹配的 Topic</p></div></td></tr>';
+        return;
+    }
+
+    var html = '';
+    topics.forEach(function (t) {
+        html += '<tr>';
+        html += '<td><span class="topic-name">' + escapeHtml(t.name) + '</span>' +
+            (t.internal ? '<span class="badge badge-secondary ms-2">内部</span>' : '') + '</td>';
+        html += '<td>' + (t.partitionCount || 0) + '</td>';
+        html += '<td>' + formatNumber(t.totalMessages || 0) + '</td>';
+        html += '<td class="' + ((t.latestRate || 0) > 0 ? 'text-success fw-bold' : 'text-muted') + '">' +
+            formatNumber(t.latestRate || 0) + '</td>';
+        html += '<td>' + formatNumber(t.avgRate || 0) + '</td>';
+        html += '<td>' + formatNumber(t.recentAdded || 0) + '</td>';
+        html += '<td><small>' + (t.lastActiveAt ? escapeHtml(t.lastActiveAt)
+            : '<span class="text-muted">-</span>') + '</small></td>';
+        html += '<td>' + (t.active ? '<span class="badge badge-success">生产中</span>'
+            : '<span class="badge badge-secondary">空闲</span>') + '</td>';
+        html += '<td><div class="action-buttons">' +
+            '<button class="btn-info-action" onclick="viewTopicProducers(\'' + escapeHtml(t.name) + '\')">' +
+            '<i class="bi bi-send-check"></i> 生产者</button></div></td>';
+        html += '</tr>';
+    });
+    tbody.innerHTML = html;
+}
+
+/** 生产速率排行（横向柱状图） */
+function renderProducerRankChart() {
+    var canvasId = 'producerRankChart';
+    if (producerChartInstances[canvasId]) {
+        producerChartInstances[canvasId].destroy();
+        delete producerChartInstances[canvasId];
+    }
+    var canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    var topics = (producerData && producerData.topics) ? producerData.topics.slice(0, 10) : [];
+    var hasRate = topics.some(function (t) { return (t.latestRate || 0) > 0; });
+
+    if (topics.length === 0 || !hasRate) {
+        producerChartInstances[canvasId] = new Chart(ctx, {
+            type: 'bar',
+            data: { labels: [''], datasets: [{ label: 'no-data', data: [0], backgroundColor: '#e5e7eb' }] },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    title: { display: true, text: '暂无生产速率数据（指标每分钟采集一次，请稍后刷新）',
+                             color: '#9ca3af', font: { size: 12 }, padding: { top: 20 } }
+                },
+                scales: { x: { display: false }, y: { display: false } }
+            }
+        });
+        return;
+    }
+
+    producerChartInstances[canvasId] = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: topics.map(function (t) {
+                return t.name.length > 22 ? t.name.substring(0, 20) + '..' : t.name;
+            }),
+            datasets: [{
+                label: '最新速率 (条/分钟)',
+                data: topics.map(function (t) { return t.latestRate || 0; }),
+                backgroundColor: topics.map(function (t) {
+                    return (t.latestRate || 0) > 1000 ? '#ef4444'
+                        : ((t.latestRate || 0) > 0 ? '#10b981' : '#e5e7eb');
+                }),
+                borderRadius: 4
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, animation: false, indexAxis: 'y',
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { beginAtZero: true, ticks: { font: { size: 9 } } },
+                y: { ticks: { font: { size: 9 } } }
+            }
+        }
+    });
+}
+
+/** 生产速率趋势（复用监控页折线图渲染，序列由后端按峰值取 Top 12 且共用统一时间轴） */
+async function loadProducerTrendChart() {
+    var canvas = document.getElementById('producerRateChart');
+    if (!canvas) return;
+    try {
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+            + '/monitor/timeseries/multi?types=topic_msg_rate&hours=' + producerTimeRangeHours);
+        var data = await res.json();
+        if (data && data.success && data.data) {
+            var axis = (Array.isArray(data.data.times) && data.data.times.length > 0) ? data.data.times : null;
+            var datasets = ((data.data.series || {}).topic_msg_rate) || [];
+            renderLineChart('producerRateChart', { times: axis, datasets: datasets }, '生产速率趋势', null);
+        } else {
+            renderLineChart('producerRateChart', { datasets: [] }, '生产速率趋势',
+                (data && data.error) ? data.error : '接口返回异常');
+        }
+    } catch (e) {
+        console.warn('加载生产速率趋势失败', e);
+        renderLineChart('producerRateChart', { datasets: [] }, '生产速率趋势', e.message);
+    }
+}
+
+/** 查看某 Topic 的活跃生产者（幂等 / 事务生产者） */
+async function viewTopicProducers(topicName) {
+    try {
+        showLoading();
+        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+            + '/producers/' + encodeURIComponent(topicName));
+        var data = await res.json();
+        hideLoading();
+
+        if (!data.success) {
+            showToast('查询失败: ' + data.error, 'error');
+            return;
+        }
+        var d = data.data || {};
+        var producers = d.producers || [];
+
+        var html = '<div class="p-3">';
+        html += '<h4 class="mb-2"><i class="bi bi-send-check me-2"></i>' + escapeHtml(topicName) + '</h4>';
+        html += '<div class="mb-3 text-muted" style="font-size:12px;">分区数：' + (d.partitionCount || 0) +
+            '　活跃生产者：' + producers.length + '</div>';
+
+        if (producers.length > 0) {
+            html += '<div class="table-responsive"><table class="table table-sm"><thead><tr>' +
+                '<th>分区</th><th>Producer ID</th><th>Epoch</th><th>Last Sequence</th>' +
+                '<th>最后写入时间</th><th>Coordinator Epoch</th><th>事务起始位点</th>' +
+                '</tr></thead><tbody>';
+            var lastPartition = null;
+            producers.forEach(function (p) {
+                // 一个分区可能有多个活跃生产者，重复分区只显示一次分区号
+                var partitionCell = (lastPartition === p.partition)
+                    ? '<span class="text-muted" title="同一分区">↑</span>'
+                    : '<strong>' + p.partition + '</strong>';
+                lastPartition = p.partition;
+
+                var hasTxn = (p.currentTxnStartOffset !== null && p.currentTxnStartOffset !== undefined);
+                var hasCoord = (p.coordinatorEpoch !== null && p.coordinatorEpoch !== undefined);
+
+                html += '<tr>' +
+                    '<td>' + partitionCell + '</td>' +
+                    '<td><code class="small">' + p.producerId + '</code></td>' +
+                    '<td>' + p.producerEpoch + '</td>' +
+                    '<td>' + (p.lastSequence >= 0 ? p.lastSequence : '-') + '</td>' +
+                    '<td><small>' + (p.lastTimestamp > 0
+                        ? new Date(p.lastTimestamp).toLocaleString('zh-CN', { hour12: false }) : '-') +
+                    '</small></td>' +
+                    '<td>' + (hasCoord ? p.coordinatorEpoch : '<span class="text-muted">-</span>') + '</td>' +
+                    '<td>' + (hasTxn
+                        ? escapeHtml(String(p.currentTxnStartOffset)) +
+                          ' <span class="text-danger" style="font-size:11px;">事务进行中</span>'
+                        : '<span class="text-muted">-</span>') + '</td>' +
+                    '</tr>';
+            });
+            html += '</tbody></table></div>';
+        }
+        if (d.message) {
+            html += '<div class="alert alert-warning py-2 mb-0" style="font-size:12px;">' +
+                '<i class="bi bi-info-circle me-1"></i>' + escapeHtml(d.message) + '</div>';
+        }
+        html += '</div>';
+        showDetailModal('Topic 活跃生产者', html);
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
 
 // ==================== 数据导出 ====================
 
