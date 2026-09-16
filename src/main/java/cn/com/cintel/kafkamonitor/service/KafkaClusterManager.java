@@ -954,6 +954,42 @@ public class KafkaClusterManager {
     }
 
     /**
+     * 获取消费者组统计信息（消息总量、已提交量、积压量、Topic/分区/成员数）
+     */
+    public Map<String, Object> getConsumerGroupStats(String clusterName, String groupId)
+            throws ExecutionException, InterruptedException {
+        ConsumerGroupInfo detail = getConsumerGroupDetail(clusterName, groupId);
+
+        long totalMessages = 0;
+        long totalCommitted = 0;
+        long totalLag = 0;
+        int partitionCount = 0;
+        Set<String> topics = new LinkedHashSet<>();
+
+        if (detail.getOffsets() != null) {
+            for (ConsumerGroupInfo.TopicOffsetInfo o : detail.getOffsets()) {
+                totalMessages += o.getLogEndOffset();
+                totalCommitted += o.getCurrentOffset();
+                totalLag += o.getLag();
+                topics.add(o.getTopic());
+                partitionCount++;
+            }
+        }
+
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("groupId", groupId);
+        stats.put("state", detail.getState());
+        stats.put("protocol", detail.getProtocol());
+        stats.put("totalMessages", totalMessages);
+        stats.put("totalCommitted", totalCommitted);
+        stats.put("totalLag", totalLag);
+        stats.put("topicCount", topics.size());
+        stats.put("partitionCount", partitionCount);
+        stats.put("memberCount", detail.getMembers() != null ? detail.getMembers().size() : 0);
+        return stats;
+    }
+
+    /**
      * 批量获取消费者组的 Lag 明细（含状态、成员数、各 topic-partition 的 offset 与 Lag）。
      * <p>
      * 仅需 3 次 AdminClient 往返（批量组描述 + 批量提交位点 + 批量最新位点），

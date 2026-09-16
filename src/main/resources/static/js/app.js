@@ -555,11 +555,11 @@ async function loadConsumerGroups() {
                             <td>${memberCount}</td>
                             <td>
                                 <div class="action-buttons">
-                                    <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
-                                        <span class="toggle-icon">▶</span> 详情
-                                    </button>
                                     <button class="btn-warning-action" onclick="viewGroupStats('${escapeHtml(group.groupId)}')">
                                         <i class="bi bi-bar-chart"></i> 统计
+                                    </button>
+                                    <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
+                                        <span class="toggle-icon">▶</span> 详情
                                     </button>
                                 </div>
                             </td>
@@ -766,6 +766,9 @@ async function viewGroupStats(groupId) {
                 </div>
             `;
             showDetailModal('消费者组统计', statsHtml);
+        } else {
+            // 避免接口异常时静默失败
+            showToast('获取统计信息失败: ' + (data.error || '未知错误'), 'error');
         }
     } catch (error) {
         showToast('请求失败: ' + error.message, 'error');

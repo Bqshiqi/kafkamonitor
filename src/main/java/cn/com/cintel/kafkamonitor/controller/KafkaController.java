@@ -243,6 +243,25 @@ public class KafkaController {
         }
         return response;
     }
+
+    /**
+     * 获取消费者组统计信息（消息总量、已提交量、积压量、Topic/分区/成员数）
+     */
+    @GetMapping("/{clusterName}/consumer-groups/{groupId}/stats")
+    public Map<String, Object> getConsumerGroupStats(
+            @PathVariable String clusterName,
+            @PathVariable String groupId) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> stats = clusterManager.getConsumerGroupStats(clusterName, groupId);
+            response.put("success", true);
+            response.put("data", stats);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
     
     // ==================== 消息消费 ====================
     

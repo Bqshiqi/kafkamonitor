@@ -136,6 +136,7 @@ templates/
 |------|------|------|
 | GET | `/api/kafka/{name}/consumer-groups` | 列表 |
 | GET | `/api/kafka/{name}/consumer-groups/{g}` | 详情 |
+| GET | `/api/kafka/{name}/consumer-groups/{g}/stats` | 统计（消息总量/已提交/积压/分区/成员数） |
 | GET | `/api/kafka/{name}/export?type=consumer-groups\|topics\|messages&format=csv\|json` | 数据导出 |
 
 ### 实时监控（WebSocket）
