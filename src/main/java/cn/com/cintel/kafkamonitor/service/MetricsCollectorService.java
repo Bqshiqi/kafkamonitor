@@ -136,6 +136,45 @@ public class MetricsCollectorService {
         } catch (Exception e) {
             log.debug("磁盘使用率采集失败: {}", e.getMessage());
         }
+
+        // 4. 性能指标（读写速率 / 延迟 / IO 比例 / 连接数）——供性能监控页绘制趋势图
+        try {
+            collectPerformanceMetrics(clusterName, now);
+        } catch (Exception e) {
+            log.debug("性能指标采集失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 采集 AdminClient 内置性能指标并落库（读写速率、延迟、IO 比例、连接数）
+     * 说明：io-ratio / io-wait-ratio 为 0~1 的比例值，此处按原值存储，前端展示时换算为百分比
+     */
+    @SuppressWarnings("unchecked")
+    private void collectPerformanceMetrics(String clusterName, LocalDateTime now) {
+        Map<String, Object> result = clusterManager.getPerformanceMetrics(clusterName);
+        if (result == null || !Boolean.TRUE.equals(result.get("success"))) {
+            return;
+        }
+        Object dataObj = result.get("data");
+        if (!(dataObj instanceof Map)) {
+            return;
+        }
+        Map<String, Object> perf = (Map<String, Object>) dataObj;
+
+        savePerfMetric(clusterName, "perf_bytes_in", perf.get("bytesInRate"), now);
+        savePerfMetric(clusterName, "perf_bytes_out", perf.get("bytesOutRate"), now);
+        savePerfMetric(clusterName, "perf_latency_avg", perf.get("requestLatencyAvg"), now);
+        savePerfMetric(clusterName, "perf_latency_max", perf.get("requestLatencyMax"), now);
+        savePerfMetric(clusterName, "perf_io_ratio", perf.get("ioRatio"), now);
+        savePerfMetric(clusterName, "perf_io_wait_ratio", perf.get("ioWaitRatio"), now);
+        savePerfMetric(clusterName, "perf_conn_count", perf.get("connectionCount"), now);
+        savePerfMetric(clusterName, "perf_conn_rate", perf.get("connectionCreationRate"), now);
+    }
+
+    private void savePerfMetric(String clusterName, String type, Object value, LocalDateTime now) {
+        if (value instanceof Number) {
+            saveMetric(clusterName, type, "cluster", ((Number) value).doubleValue(), now);
+        }
     }
 
     /**

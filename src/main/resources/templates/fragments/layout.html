@@ -74,6 +74,18 @@
         .badge-info { background: rgba(59,130,246,0.15); color: #2563eb; }
         .badge-secondary { background: rgba(107,114,128,0.15); color: #6b7280; }
         .form-control, .form-select { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 14px; font-size: 14px; transition: var(--transition); }
+        /* 下拉框：为右侧箭头预留空间，避免箭头压住文字（上面的 padding 简写会覆盖 Bootstrap 的 padding-right） */
+        .form-select {
+            padding-right: 2.25rem;
+            appearance: none;
+            -webkit-appearance: none;
+            text-overflow: ellipsis;
+            background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+            background-repeat: no-repeat;
+            background-position: right 0.75rem center;
+            background-size: 14px 10px;
+        }
+        .form-select-sm { padding: 6px 2rem 6px 12px; font-size: 13px; background-position: right 0.6rem center; }
         .form-control:focus, .form-select:focus { border-color: #667eea; box-shadow: 0 0 0 3px rgba(102,126,234,0.15); }
         .form-label { font-size: 13px; font-weight: 500; color: #374151; margin-bottom: 6px; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -144,7 +156,7 @@
         .group-id { font-weight: 500; color: #374151; }
         .search-card { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff; border-radius: var(--border-radius); padding: 24px; margin-bottom: 24px; }
         .search-card .form-label { color: rgba(255,255,255,0.8); }
-        .search-card .form-control, .search-card .form-select { background: rgba(255,255,255,0.95); border: none; }
+        .search-card .form-control, .search-card .form-select { background-color: rgba(255,255,255,0.95); border: none; }
         .search-card .btn-primary { background: #fff; color: #667eea; }
         .search-card .btn-primary:hover { background: #f5f5f5; color: #764ba2; }
         .producer-card { background: #fff; border-radius: var(--border-radius); box-shadow: var(--card-shadow); padding: 24px; }

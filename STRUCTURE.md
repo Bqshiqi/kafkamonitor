@@ -116,7 +116,7 @@ kafkamonitor/
 | `KafkaClusterManager` | 集群节点/Topic/消费者组/性能指标核心逻辑 |
 | `KafkaClusterService` | 集群配置 CRUD |
 | `KafkaMessageService` | 消息消费/生产 |
-| `MetricsCollectorService` | 每30秒采集指标快照到 MySQL（Lag、在线状态等） |
+| `MetricsCollectorService` | 每30秒采集指标快照到 MySQL（Lag、在线状态、Topic/消费者组速率、性能指标等） |
 | `MetricsSnapshotRepository` | 指标时序数据查询、去重、过期清理 |
 
 ### 前端
