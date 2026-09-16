@@ -223,6 +223,24 @@
         </div></div>
     </div>
 
+    <!-- Partition Modal -->
+    <div class="modal fade" id="partitionModal" tabindex="-1">
+        <div class="modal-dialog"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title"><i class="bi bi-distribute-vertical me-2"></i>修改分区数</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="mb-3"><label class="form-label">Topic名称</label><input type="text" class="form-control" id="partitionTopicName" readonly></div>
+                <div class="row">
+                    <div class="col-6"><div class="mb-3"><label class="form-label">当前分区数</label><input type="text" class="form-control" id="partitionCurrentCount" readonly></div></div>
+                    <div class="col-6"><div class="mb-3"><label class="form-label">新分区数 <span class="text-danger">*</span></label><input type="number" class="form-control" id="partitionNewCount" min="1"></div></div>
+                </div>
+                <div class="alert alert-warning mb-0 py-2" style="font-size:12px;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>Kafka 仅支持<b>增加</b>分区数，不支持减少；扩容后<b>含 Key 的消息分区归属会发生变化</b>，请谨慎操作。
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" id="partitionSaveBtn" onclick="updateTopicPartitions()"><i class="bi bi-check-lg me-1"></i> 保存</button></div>
+        </div></div>
+    </div>
+
     <!-- Add Cluster Modal -->
     <div class="modal fade" id="addClusterModal" tabindex="-1">
         <div class="modal-dialog modal-lg"><div class="modal-content">

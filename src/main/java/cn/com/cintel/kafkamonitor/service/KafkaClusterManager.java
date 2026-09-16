@@ -837,7 +837,16 @@ public class KafkaClusterManager {
     public void increasePartitions(String clusterName, String topicName, int newPartitionCount) 
             throws ExecutionException, InterruptedException {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
-        
+
+        // 前置校验：Kafka 仅支持增加分区，减少分区会直接失败，这里给出明确提示
+        TopicInfo current = getTopicDetail(clusterName, topicName);
+        int currentCount = current != null && current.getPartitions() != null
+                ? current.getPartitions().size() : 0;
+        if (newPartitionCount <= currentCount) {
+            throw new IllegalArgumentException("分区数只能增加：当前 " + currentCount
+                    + " 个，请求 " + newPartitionCount + " 个");
+        }
+
         Map<String, NewPartitions> newPartitionsMap = new HashMap<>();
         newPartitionsMap.put(topicName, NewPartitions.increaseTo(newPartitionCount));
         

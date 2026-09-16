@@ -212,6 +212,9 @@ async function loadTopics() {
                                 <i class="bi bi-eye"></i> 详情
                             </button>
                             ${!topic.internal ? `
+                            <button class="btn-warning-action" onclick="openPartitionModal('${escapeHtml(topic.name)}', ${partitionCount})">
+                                <i class="bi bi-distribute-vertical"></i> 分区
+                            </button>
                             <button class="btn-danger-action" onclick="deleteTopic('${escapeHtml(topic.name)}')">
                                 <i class="bi bi-trash"></i> 删除
                             </button>` : ''}
@@ -409,6 +412,67 @@ async function createTopic() {
         hideLoading();
     } catch (error) {
         console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
+        hideLoading();
+        showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// 打开「修改分区数」模态框
+function openPartitionModal(topicName, currentCount) {
+    const current = parseInt(currentCount) || 0;
+    document.getElementById('partitionTopicName').value = topicName;
+    document.getElementById('partitionCurrentCount').value = current;
+    const input = document.getElementById('partitionNewCount');
+    input.value = current + 1;
+    input.min = current + 1;
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('partitionModal')).show();
+}
+
+// 修改（增加）Topic 分区数
+async function updateTopicPartitions() {
+    const topicName = document.getElementById('partitionTopicName').value;
+    const currentCount = parseInt(document.getElementById('partitionCurrentCount').value) || 0;
+    const newCount = parseInt(document.getElementById('partitionNewCount').value);
+
+    if (!topicName) {
+        showToast('未选择Topic', 'error');
+        return;
+    }
+    if (isNaN(newCount) || newCount < 1) {
+        showToast('请输入有效的分区数', 'error');
+        return;
+    }
+    if (newCount === currentCount) {
+        showToast('新分区数与当前分区数相同，无需修改', 'error');
+        return;
+    }
+    if (newCount < currentCount) {
+        showToast('Kafka 仅支持增加分区，新分区数不能小于当前值 ' + currentCount, 'error');
+        return;
+    }
+    if (!confirm(`确定将 Topic "${topicName}" 的分区数从 ${currentCount} 增加为 ${newCount} 吗？\n\n注意：含 Key 的消息分区归属会发生变化。`)) {
+        return;
+    }
+
+    try {
+        showLoading();
+        const response = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}/partitions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ partitionCount: newCount })
+        });
+        const data = await response.json();
+        hideLoading();
+
+        if (data.success) {
+            showToast(`Topic "${topicName}" 分区数已增加为 ${newCount}`, 'success');
+            const modal = bootstrap.Modal.getInstance(document.getElementById('partitionModal'));
+            if (modal) modal.hide();
+            loadTopics(); // 刷新列表
+        } else {
+            showToast('修改分区数失败: ' + data.error, 'error');
+        }
+    } catch (error) {
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }

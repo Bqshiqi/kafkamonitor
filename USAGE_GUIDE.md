@@ -56,6 +56,10 @@
 - 列表显示：Topic 名称、分区数、副本数
 - 点击「详情」查看分区信息（Leader / Replicas / ISR / Offset）
 - 点击「创建Topic」打开模态框，填写名称、分区数、副本数
+- **修改分区数**：点击行内「分区」按钮，在模态框中填写新分区数即可扩容
+  - Kafka **仅支持增加**分区，不支持减少（减少会报错并给出当前分区数提示）
+  - 内部 Topic（如 `__consumer_offsets`）不提供该操作
+  - 扩容后**含 Key 的消息分区归属会发生变化**，操作前会二次确认
 - **导出**：点击「导出」下拉菜单，可将 Topic 列表导出为 CSV 或 JSON（含分区数、总大小、总消息数）
 
 > Topic 列表持久化到 MySQL `topic_record` 表，Kafka 离线时回退到缓存。
@@ -262,7 +266,6 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/kafka/{name}/topics/batch` | 批量创建 Topic |
-| POST | `/api/kafka/{name}/topics/{t}/partitions` | 增加分区 |
 | POST | `/api/kafka/{name}/brokers/{id}/config` | 动态更新 Broker 配置 |
 | POST | `/api/kafka/{name}/consume/from-offset` | 从指定分区/offset 消费消息 |
 | POST | `/api/kafka/{name}/produce/batch` | 批量发送消息 |
@@ -270,6 +273,11 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.1.4 (2026-09-16)
+- ✅ Topic 管理页新增「修改分区数」功能：行内「分区」按钮 → 模态框填写新分区数，接入已有 `POST /api/kafka/{name}/topics/{t}/partitions` 接口
+- ✅ 前端校验新分区数必须大于当前值（Kafka 仅支持增加），提交前二次确认提示分区归属变化
+- ✅ 后端 `increasePartitions` 增加前置校验，分区数未增加时返回明确中文提示（当前/请求分区数）
 
 ### v2.1.3 (2026-09-16)
 - ✅ 修复监控页面加载缓慢：`consumer-lag` 接口原先对每个消费者组调用 3 次 AdminClient（N+1），改为「批量组描述 + 批量最新位点 + 逐组提交位点」，往返次数由 3N 降至 N+3
