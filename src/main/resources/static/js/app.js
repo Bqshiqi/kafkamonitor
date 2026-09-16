@@ -1342,8 +1342,11 @@ var monitorHours = 1;             // 时序图时间范围（小时）
 var monitorStompClient = null;    // STOMP 客户端
 var monitorRealtime = false;      // 实时推送开关
 
-// 绑定时间范围按钮
+// 绑定时间范围按钮（只绑定一次，避免重复加载时累积监听器）
+var monitorRangeBound = false;
 function bindMonitorRangeButtons() {
+    if (monitorRangeBound) return;
+    monitorRangeBound = true;
     document.querySelectorAll('.range-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
@@ -1365,6 +1368,8 @@ async function loadMonitorCharts() {
             return;
         }
         showLoading();
+        // 时序图与概览/Lag 并发请求，避免时序图排队等待较慢的 consumer-lag 接口
+        const tsPromise = fetchTimeSeriesData();
         const [overviewRes, lagRes] = await Promise.all([
             fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/overview`),
             fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/consumer-lag`)
@@ -1395,8 +1400,8 @@ async function loadMonitorCharts() {
         }
         // 柱状图 — 消费者组 Lag
         if (lagData.success) renderConsumerLagChart(lagData.data || []);
-        // 时序图（生产/消费速率）
-        await loadTimeSeriesCharts();
+        // 时序图（生产/消费速率）：与上面的请求并发，此处仅等待结果
+        renderTimeSeriesCharts(await tsPromise);
         hideLoading();
     } catch (e) { hideLoading(); console.warn('加载监控图表失败', e); }
 }
@@ -1560,40 +1565,79 @@ async function appendTimeSeriesPoint() {
 // ==================== 时间序列折线图 ====================
 const LINE_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#f97316'];
 
-async function loadTimeSeriesCharts() {
-    const types = [
-        { type: 'topic_msg_rate', canvasId: 'topicMsgRateChart', title: 'Topic 生产速率（条/分钟）', hours: monitorHours },
-        { type: 'group_msg_rate', canvasId: 'groupMsgRateChart', title: '消费者组消费速率（条/分钟）', hours: monitorHours }
-    ];
-    // 一次性拉取全部指标，由后端返回统一时间轴，保证多个图表 x 轴完全一致
-    let axis = null;
-    let seriesMap = {};
-    let errorMsg = null;
-    const typeNames = types.map(t => t.type).join(',');
+/** 监控图表：需要共用同一条时间轴的时序图定义 */
+var MONITOR_TS_TYPES = [
+    { type: 'topic_msg_rate', canvasId: 'topicMsgRateChart', title: 'Topic 生产速率（条/分钟）' },
+    { type: 'group_msg_rate', canvasId: 'groupMsgRateChart', title: '消费者组消费速率（条/分钟）' }
+];
+
+/**
+ * 拉取时序数据（一次请求取回全部指标，由后端返回统一时间轴）
+ * 返回 { axis, seriesMap, truncated, errorMsg }
+ */
+async function fetchTimeSeriesData() {
+    const typeNames = MONITOR_TS_TYPES.map(function (t) { return t.type; }).join(',');
     try {
         const res = await fetchWithTimeout(
             `${API_BASE}/${currentCluster}/monitor/timeseries/multi?types=${typeNames}&hours=${monitorHours}`);
         const data = await res.json();
         if (data && data.success && data.data) {
-            axis = (Array.isArray(data.data.times) && data.data.times.length > 0) ? data.data.times : null;
-            seriesMap = data.data.series || {};
-        } else {
-            errorMsg = (data && data.error) ? data.error : '接口返回异常';
+            return {
+                axis: (Array.isArray(data.data.times) && data.data.times.length > 0) ? data.data.times : null,
+                seriesMap: data.data.series || {},
+                truncated: data.data.truncated || {},
+                step: data.data.step || 1,
+                errorMsg: null
+            };
         }
+        return { axis: null, seriesMap: {}, truncated: {}, step: 1,
+                 errorMsg: (data && data.error) ? data.error : '接口返回异常' };
     } catch (e) {
-        errorMsg = (e && e.message) ? e.message : '网络请求失败';
         console.warn('加载速率时序图失败', e);
+        return { axis: null, seriesMap: {}, truncated: {}, step: 1,
+                 errorMsg: (e && e.message) ? e.message : '网络请求失败' };
     }
+}
 
-    // 无论成功失败都渲染，保证画布有提示且两图共用同一时间轴
-    types.forEach(function (t) {
+/** 渲染时序图（两图共用同一时间轴，无论成功失败都渲染以保证有提示） */
+function renderTimeSeriesCharts(ts) {
+    ts = ts || {};
+    MONITOR_TS_TYPES.forEach(function (t) {
+        const datasets = (ts.seriesMap || {})[t.type] || [];
         try {
-            renderLineChart(t.canvasId, { times: axis, datasets: seriesMap[t.type] || [] },
-                t.title, errorMsg);
+            renderLineChart(t.canvasId, { times: ts.axis, datasets: datasets }, t.title, ts.errorMsg);
+            setLineChartNote(t.canvasId,
+                (ts.truncated && ts.truncated[t.type])
+                    ? '仅显示活跃度最高的 ' + datasets.length + ' 个序列' +
+                      (ts.step > 1 ? '，已按 ' + ts.step + ' 分钟聚合' : '')
+                    : (ts.step > 1 ? '已按 ' + ts.step + ' 分钟聚合以提升渲染性能' : ''));
         } catch (e) {
             console.warn('渲染' + t.type + '图表失败', e);
         }
     });
+}
+
+/** 加载时序图（刷新 / 时间范围切换 / 实时推送调用） */
+async function loadTimeSeriesCharts() {
+    renderTimeSeriesCharts(await fetchTimeSeriesData());
+}
+
+/** 在图表卡片内显示补充说明（如序列被截断、已降采样） */
+function setLineChartNote(canvasId, text) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !canvas.closest) return;
+    const body = canvas.closest('.card-body');
+    if (!body) return;
+    let note = body.querySelector('.chart-note');
+    if (!note) {
+        note = document.createElement('div');
+        note.className = 'chart-note text-muted';
+        note.style.fontSize = '11px';
+        note.style.marginTop = '4px';
+        body.appendChild(note);
+    }
+    note.textContent = text || '';
+    note.style.display = text ? 'block' : 'none';
 }
 
 /** 将序列值按统一时间轴对齐，缺失的时间点补 null */
@@ -1679,8 +1723,18 @@ function renderLineChart(canvasId, data, title, errorMsg) {
         data: { labels, datasets },
         options: {
             responsive: true, maintainAspectRatio: false,
+            // 关闭动画并去掉数据点，显著降低大数据量下的渲染开销
+            animation: false,
+            interaction: { mode: 'index', intersect: false },
+            elements: {
+                point: { radius: 0, hoverRadius: 4, hitRadius: 6 },
+                line: { borderWidth: 2 }
+            },
             plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } } },
-            scales: { y: { beginAtZero: true } }
+            scales: {
+                y: { beginAtZero: true },
+                x: { ticks: { autoSkip: true, maxTicksLimit: 12, maxRotation: 0, font: { size: 10 } } }
+            }
         }
     });
 }
@@ -1905,6 +1959,7 @@ function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            animation: false,
             plugins: {
                 legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 9 } } }
             },

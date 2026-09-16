@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -36,6 +37,27 @@ public class KafkaClusterManager {
 
     /** 时序图时间刻度格式 HH:mm:ss */
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
+
+    /** 时序图单个指标最多返回的序列数（按峰值取 Top N，避免序列过多拖慢前端渲染） */
+    private static final int MAX_TIME_SERIES = 12;
+    /** 时序图最多返回的时间点数（超出则按桶降采样，保留峰值特征） */
+    private static final int MAX_TIME_POINTS = 360;
+    /** 时序数据缓存有效期（毫秒）：指标每分钟才采集一次，短缓存可显著加快重复加载与刷新 */
+    private static final long TIME_SERIES_CACHE_MS = 30_000L;
+
+    /** 时序数据缓存（key: 集群|指标类型|小时数） */
+    private final Map<String, CachedTimeSeries> timeSeriesCache = new ConcurrentHashMap<>();
+
+    /** 时序数据缓存条目 */
+    private static class CachedTimeSeries {
+        final Map<String, Object> data;
+        final long expireAt;
+
+        CachedTimeSeries(Map<String, Object> data, long expireAt) {
+            this.data = data;
+            this.expireAt = expireAt;
+        }
+    }
     
     private final KafkaAdminService adminService;
     private final BrokerNodeRepository brokerNodeRepository;
@@ -314,38 +336,24 @@ public class KafkaClusterManager {
     }
 
     /**
-     * 获取消费者组 Lag 数据（供柱状图）
+     * 获取消费者组 Lag 数据（供柱状图 / WebSocket 推送）
+     * 基于 {@link #listConsumerGroupsWithOffsets} 的批量查询实现，避免逐组往返。
      */
     public List<Map<String, Object>> getConsumerLagForChart(String clusterName) {
         List<Map<String, Object>> result = new ArrayList<>();
-        try {
-            List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
-            for (ConsumerGroupInfo g : groups) {
-                try {
-                    ConsumerGroupInfo detail = getConsumerGroupDetail(clusterName, g.getGroupId());
-                    long totalLag = 0;
-                    if (detail.getOffsets() != null) {
-                        for (ConsumerGroupInfo.TopicOffsetInfo o : detail.getOffsets()) {
-                            totalLag += o.getLag();
-                        }
-                    }
-                    Map<String, Object> m = new HashMap<>();
-                    m.put("groupId", g.getGroupId());
-                    m.put("state", g.getState());
-                    m.put("totalLag", totalLag);
-                    m.put("memberCount", detail.getMembers() != null ? detail.getMembers().size() : 0);
-                    result.add(m);
-                } catch (Exception e) {
-                    Map<String, Object> m = new HashMap<>();
-                    m.put("groupId", g.getGroupId());
-                    m.put("state", g.getState());
-                    m.put("totalLag", 0);
-                    m.put("memberCount", 0);
-                    result.add(m);
+        for (ConsumerGroupInfo g : listConsumerGroupsWithOffsets(clusterName)) {
+            long totalLag = 0;
+            if (g.getOffsets() != null) {
+                for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
+                    totalLag += o.getLag();
                 }
             }
-        } catch (Exception e) {
-            log.warn("获取消费者组 Lag 数据失败: {}", e.getMessage());
+            Map<String, Object> m = new HashMap<>();
+            m.put("groupId", g.getGroupId());
+            m.put("state", g.getState());
+            m.put("totalLag", totalLag);
+            m.put("memberCount", g.getMembers() != null ? g.getMembers().size() : 0);
+            result.add(m);
         }
         return result;
     }
@@ -355,6 +363,13 @@ public class KafkaClusterManager {
      * 返回 { times: [HH:mm:ss 统一时间轴], metrics: [所有 metricKey], datasets: [{label, times, values}] }
      */
     public Map<String, Object> getTimeSeriesMetrics(String clusterName, String type, int hours) {
+        String cacheKey = clusterName + "|" + type + "|" + Math.min(hours, 24);
+        long nowMs = System.currentTimeMillis();
+        CachedTimeSeries cached = timeSeriesCache.get(cacheKey);
+        if (cached != null && cached.expireAt > nowMs) {
+            return cached.data;
+        }
+
         Map<String, Object> result = new HashMap<>();
         LocalDateTime end = LocalDateTime.now();
         LocalDateTime start = end.minusHours(Math.min(hours, 24));
@@ -362,8 +377,6 @@ public class KafkaClusterManager {
         List<MetricsSnapshot> snapshots = metricsSnapshotRepository
                 .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
                         clusterName, type, start, end);
-        List<String> distinctKeys = metricsSnapshotRepository.findDistinctKeys(
-                clusterName, type, start, end);
 
         // 按 metric_key 分组；同时构建统一时间轴（查询结果已按 recorded_at 升序，去重即为刻度）
         Map<String, List<Object[]>> groupedByKey = new LinkedHashMap<>();
@@ -391,8 +404,14 @@ public class KafkaClusterManager {
         }
 
         result.put("times", new ArrayList<>(axisSet));
-        result.put("metrics", distinctKeys);
+        // metrics 直接由分组结果得出，省去一次 DISTINCT 查询
+        result.put("metrics", new ArrayList<>(groupedByKey.keySet()));
         result.put("datasets", datasets);
+
+        if (timeSeriesCache.size() > 200) {
+            timeSeriesCache.clear();
+        }
+        timeSeriesCache.put(cacheKey, new CachedTimeSeries(result, nowMs + TIME_SERIES_CACHE_MS));
         return result;
     }
 
@@ -402,6 +421,22 @@ public class KafkaClusterManager {
      * 各序列已按 times 对齐，未采样的时间点为 null。
      */
     public Map<String, Object> getMultiTimeSeriesMetrics(String clusterName, List<String> types, int hours) {
+        String cacheKey = clusterName + "|" + String.join(",", types) + "|" + Math.min(hours, 24);
+        long nowMs = System.currentTimeMillis();
+        CachedTimeSeries cached = timeSeriesCache.get(cacheKey);
+        if (cached != null && cached.expireAt > nowMs) {
+            return cached.data;
+        }
+
+        Map<String, Object> data = buildMultiTimeSeries(clusterName, types, hours);
+        if (timeSeriesCache.size() > 200) {
+            timeSeriesCache.clear();
+        }
+        timeSeriesCache.put(cacheKey, new CachedTimeSeries(data, nowMs + TIME_SERIES_CACHE_MS));
+        return data;
+    }
+
+    private Map<String, Object> buildMultiTimeSeries(String clusterName, List<String> types, int hours) {
         LocalDateTime end = LocalDateTime.now();
         LocalDateTime start = end.minusHours(Math.min(hours, 24));
 
@@ -429,32 +464,93 @@ public class KafkaClusterManager {
             axis.add(formatMetricTime(slots.get(i)));
         }
 
-        // 3. 各类型序列按统一时间轴对齐（无采样的位置为 null）
+        // 3. 时间轴降采样：点数过多时按桶聚合（各图共用同一降采样步长，保证 x 轴一致）
+        int step = slots.size() > MAX_TIME_POINTS
+                ? (int) Math.ceil(slots.size() / (double) MAX_TIME_POINTS) : 1;
+        List<String> finalAxis = step <= 1 ? axis : downsampleAxis(axis, step);
+
         Map<String, Object> series = new LinkedHashMap<>();
+        Map<String, Object> truncated = new LinkedHashMap<>();
         for (String type : types) {
+            // 3.1 各序列按统一时间轴对齐（无采样的位置为 null）
             Map<String, Double[]> aligned = new LinkedHashMap<>();
             for (MetricsSnapshot s : byType.getOrDefault(type, Collections.emptyList())) {
                 Integer idx = slotIndex.get(s.getRecordedAt());
                 if (idx == null) {
                     continue;
                 }
-                Double[] arr = aligned.computeIfAbsent(s.getMetricKey(), k -> new Double[axis.size()]);
+                Double[] arr = aligned.computeIfAbsent(s.getMetricKey(), k -> new Double[slots.size()]);
                 arr[idx] = toDouble(s.getMetricValue());
             }
+
+            // 3.2 序列过多时按峰值取 Top N，避免前端渲染大量折线
+            List<String> keys = new ArrayList<>(aligned.keySet());
+            if (keys.size() > MAX_TIME_SERIES) {
+                keys.sort((a, b) -> Double.compare(peakOf(aligned.get(b)), peakOf(aligned.get(a))));
+                keys = new ArrayList<>(keys.subList(0, MAX_TIME_SERIES));
+                truncated.put(type, true);
+            } else {
+                truncated.put(type, false);
+            }
+
+            // 3.3 构造数据集
             List<Map<String, Object>> datasets = new ArrayList<>();
-            for (Map.Entry<String, Double[]> entry : aligned.entrySet()) {
+            for (String key : keys) {
+                Double[] arr = aligned.get(key);
+                List<Double> values = step <= 1 ? Arrays.asList(arr) : downsampleValues(arr, step);
                 Map<String, Object> ds = new LinkedHashMap<>();
-                ds.put("label", entry.getKey());
-                ds.put("values", Arrays.asList(entry.getValue()));
+                ds.put("label", key);
+                ds.put("values", values);
                 datasets.add(ds);
             }
             series.put(type, datasets);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("times", axis);
+        result.put("times", finalAxis);
         result.put("series", series);
+        result.put("truncated", truncated);
+        result.put("step", step);
         return result;
+    }
+
+    /** 序列峰值（用于 Top N 排序） */
+    private double peakOf(Double[] values) {
+        double max = 0;
+        if (values != null) {
+            for (Double v : values) {
+                if (v != null && v > max) {
+                    max = v;
+                }
+            }
+        }
+        return max;
+    }
+
+    /** 按桶降采样时间轴，取每个桶的最后一个时间点作为刻度 */
+    private List<String> downsampleAxis(List<String> axis, int step) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < axis.size(); i += step) {
+            out.add(axis.get(Math.min(i + step, axis.size()) - 1));
+        }
+        return out;
+    }
+
+    /** 按桶降采样序列值，取桶内最大值以保留峰值；整桶无采样则为 null */
+    private List<Double> downsampleValues(Double[] values, int step) {
+        List<Double> out = new ArrayList<>();
+        for (int i = 0; i < values.length; i += step) {
+            int endIdx = Math.min(i + step, values.length);
+            Double bucketMax = null;
+            for (int j = i; j < endIdx; j++) {
+                Double v = values[j];
+                if (v != null && (bucketMax == null || v > bucketMax)) {
+                    bucketMax = v;
+                }
+            }
+            out.add(bucketMax);
+        }
+        return out;
     }
 
     /**
@@ -467,7 +563,12 @@ public class KafkaClusterManager {
     }
 
     private double toDouble(Object value) {
-        return value instanceof Number ? ((Number) value).doubleValue() : 0.0;
+        if (!(value instanceof Number)) {
+            return 0.0;
+        }
+        double d = ((Number) value).doubleValue();
+        // 保留 2 位小数，减小 JSON 体积
+        return Math.round(d * 100.0) / 100.0;
     }
     
     /**
@@ -843,6 +944,121 @@ public class KafkaClusterManager {
                 .build();
     }
 
+    /**
+     * 批量获取消费者组的 Lag 明细（含状态、成员数、各 topic-partition 的 offset 与 Lag）。
+     * <p>
+     * 仅需 3 次 AdminClient 往返（批量组描述 + 批量提交位点 + 批量最新位点），
+     * 替代逐组调用 {@link #getConsumerGroupDetail} 造成的 N+1 往返，供拓扑图与定时采集复用。
+     */
+    public List<ConsumerGroupInfo> listConsumerGroupsWithOffsets(String clusterName) {
+        List<ConsumerGroupInfo> result = new ArrayList<>();
+        try {
+            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
+            if (groups.isEmpty()) {
+                return result;
+            }
+            List<String> groupIds = groups.stream()
+                    .map(ConsumerGroupInfo::getGroupId)
+                    .collect(Collectors.toList());
+
+            // 1. 批量查询组描述（状态 / 成员）—— 单次请求，逐 Future 取值
+            Map<String, ConsumerGroupDescription> descriptions = new HashMap<>();
+            try {
+                Map<String, KafkaFuture<ConsumerGroupDescription>> futures =
+                        adminClient.describeConsumerGroups(groupIds).describedGroups();
+                for (Map.Entry<String, KafkaFuture<ConsumerGroupDescription>> e : futures.entrySet()) {
+                    try {
+                        descriptions.put(e.getKey(), e.getValue().get(10, TimeUnit.SECONDS));
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("批量查询消费者组描述失败: {}", e.getMessage());
+            }
+
+            // 2. 查询各组的提交位点（AdminClient 仅提供按组查询接口）
+            Map<String, Map<TopicPartition, OffsetAndMetadata>> groupOffsets = new HashMap<>();
+            for (String groupId : groupIds) {
+                try {
+                    groupOffsets.put(groupId, adminClient.listConsumerGroupOffsets(groupId)
+                            .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS));
+                } catch (Exception e) {
+                    log.debug("查询消费者组 {} offset 失败: {}", groupId, e.getMessage());
+                }
+            }
+
+            // 3. 批量查询所有涉及分区的最新位点
+            Set<TopicPartition> allPartitions = new HashSet<>();
+            for (Map<TopicPartition, OffsetAndMetadata> offsets : groupOffsets.values()) {
+                if (offsets != null) {
+                    allPartitions.addAll(offsets.keySet());
+                }
+            }
+            Map<TopicPartition, Long> endOffsets = new HashMap<>();
+            if (!allPartitions.isEmpty()) {
+                Map<TopicPartition, OffsetSpec> offsetSpecs = new HashMap<>();
+                for (TopicPartition tp : allPartitions) {
+                    offsetSpecs.put(tp, OffsetSpec.latest());
+                }
+                try {
+                    Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> info =
+                            adminClient.listOffsets(offsetSpecs).all().get(10, TimeUnit.SECONDS);
+                    for (Map.Entry<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> e : info.entrySet()) {
+                        endOffsets.put(e.getKey(), e.getValue().offset());
+                    }
+                } catch (Exception e) {
+                    log.debug("批量查询分区最新位点失败: {}", e.getMessage());
+                }
+            }
+
+            // 4. 组装结果
+            for (ConsumerGroupInfo g : groups) {
+                String groupId = g.getGroupId();
+                ConsumerGroupDescription desc = descriptions.get(groupId);
+
+                List<ConsumerGroupInfo.MemberInfo> members = new ArrayList<>();
+                if (desc != null) {
+                    for (MemberDescription m : desc.members()) {
+                        members.add(ConsumerGroupInfo.MemberInfo.builder()
+                                .memberId(m.consumerId())
+                                .clientId(m.clientId())
+                                .host(m.host())
+                                .build());
+                    }
+                }
+
+                List<ConsumerGroupInfo.TopicOffsetInfo> offsetInfos = new ArrayList<>();
+                Map<TopicPartition, OffsetAndMetadata> offsets = groupOffsets.get(groupId);
+                if (offsets != null) {
+                    for (Map.Entry<TopicPartition, OffsetAndMetadata> e : offsets.entrySet()) {
+                        TopicPartition tp = e.getKey();
+                        long current = e.getValue().offset();
+                        long end = endOffsets.getOrDefault(tp, current);
+                        offsetInfos.add(ConsumerGroupInfo.TopicOffsetInfo.builder()
+                                .topic(tp.topic())
+                                .partition(tp.partition())
+                                .currentOffset(current)
+                                .logEndOffset(end)
+                                .lag(Math.max(0, end - current))
+                                .build());
+                    }
+                }
+
+                result.add(ConsumerGroupInfo.builder()
+                        .groupId(groupId)
+                        .state(desc != null ? desc.state().toString() : g.getState())
+                        .protocol(desc != null && desc.partitionAssignor() != null ? desc.partitionAssignor() : "")
+                        .members(members)
+                        .offsets(offsetInfos)
+                        .build());
+            }
+        } catch (Exception e) {
+            log.warn("批量获取消费者组 Lag 明细失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
     // ==================== 性能监控 ====================
 
     /**
@@ -1043,10 +1259,11 @@ public class KafkaClusterManager {
         long globalLag = 0;
 
         try {
-            List<ConsumerGroupInfo> groupList = listConsumerGroups(clusterName);
+            // 批量查询（3 次往返）替代逐组 getConsumerGroupDetail，避免 N+1 造成的页面加载缓慢
+            List<ConsumerGroupInfo> groupList = listConsumerGroupsWithOffsets(clusterName);
             for (ConsumerGroupInfo g : groupList) {
                 try {
-                    ConsumerGroupInfo detail = getConsumerGroupDetail(clusterName, g.getGroupId());
+                    ConsumerGroupInfo detail = g;
 
                     // 按 Topic 聚合 offset 信息
                     Map<String, List<ConsumerGroupInfo.TopicOffsetInfo>> byTopic = new LinkedHashMap<>();

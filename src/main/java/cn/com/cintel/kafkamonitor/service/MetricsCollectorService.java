@@ -96,15 +96,14 @@ public class MetricsCollectorService {
             log.debug("节点流量指标采集失败: {}", e.getMessage());
         }
 
-        // 2. 消费者组 Lag（消息堆积）
+        // 2. 消费者组 Lag（消息堆积）—— 使用批量查询，避免逐组往返拖慢集群
         try {
-            List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroups(clusterName);
+            List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroupsWithOffsets(clusterName);
             for (ConsumerGroupInfo g : groups) {
                 try {
-                    var detail = clusterManager.getConsumerGroupDetail(clusterName, g.getGroupId());
                     long totalLag = 0;
-                    if (detail.getOffsets() != null) {
-                        for (var o : detail.getOffsets()) {
+                    if (g.getOffsets() != null) {
+                        for (var o : g.getOffsets()) {
                             totalLag += o.getLag();
                             // 每个 Topic 的 Lag
                             saveMetric(clusterName, "consumer_lag",
