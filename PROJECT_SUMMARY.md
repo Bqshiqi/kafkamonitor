@@ -42,6 +42,12 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **时间范围切换**：近 1/6/12/24 小时；**自动刷新**：20 秒（可关闭）
 - 数据来源：消息读写速率来自 `produce_rate_total` / `consume_rate_total`（位点差值，每分钟采集）；其余卡片来自监控端 AdminClient 内置 metrics；趋势图读取 metrics_snapshot 表（保留 24 小时）
 
+### 告警与诊断
+- **集群总览**：聚合所有启用集群的 Broker 在线率、Topic 数、总积压、副本不足/离线分区、活跃告警，单页卡片总览（30 秒自动刷新）
+- **告警与通知**：告警规则引擎（定时评估 8 类指标，含阈值 + 持续时长 + 严重级别），命中生成事件并以站内通知 + Webhook（钉钉/企微/Slack）+ 邮件多渠道推送；Flyway 迁移 `V10~V12` 新增 `alert_rule` / `alert_notification_config` / `alert_event` 表
+- **Broker/分区级健康**：`getClusterHealth` 经 AdminClient `describeTopics` 实时计算总分区、副本不足分区、离线分区、ISR 比例、控制器、Leader 分布，并每 5 分钟落库时序
+- **消费者组重平衡监控**：`/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），支持查看单个组重平衡趋势与成员/分区分配明细
+
 ### 消息浏览
 - Topic 下拉框选择（从 MySQL 读取）
 - 可配置消费数量和超时时间

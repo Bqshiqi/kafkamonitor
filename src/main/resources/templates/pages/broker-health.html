@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='Broker健康', activePage='broker-health', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-hdd-stack me-2"></i>Broker / 分区级健康</h2>
+        <div class="section-actions">
+            <div class="form-check form-switch d-inline-flex align-items-center me-2">
+                <input class="form-check-input" type="checkbox" id="bhAuto" checked onchange="toggleBrokerHealthAuto(this.checked)">
+                <label class="form-check-label ms-1" for="bhAuto">自动刷新(60s)</label>
+            </div>
+            <button class="btn btn-outline-secondary" onclick="loadBrokerHealth()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="stats-grid" id="bhStats">
+        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>总分区数</h6><h3 id="bhTotalPartitions">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>副本不足分区</h6><h3 id="bhUR">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-octagon"></i></div><div class="stat-info"><h6>离线分区</h6><h3 id="bhOffline">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-shield-check"></i></div><div class="stat-info"><h6>ISR 比例</h6><h3 id="bhIsr">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon info"><i class="bi bi-cpu"></i></div><div class="stat-info"><h6>控制器</h6><h3 id="bhController">-</h3></div></div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-md-6">
+            <div class="card chart-card"><div class="card-body">
+                <h6 class="card-title"><i class="bi bi-bar-chart me-1"></i>Leader 分布（各 Broker 承载的 Leader 分区数）</h6>
+                <div style="height:300px"><canvas id="leaderChart"></canvas></div>
+            </div></div>
+        </div>
+        <div class="col-md-6">
+            <div class="card chart-card"><div class="card-body">
+                <h6 class="card-title"><i class="bi bi-list-ul me-1"></i>存在问题的分区（副本不足 / 离线）</h6>
+                <div class="table-container" style="max-height:300px;overflow:auto;">
+                    <table class="table">
+                        <thead><tr><th>Topic</th><th>分区</th><th>Leader</th><th>副本</th><th>ISR</th><th>状态</th></tr></thead>
+                        <tbody id="partitionIssueBody"></tbody>
+                    </table>
+                </div>
+                <div id="partitionIssueEmpty" class="empty-state" style="display:none;padding:30px 10px;"><i class="bi bi-check-circle"></i><h5>无异常分区</h5><p>所有分区副本均处于同步状态</p></div>
+            </div></div>
+        </div>
+    </div>
+
+    <script>
+      let bhTimer = null;
+      let leaderChart = null;
+
+      async function loadBrokerHealth() {
+        try {
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/health/cluster');
+          const data = await res.json();
+          if (!data.success || !data.data || data.data.success === false) {
+            showToast('获取集群健康失败: ' + (data.error || (data.data && data.data.error) || ''), 'error');
+            return;
+          }
+          const h = data.data;
+          setText('bhTotalPartitions', h.totalPartitions);
+          setText('bhUR', h.underReplicatedPartitions, h.underReplicatedPartitions > 0);
+          setText('bhOffline', h.offlinePartitions, h.offlinePartitions > 0);
+          const isrRatio = h.totalReplicas > 0 ? Math.round(h.inSyncReplicas / h.totalReplicas * 1000) / 10 : 100;
+          setText('bhIsr', isrRatio + '%', isrRatio < 100);
+          setText('bhController', h.controllerId + (h.controllerHost ? ' (' + h.controllerHost + ')' : ''));
+
+          renderLeaderChart(h.leaderDistribution || {});
+          await loadPartitionIssues();
+        } catch (e) {
+          showToast('请求失败: ' + e.message, 'error');
+        }
+      }
+
+      function renderLeaderChart(dist) {
+        const canvas = document.getElementById('leaderChart');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const labels = Object.keys(dist);
+        const values = labels.map(k => dist[k]);
+        if (leaderChart) leaderChart.destroy();
+        leaderChart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: labels.length ? labels.map(k => 'Broker-' + k) : ['无数据'],
+            datasets: [{ label: 'Leader 分区数', data: values.length ? values : [0], backgroundColor: 'rgba(102,126,234,0.7)', borderRadius: 6 }]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, precision: 0 } } }
+        });
+      }
+
+      async function loadPartitionIssues() {
+        const body = document.getElementById('partitionIssueBody');
+        const empty = document.getElementById('partitionIssueEmpty');
+        try {
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/health/partitions');
+          const data = await res.json();
+          const list = (data.success && data.data) ? data.data : [];
+          if (list.length === 0) {
+            body.innerHTML = '';
+            if (empty) empty.style.display = 'block';
+            return;
+          }
+          if (empty) empty.style.display = 'none';
+          body.innerHTML = list.map(function (p) {
+            const badges = (p.underReplicated ? '<span class="badge badge-warning me-1">副本不足</span>' : '') +
+                           (p.offline ? '<span class="badge badge-danger">离线</span>' : '');
+            return '<tr>' +
+              '<td class="topic-name">' + escapeHtml(p.topic) + '</td>' +
+              '<td><span class="broker-id">P' + p.partition + '</span></td>' +
+              '<td>' + (p.leader >= 0 ? p.leader : '<span class="lag-warning">-</span>') + '</td>' +
+              '<td>' + escapeHtml((p.replicas || []).join(',')) + '</td>' +
+              '<td>' + escapeHtml((p.isr || []).join(',')) + '</td>' +
+              '<td>' + badges + '</td>' +
+              '</tr>';
+          }).join('');
+        } catch (e) {
+          body.innerHTML = '<tr><td colspan="6" class="text-danger">加载失败: ' + e.message + '</td></tr>';
+        }
+      }
+
+      function setText(id, value, warn) {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = value; el.style.color = warn ? '#dc2626' : ''; }
+      }
+
+      function toggleBrokerHealthAuto(on) {
+        if (bhTimer) { clearInterval(bhTimer); bhTimer = null; }
+        if (on) bhTimer = setInterval(loadBrokerHealth, 60000);
+      }
+
+      document.addEventListener('DOMContentLoaded', function () {
+        const cb = document.getElementById('bhAuto');
+        toggleBrokerHealthAuto(cb ? cb.checked : true);
+      });
+    </script>
+</th:block>
+</html>

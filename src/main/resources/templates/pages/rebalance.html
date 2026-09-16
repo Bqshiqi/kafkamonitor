@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='重平衡监控', activePage='rebalance', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-arrow-repeat me-2"></i>消费者组重平衡监控</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="loadRebalance()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header"><h5><i class="bi bi-people me-2"></i>消费者组概览</h5></div>
+        <div class="card-body p-0">
+            <div class="table-container">
+                <table class="table">
+                    <thead><tr><th>消费者组</th><th>状态</th><th>成员数</th><th>分配分区数</th><th>总积压</th><th>操作</th></tr></thead>
+                    <tbody id="rebalanceBody"></tbody>
+                </table>
+            </div>
+            <div id="rebalanceEmpty" class="empty-state" style="display:none;"><i class="bi bi-people"></i><h5>暂无消费者组</h5></div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-md-6">
+            <div class="card chart-card"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h6 class="card-title mb-0"><i class="bi bi-graph-up me-1"></i>重平衡趋势（状态非Stable）</h6>
+                    <select class="form-select form-select-sm" id="groupSelect" style="width:auto;" onchange="loadGroupTrend()"></select>
+                </div>
+                <div style="height:260px"><canvas id="rebalanceTrendChart"></canvas></div>
+            </div></div>
+        </div>
+        <div class="col-md-6">
+            <div class="card chart-card"><div class="card-body">
+                <h6 class="card-title"><i class="bi bi-person-badge me-1"></i>成员与分区分配（<span id="memberGroup">-</span>）</h6>
+                <div class="table-container" style="max-height:260px;overflow:auto;">
+                    <table class="table">
+                        <thead><tr><th>ClientId</th><th>Host</th><th>分配分区</th></tr></thead>
+                        <tbody id="memberBody"></tbody>
+                    </table>
+                </div>
+                <div id="memberEmpty" class="empty-state" style="display:none;padding:20px 10px;"><i class="bi bi-emoji-smile"></i><h5>无成员信息</h5></div>
+            </div></div>
+        </div>
+    </div>
+
+    <script>
+      let rebalanceGroups = [];
+
+      async function loadRebalance() {
+        try {
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/consumer-groups/rebalance');
+          const data = await res.json();
+          if (!data.success) { showToast('加载失败: ' + data.error, 'error'); return; }
+          rebalanceGroups = data.data || [];
+          const body = document.getElementById('rebalanceBody');
+          const empty = document.getElementById('rebalanceEmpty');
+          const sel = document.getElementById('groupSelect');
+          if (rebalanceGroups.length === 0) {
+            body.innerHTML = '';
+            if (empty) empty.style.display = 'block';
+            sel.innerHTML = '';
+            return;
+          }
+          if (empty) empty.style.display = 'none';
+          body.innerHTML = rebalanceGroups.map(function (g) {
+            const stateBadge = g.state === 'Stable' ? 'badge-success' : 'badge-warning';
+            return '<tr>' +
+              '<td class="group-id">' + escapeHtml(g.groupId) + '</td>' +
+              '<td><span class="badge ' + stateBadge + '">' + escapeHtml(g.state || '-') + '</span></td>' +
+              '<td>' + g.memberCount + '</td>' +
+              '<td>' + g.assignmentCount + '</td>' +
+              '<td class="' + (g.totalLag > 10000 ? 'lag-warning' : 'lag-ok') + '">' + formatNum(g.totalLag) + '</td>' +
+              '<td><button class="btn-info-action" onclick="selectGroup(\'' + escapeHtml(g.groupId) + '\')"><i class="bi bi-graph-up"></i> 趋势</button></td>' +
+              '</tr>';
+          }).join('');
+          sel.innerHTML = rebalanceGroups.map(function (g) { return '<option value="' + escapeHtml(g.groupId) + '">' + escapeHtml(g.groupId) + '</option>'; }).join('');
+          loadGroupTrend();
+        } catch (e) {
+          showToast('请求失败: ' + e.message, 'error');
+        }
+      }
+
+      function selectGroup(gid) {
+        const sel = document.getElementById('groupSelect');
+        sel.value = gid;
+        loadGroupTrend();
+      }
+
+      async function loadGroupTrend() {
+        const sel = document.getElementById('groupSelect');
+        const gid = sel ? sel.value : null;
+        if (!gid) return;
+        try {
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/monitor/timeseries?type=rebalance_count&hours=6');
+          const data = await res.json();
+          if (!data.success) { showToast('趋势加载失败: ' + data.error, 'error'); return; }
+          const ds = (data.data && data.data.datasets) ? data.data.datasets : [];
+          const target = ds.find(function (d) { return d.label === 'group-' + gid; });
+          const times = (data.data && data.data.times) || [];
+          const values = target ? target.values : [];
+          renderTrendLineChart('rebalanceTrendChart', '重平衡(0/1)', times, [{ label: gid, data: values, color: '#f59e0b' }]);
+          await loadGroupMembers(gid);
+        } catch (e) {
+          showToast('趋势请求失败: ' + e.message, 'error');
+        }
+      }
+
+      async function loadGroupMembers(gid) {
+        const body = document.getElementById('memberBody');
+        const empty = document.getElementById('memberEmpty');
+        document.getElementById('memberGroup').textContent = gid;
+        try {
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/consumer-groups/' + encodeURIComponent(gid));
+          const data = await res.json();
+          const members = (data.success && data.data && data.data.members) ? data.data.members : [];
+          if (members.length === 0) { body.innerHTML = ''; if (empty) empty.style.display = 'block'; return; }
+          if (empty) empty.style.display = 'none';
+          body.innerHTML = members.map(function (m) {
+            return '<tr>' +
+              '<td>' + escapeHtml(m.clientId || m.memberId || '-') + '</td>' +
+              '<td>' + escapeHtml(m.host || '-') + '</td>' +
+              '<td>' + (m.assignments ? m.assignments.length : 0) + (m.assignments && m.assignments.length ? ' <span class="text-muted" style="font-size:11px;">' + escapeHtml(m.assignments.slice(0, 3).join(', ') + (m.assignments.length > 3 ? '…' : '')) + '</span>' : '') + '</td>' +
+              '</tr>';
+          }).join('');
+        } catch (e) {
+          body.innerHTML = '<tr><td colspan="3" class="text-danger">加载失败: ' + e.message + '</td></tr>';
+        }
+      }
+
+      function formatNum(n) {
+        n = n || 0;
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+        return n;
+      }
+    </script>
+</th:block>
+</html>

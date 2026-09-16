@@ -70,4 +70,24 @@ public class PageController {
     public String connectPage() {
         return "pages/connect";
     }
+
+    @GetMapping("/page/overview")
+    public String overviewPage() {
+        return "pages/overview";
+    }
+
+    @GetMapping("/page/alerts")
+    public String alertsPage() {
+        return "pages/alerts";
+    }
+
+    @GetMapping("/page/broker-health")
+    public String brokerHealthPage() {
+        return "pages/broker-health";
+    }
+
+    @GetMapping("/page/rebalance")
+    public String rebalancePage() {
+        return "pages/rebalance";
+    }
 }

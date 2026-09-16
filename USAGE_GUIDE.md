@@ -33,6 +33,10 @@
 | 工具 | 监控图表 | `/page/monitor` |
 | 工具 | 集群配置 | `/page/cluster-config` |
 | 工具 | Connect监控 | `/page/connect` |
+| 告警 | 集群总览 | `/page/overview` |
+| 告警 | Broker健康 | `/page/broker-health` |
+| 告警 | 重平衡监控 | `/page/rebalance` |
+| 告警 | 告警中心 | `/page/alerts` |
 
 **侧边栏折叠**：点击标题右侧的 `«` 按钮可折叠侧边栏为图标模式，鼠标悬停图标显示功能名称。
 
@@ -291,6 +295,15 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 
 ## 更新日志
 
+### v2.3.0 (2026-09-16)
+- ✅ **监控核心增强（四类功能全部上线）**
+  - **告警与通知**：新增告警规则引擎（定时评估 `consumer_lag_total` / 副本不足分区 / 离线分区 / 重平衡活跃 / 离线Broker / 节点在线率 / 平均延迟 / 磁盘占比等 8 类指标），支持阈值 + 持续时长 + 严重级别；命中后生成告警事件并通过**站内通知 + Webhook（兼容钉钉/企业微信/Slack/自定义）+ 邮件（JavaMail）**多渠道推送，全部页面每 30 秒全局轮询 Toast 提示
+  - **全局总览**：`/api/overview/clusters` 聚合所有启用集群的 Broker 在线率、Topic 数、总积压、副本不足/离线分区、活跃告警，单页卡片总览（支持 30 秒自动刷新）
+  - **Broker/分区级健康**：`getClusterHealth` 通过 AdminClient `describeTopics` 实时计算总分区数、副本不足分区、离线分区、ISR 比例、控制器、各 Broker 的 Leader 分布；并每 5 分钟落库时序，健康页展示统计卡片 + Leader 分布图 + 异常分区明细表
+  - **消费者组重平衡监控**：新增 `/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），重平衡监控页支持选定消费者组查看重平衡趋势（复用 `rebalance_count` 时序）与成员/分区分配明细
+- ✅ 新增 Flyway 迁移 `V10~V12`：`alert_rule` / `alert_notification_config` / `alert_event` 三张表（项目 `ddl-auto=none`，表结构由迁移脚本维护）
+- ✅ 同步清理前端的 `loadPerfDiskChart()` 与相关渲染调用；后端 `disk_usage` 指标仍在采集，可通过 `/api/kafka/{name}/monitor/timeseries?type=disk_usage` 查询
+
 ### v2.2.4 (2026-09-16)
 - ✅ 前端依赖库全部本地化，彻底去除外网 CDN 依赖（适配纯内网部署）：
   - Bootstrap 5.3.0（CSS + JS Bundle）→ `static/css/bootstrap.min.css`、`static/js/bootstrap.bundle.min.js`
@@ -315,7 +328,6 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ### v2.2.2 (2026-09-16)
 - ✅ 性能监控页移除「消息写入速率趋势」图表（其内容与「读写速率对比」中的"写入"序列重复，统计卡片仍保留消息写入速率）
 - ✅ 性能监控页移除「节点健康度（在线占比）」图表（该指标取自 `broker_node` 表活跃节点比例，参考价值有限）
-- ✅ 同步清理前端的 `loadPerfDiskChart()` 与相关渲染调用；后端 `disk_usage` 指标仍在采集，可通过 `/api/kafka/{name}/monitor/timeseries?type=disk_usage` 查询
 
 ### v2.2.1 (2026-09-16)
 - ✅ 修正性能监控「消息读取速率」长期为 0 的问题：原实现取 AdminClient 的 `incoming-byte-rate` / `outgoing-byte-rate`（本质是监控端自身 socket 流量，发出字节极小、速率趋于 0），现改为基于**位点差值**统计的真实消息速率

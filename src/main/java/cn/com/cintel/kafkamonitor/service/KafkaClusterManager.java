@@ -336,6 +336,112 @@ public class KafkaClusterManager {
     }
 
     /**
+     * 获取集群分区级健康指标（含副本/ISR/离线分区/控制器/Leader分布）
+     * 通过 AdminClient describeTopics + describeCluster 实时计算
+     */
+    public Map<String, Object> getClusterHealth(String clusterName) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        AdminClient adminClient;
+        try {
+            adminClient = adminService.getAdminClient(clusterName);
+        } catch (Exception e) {
+            data.put("success", false);
+            data.put("error", e.getMessage());
+            return data;
+        }
+        try {
+            Node controller = adminClient.describeCluster().controller().get(10, TimeUnit.SECONDS);
+            data.put("controllerId", controller != null ? controller.id() : -1);
+            data.put("controllerHost", controller != null ? (controller.host() + ":" + controller.port()) : "unknown");
+
+            Collection<String> topicNames = adminClient.listTopics().names().get(10, TimeUnit.SECONDS);
+            DescribeTopicsResult dtr = adminClient.describeTopics(topicNames);
+
+            int totalPartitions = 0;
+            int totalReplicas = 0;
+            int inSyncReplicas = 0;
+            int underReplicatedPartitions = 0;
+            int offlinePartitions = 0;
+            Map<Integer, Integer> leaderDistribution = new LinkedHashMap<>();
+
+            for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : dtr.topicNameValues().entrySet()) {
+                TopicDescription td;
+                try {
+                    td = entry.getValue().get(10, TimeUnit.SECONDS);
+                } catch (Exception ex) {
+                    continue;
+                }
+                for (TopicPartitionInfo p : td.partitions()) {
+                    totalPartitions++;
+                    int repSize = p.replicas() != null ? p.replicas().size() : 0;
+                    int isrSize = p.isr() != null ? p.isr().size() : 0;
+                    totalReplicas += repSize;
+                    inSyncReplicas += isrSize;
+                    if (repSize > isrSize) underReplicatedPartitions++;
+                    boolean offline = p.leader() == null || p.leader().id() == -1;
+                    if (offline) offlinePartitions++;
+                    if (p.leader() != null && p.leader().id() != -1) {
+                        leaderDistribution.merge(p.leader().id(), 1, Integer::sum);
+                    }
+                }
+            }
+
+            data.put("totalPartitions", totalPartitions);
+            data.put("totalReplicas", totalReplicas);
+            data.put("inSyncReplicas", inSyncReplicas);
+            data.put("underReplicatedPartitions", underReplicatedPartitions);
+            data.put("offlinePartitions", offlinePartitions);
+            data.put("leaderDistribution", leaderDistribution);
+            data.put("success", true);
+            return data;
+        } catch (Exception e) {
+            data.put("success", false);
+            data.put("error", e.getMessage());
+            return data;
+        }
+    }
+
+    /**
+     * 获取存在副本不足 / 离线分区的 Topic 明细（供健康页表格展示）
+     */
+    public List<Map<String, Object>> getPartitionIssues(String clusterName) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        try {
+            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Collection<String> topicNames = adminClient.listTopics().names().get(10, TimeUnit.SECONDS);
+            DescribeTopicsResult dtr = adminClient.describeTopics(topicNames);
+            for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : dtr.topicNameValues().entrySet()) {
+                TopicDescription td;
+                try {
+                    td = entry.getValue().get(10, TimeUnit.SECONDS);
+                } catch (Exception ex) {
+                    continue;
+                }
+                for (TopicPartitionInfo p : td.partitions()) {
+                    int repSize = p.replicas() != null ? p.replicas().size() : 0;
+                    int isrSize = p.isr() != null ? p.isr().size() : 0;
+                    boolean offline = p.leader() == null || p.leader().id() == -1;
+                    boolean underReplicated = repSize > isrSize;
+                    if (underReplicated || offline) {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("topic", td.name());
+                        m.put("partition", p.partition());
+                        m.put("leader", (p.leader() != null && p.leader().id() != -1) ? p.leader().id() : -1);
+                        m.put("replicas", p.replicas() != null ? p.replicas().stream().map(Node::id).collect(Collectors.toList()) : Collections.emptyList());
+                        m.put("isr", p.isr() != null ? p.isr().stream().map(Node::id).collect(Collectors.toList()) : Collections.emptyList());
+                        m.put("underReplicated", underReplicated);
+                        m.put("offline", offline);
+                        result.add(m);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("获取分区问题明细失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    /**
      * 获取消费者组 Lag 数据（供柱状图 / WebSocket 推送）
      * 基于 {@link #listConsumerGroupsWithOffsets} 的批量查询实现，避免逐组往返。
      */
@@ -987,6 +1093,39 @@ public class KafkaClusterManager {
         stats.put("partitionCount", partitionCount);
         stats.put("memberCount", detail.getMembers() != null ? detail.getMembers().size() : 0);
         return stats;
+    }
+
+    /**
+     * 获取消费者组重平衡概览（状态、成员数、分配分区数、总 Lag）
+     * 供重平衡监控页列表使用
+     */
+    public List<Map<String, Object>> getConsumerGroupRebalanceSummary(String clusterName) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        try {
+            for (ConsumerGroupInfo g : listConsumerGroupsWithOffsets(clusterName)) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("groupId", g.getGroupId());
+                m.put("state", g.getState());
+                int memberCount = g.getMembers() != null ? g.getMembers().size() : 0;
+                m.put("memberCount", memberCount);
+                int assignmentCount = 0;
+                if (g.getMembers() != null) {
+                    for (ConsumerGroupInfo.MemberInfo mi : g.getMembers()) {
+                        assignmentCount += mi.getAssignments() != null ? mi.getAssignments().size() : 0;
+                    }
+                }
+                m.put("assignmentCount", assignmentCount);
+                long totalLag = 0;
+                if (g.getOffsets() != null) {
+                    for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) totalLag += o.getLag();
+                }
+                m.put("totalLag", totalLag);
+                result.add(m);
+            }
+        } catch (Exception e) {
+            log.debug("获取消费者组重平衡概览失败: {}", e.getMessage());
+        }
+        return result;
     }
 
     /**

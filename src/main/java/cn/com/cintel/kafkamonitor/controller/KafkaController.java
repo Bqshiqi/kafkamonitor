@@ -534,4 +534,55 @@ public class KafkaController {
         }
         return response;
     }
+
+    /**
+     * 集群分区级健康指标（副本/ISR/离线分区/控制器/Leader分布）
+     */
+    @GetMapping("/{clusterName}/health/cluster")
+    public Map<String, Object> getClusterHealth(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.getClusterHealth(clusterName);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 存在副本不足 / 离线分区的 Topic 明细
+     */
+    @GetMapping("/{clusterName}/health/partitions")
+    public Map<String, Object> getPartitionIssues(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<Map<String, Object>> data = clusterManager.getPartitionIssues(clusterName);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 消费者组重平衡概览（状态、成员数、分配分区数、总 Lag）
+     */
+    @GetMapping("/{clusterName}/consumer-groups/rebalance")
+    public Map<String, Object> getRebalanceSummary(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            List<Map<String, Object>> data = clusterManager.getConsumerGroupRebalanceSummary(clusterName);
+            response.put("success", true);
+            response.put("data", data);
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
 }

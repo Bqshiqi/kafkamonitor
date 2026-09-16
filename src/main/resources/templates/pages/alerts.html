@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='告警中心', activePage='alerts', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-bell me-2"></i>告警中心</h2>
+        <div class="section-actions">
+            <button class="btn btn-primary" onclick="openRuleModal()"><i class="bi bi-plus-lg me-1"></i>新增规则</button>
+            <button class="btn btn-outline-secondary" onclick="openChannelModal()"><i class="bi bi-broadcast me-1"></i>新增渠道</button>
+            <button class="btn btn-outline-secondary" onclick="loadAlerts()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <!-- 告警规则 -->
+    <div class="card mb-4">
+        <div class="card-header"><h5><i class="bi bi-sliders me-2"></i>告警规则</h5></div>
+        <div class="card-body p-0">
+            <div class="table-container">
+                <table class="table">
+                    <thead><tr><th>名称</th><th>适用集群</th><th>指标</th><th>条件</th><th>阈值</th><th>级别</th><th>持续</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody id="rulesBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 通知渠道 -->
+    <div class="card mb-4">
+        <div class="card-header"><h5><i class="bi bi-broadcast me-2"></i>通知渠道</h5></div>
+        <div class="card-body p-0">
+            <div class="table-container">
+                <table class="table">
+                    <thead><tr><th>名称</th><th>类型</th><th>配置</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody id="channelsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 告警事件 -->
+    <div class="card">
+        <div class="card-header"><h5><i class="bi bi-list-check me-2"></i>告警事件 <span class="text-muted" id="eventsScopeHint" style="font-size:12px;font-weight:400;"></span></h5>
+            <div class="section-actions">
+                <button class="btn btn-sm btn-outline-secondary" onclick="cleanupEvents()"><i class="bi bi-trash me-1"></i>清理已恢复</button>
+            </div>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-container">
+                <table class="table">
+                    <thead><tr><th>级别</th><th>规则</th><th>集群</th><th>指标值 / 阈值</th><th>详情</th><th>首次</th><th>最近</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody id="eventsBody"></tbody>
+                </table>
+            </div>
+            <div id="eventsEmpty" class="empty-state" style="display:none;"><i class="bi bi-emoji-smile"></i><h5>暂无告警</h5><p>当前没有触发中的告警</p></div>
+        </div>
+    </div>
+
+    <!-- 规则模态框 -->
+    <div class="modal fade" id="ruleModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title" id="ruleModalTitle"><i class="bi bi-sliders me-2"></i>告警规则</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" id="ruleId">
+                <div class="row">
+                    <div class="col-md-6 mb-3"><label class="form-label">规则名称 <span class="text-danger">*</span></label><input type="text" class="form-control" id="ruleName" placeholder="例如：消费积压过高"></div>
+                    <div class="col-md-6 mb-3"><label class="form-label">适用集群</label><select class="form-select" id="ruleCluster"><option value="ALL">全部集群</option></select></div>
+                    <div class="col-md-6 mb-3"><label class="form-label">监控指标 <span class="text-danger">*</span></label><select class="form-select" id="ruleMetric"></select></div>
+                    <div class="col-md-3 mb-3"><label class="form-label">条件</label><select class="form-select" id="ruleCond">
+                        <option value="GT">&gt; 大于</option><option value="GTE">≥ 大于等于</option><option value="LT">&lt; 小于</option><option value="LTE">≤ 小于等于</option><option value="EQ">= 等于</option></select></div>
+                    <div class="col-md-3 mb-3"><label class="form-label">阈值 <span class="text-danger">*</span></label><input type="number" step="any" class="form-control" id="ruleThreshold" value="0"></div>
+                    <div class="col-md-4 mb-3"><label class="form-label">严重级别</label><select class="form-select" id="ruleSeverity">
+                        <option value="INFO">信息</option><option value="WARNING" selected>警告</option><option value="CRITICAL">严重</option></select></div>
+                    <div class="col-md-4 mb-3"><label class="form-label">持续(分钟)</label><input type="number" class="form-control" id="ruleFor" value="1" min="0"></div>
+                    <div class="col-md-4 mb-3"><label class="form-label">通知渠道</label><select class="form-select" id="ruleChannels"><option value="ALL">全部启用渠道</option></select></div>
+                    <div class="col-12 mb-3"><label class="form-label">备注</label><input type="text" class="form-control" id="ruleDesc" placeholder="可选"></div>
+                    <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="ruleEnabled" checked><label class="form-check-label" for="ruleEnabled">启用此规则</label></div></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" onclick="saveRule()"><i class="bi bi-check-lg me-1"></i>保存</button></div>
+        </div></div>
+    </div>
+
+    <!-- 渠道模态框 -->
+    <div class="modal fade" id="channelModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title" id="channelModalTitle"><i class="bi bi-broadcast me-2"></i>通知渠道</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" id="channelId">
+                <div class="row">
+                    <div class="col-md-6 mb-3"><label class="form-label">渠道名称 <span class="text-danger">*</span></label><input type="text" class="form-control" id="channelName" placeholder="例如：钉钉运维群"></div>
+                    <div class="col-md-6 mb-3"><label class="form-label">渠道类型</label><select class="form-select" id="channelType" onchange="onChannelTypeChange()">
+                        <option value="WEBHOOK">Webhook（钉钉/企业微信/Slack/自定义）</option><option value="EMAIL">邮件</option></select></div>
+                    <div class="col-12 mb-3"><label class="form-label">配置 (JSON)</label>
+                        <textarea class="form-control font-monospace" id="channelConfig" rows="6" style="font-size:12px"></textarea>
+                        <small class="text-muted" id="channelConfigHint"></small></div>
+                    <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="channelEnabled" checked><label class="form-check-label" for="channelEnabled">启用此渠道</label></div></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" onclick="saveChannel()"><i class="bi bi-check-lg me-1"></i>保存</button></div>
+        </div></div>
+    </div>
+
+    <script>
+      const METRIC_OPTIONS = [
+        ['CONSUMER_LAG_TOTAL', '消费者组总积压'],
+        ['UNDER_REPLICATED_PARTITIONS', '副本不足分区数'],
+        ['OFFLINE_PARTITIONS', '离线分区数'],
+        ['REBALANCE_ACTIVE', '重平衡活跃(0/1)'],
+        ['BROKER_OFFLINE_COUNT', '离线Broker数'],
+        ['DISK_USAGE', '节点在线占比(%)'],
+        ['PERF_LATENCY_AVG', '平均请求延迟(ms)'],
+        ['ONLINE_RATIO', 'Broker在线率(%)']
+      ];
+
+      async function loadAlerts() {
+        try {
+          const [r, c, e] = await Promise.all([
+            fetchWithTimeout('/api/alerts/rules').then(r => r.json()),
+            fetchWithTimeout('/api/alerts/notifications').then(r => r.json()),
+            fetchWithTimeout('/api/alerts/events').then(r => r.json())
+          ]);
+          if (r.success) renderRules(r.rules || []);
+          if (c.success) renderChannels(c.channels || []);
+          // 事件按侧边栏所选集群过滤，使集群切换在告警中心生效（规则/渠道为全局配置，不受影响）
+          if (e.success) {
+            const all = e.events || [];
+            const scoped = currentCluster ? all.filter(ev => ev.clusterName === currentCluster) : all;
+            const hint = document.getElementById('eventsScopeHint');
+            if (hint) hint.textContent = currentCluster ? '（仅显示：' + currentCluster + '）' : '';
+            renderEvents(scoped);
+          }
+        } catch (err) {
+          showToast('加载告警数据失败: ' + err.message, 'error');
+        }
+      }
+
+      function renderRules(rules) {
+        const body = document.getElementById('rulesBody');
+        if (!body) return;
+        if (rules.length === 0) { body.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">暂无规则，点击右上角「新增规则」</td></tr>'; return; }
+        body.innerHTML = rules.map(function (ru) {
+          return '<tr>' +
+            '<td><strong>' + escapeHtml(ru.ruleName) + '</strong></td>' +
+            '<td>' + (ru.clusterScope === 'ALL' ? '全部集群' : escapeHtml(ru.clusterScope)) + '</td>' +
+            '<td><code>' + escapeHtml(ru.metricType) + '</code></td>' +
+            '<td>' + condText(ru.conditionOp) + '</td>' +
+            '<td>' + ru.threshold + '</td>' +
+            '<td><span class="badge ' + severityBadge(ru.severity) + '">' + ru.severity + '</span></td>' +
+            '<td>' + (ru.forMinutes || 0) + ' 分</td>' +
+            '<td>' + (ru.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>') + '</td>' +
+            '<td><div class="action-buttons">' +
+              '<button class="btn-info-action" onclick="openRuleModal(' + ru.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+              '<button class="btn-danger-action" onclick="deleteRule(' + ru.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+            '</div></td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function renderChannels(channels) {
+        const body = document.getElementById('channelsBody');
+        if (!body) return;
+        if (channels.length === 0) { body.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">暂无渠道，点击右上角「新增渠道」</td></tr>'; return; }
+        body.innerHTML = channels.map(function (ch) {
+          let cfgText = '-';
+          try { const o = JSON.parse(ch.configJson || '{}'); cfgText = ch.channelType === 'WEBHOOK' ? (o.url || '-') : ((o.smtpHost || '-') + ' → ' + (o.to || '-')); } catch (e) {}
+          return '<tr>' +
+            '<td><strong>' + escapeHtml(ch.name) + '</strong></td>' +
+            '<td><span class="badge badge-info">' + ch.channelType + '</span></td>' +
+            '<td><code style="font-size:11px;">' + escapeHtml(cfgText) + '</code></td>' +
+            '<td>' + (ch.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>') + '</td>' +
+            '<td><div class="action-buttons">' +
+              '<button class="btn-info-action" onclick="testChannel(' + ch.id + ')" title="测试"><i class="bi bi-send"></i></button>' +
+              '<button class="btn-warning-action" onclick="openChannelModal(' + ch.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+              '<button class="btn-danger-action" onclick="deleteChannel(' + ch.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+            '</div></td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function renderEvents(events) {
+        const body = document.getElementById('eventsBody');
+        const empty = document.getElementById('eventsEmpty');
+        if (!body) return;
+        if (events.length === 0) { body.innerHTML = ''; if (empty) empty.style.display = 'block'; return; }
+        if (empty) empty.style.display = 'none';
+        body.innerHTML = events.map(function (ev) {
+          return '<tr>' +
+            '<td><span class="badge ' + severityBadge(ev.severity) + '">' + ev.severity + '</span></td>' +
+            '<td>' + escapeHtml(ev.ruleName || '-') + '</td>' +
+            '<td>' + escapeHtml(ev.clusterName || '-') + '</td>' +
+            '<td>' + (ev.metricValue != null ? ev.metricValue : '-') + ' / ' + (ev.threshold != null ? ev.threshold : '-') + '</td>' +
+            '<td style="max-width:280px;"><span class="message-value" style="max-width:280px;">' + escapeHtml(ev.message || '') + '</span></td>' +
+            '<td>' + fmtTime(ev.firstFiredAt) + '</td>' +
+            '<td>' + fmtTime(ev.lastFiredAt) + '</td>' +
+            '<td>' + (ev.status === 'FIRING' ? '<span class="badge badge-danger">触发中</span>' : '<span class="badge badge-success">已恢复</span>') + '</td>' +
+            '<td>' + (ev.status === 'FIRING' ? '<button class="btn-success-action" onclick="resolveEvent(' + ev.id + ')"><i class="bi bi-check-lg"></i> 恢复</button>' : '') + '</td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      // ===== 规则模态 =====
+      async function openRuleModal(id) {
+        ensureClustersLoadedForSelect();
+        await ensureChannelsLoadedForSelect();
+        const sel = document.getElementById('ruleCluster');
+        const msel = document.getElementById('ruleMetric');
+        msel.innerHTML = METRIC_OPTIONS.map(function (m) { return '<option value="' + m[0] + '">' + m[1] + '</option>'; }).join('');
+        if (id) {
+          const res = await fetchWithTimeout('/api/alerts/rules'); const data = await res.json();
+          const ru = (data.rules || []).find(x => x.id === id);
+          if (!ru) return;
+          document.getElementById('ruleModalTitle').innerHTML = '<i class="bi bi-pencil me-2"></i>编辑规则';
+          document.getElementById('ruleId').value = ru.id;
+          document.getElementById('ruleName').value = ru.ruleName || '';
+          sel.value = ru.clusterScope || 'ALL';
+          msel.value = ru.metricType;
+          document.getElementById('ruleCond').value = ru.conditionOp || 'GT';
+          document.getElementById('ruleThreshold').value = ru.threshold;
+          document.getElementById('ruleSeverity').value = ru.severity || 'WARNING';
+          document.getElementById('ruleFor').value = ru.forMinutes || 1;
+          document.getElementById('ruleChannels').value = ru.channelIds || 'ALL';
+          document.getElementById('ruleDesc').value = ru.description || '';
+          document.getElementById('ruleEnabled').checked = ru.enabled !== false;
+        } else {
+          document.getElementById('ruleModalTitle').innerHTML = '<i class="bi bi-plus-lg me-2"></i>新增规则';
+          document.getElementById('ruleId').value = '';
+          document.getElementById('ruleName').value = '';
+          sel.value = (allClustersCache || []).some(c => c.clusterName === currentCluster) ? currentCluster : 'ALL';
+          msel.value = 'CONSUMER_LAG_TOTAL';
+          document.getElementById('ruleCond').value = 'GT';
+          document.getElementById('ruleThreshold').value = 10000;
+          document.getElementById('ruleSeverity').value = 'WARNING';
+          document.getElementById('ruleFor').value = 1;
+          document.getElementById('ruleChannels').value = 'ALL';
+          document.getElementById('ruleDesc').value = '';
+          document.getElementById('ruleEnabled').checked = true;
+        }
+        new bootstrap.Modal(document.getElementById('ruleModal')).show();
+      }
+
+      function ensureClustersLoadedForSelect() {
+        const sel = document.getElementById('ruleCluster');
+        sel.innerHTML = '<option value="ALL">全部集群</option>' + (allClustersCache || []).map(function (c) {
+          return '<option value="' + escapeHtml(c.clusterName) + '">' + escapeHtml(c.clusterName) + '</option>';
+        }).join('');
+      }
+
+      async function ensureChannelsLoadedForSelect() {
+        const sel = document.getElementById('ruleChannels');
+        try {
+          const res = await fetchWithTimeout('/api/alerts/notifications'); const data = await res.json();
+          const chs = data.channels || [];
+          sel.innerHTML = '<option value="ALL">全部启用渠道</option>' + chs.map(function (c) {
+            return '<option value="' + c.id + '">' + escapeHtml(c.name) + ' (' + c.channelType + ')</option>';
+          }).join('');
+        } catch (e) { sel.innerHTML = '<option value="ALL">全部启用渠道</option>'; }
+      }
+
+      async function saveRule() {
+        const id = document.getElementById('ruleId').value;
+        const payload = {
+          ruleName: document.getElementById('ruleName').value.trim(),
+          clusterScope: document.getElementById('ruleCluster').value,
+          metricType: document.getElementById('ruleMetric').value,
+          conditionOp: document.getElementById('ruleCond').value,
+          threshold: parseFloat(document.getElementById('ruleThreshold').value),
+          severity: document.getElementById('ruleSeverity').value,
+          forMinutes: parseInt(document.getElementById('ruleFor').value) || 0,
+          channelIds: document.getElementById('ruleChannels').value,
+          description: document.getElementById('ruleDesc').value,
+          enabled: document.getElementById('ruleEnabled').checked
+        };
+        if (!payload.ruleName) { showToast('请输入规则名称', 'error'); return; }
+        try {
+          const res = await fetch('/api/alerts/rules' + (id ? '/' + id : ''), {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (data.success) { bootstrap.Modal.getInstance(document.getElementById('ruleModal')).hide(); showToast(id ? '规则已更新' : '规则已创建', 'success'); loadAlerts(); }
+          else showToast('保存失败: ' + data.error, 'error');
+        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+      }
+
+      async function deleteRule(id) {
+        if (!confirm('确认删除该规则？')) return;
+        const res = await fetch('/api/alerts/rules/' + id, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) { showToast('已删除', 'success'); loadAlerts(); } else showToast('删除失败: ' + data.error, 'error');
+      }
+
+      // ===== 渠道模态 =====
+      function onChannelTypeChange() {
+        const t = document.getElementById('channelType').value;
+        const hint = document.getElementById('channelConfigHint');
+        const ta = document.getElementById('channelConfig');
+        if (t === 'WEBHOOK') {
+          ta.value = '{\n  "url": "https://oapi.dingtalk.com/robot/send?access_token=xxx"\n}';
+          hint.textContent = '钉钉/企业微信/Slack/自定义均可，系统将以 POST application/json 推送告警正文。';
+        } else {
+          ta.value = '{\n  "smtpHost": "smtp.example.com",\n  "smtpPort": 465,\n  "username": "user@example.com",\n  "password": "***",\n  "from": "user@example.com",\n  "to": "a@example.com,b@example.com",\n  "useSsl": true\n}';
+          hint.textContent = '邮件以 JavaMail 发送，useSsl=true 使用 465 端口 SSL。';
+        }
+      }
+
+      async function openChannelModal(id) {
+        if (id) {
+          const res = await fetchWithTimeout('/api/alerts/notifications'); const data = await res.json();
+          const ch = (data.channels || []).find(x => x.id === id);
+          if (!ch) return;
+          document.getElementById('channelModalTitle').innerHTML = '<i class="bi bi-pencil me-2"></i>编辑渠道';
+          document.getElementById('channelId').value = ch.id;
+          document.getElementById('channelName').value = ch.name || '';
+          document.getElementById('channelType').value = ch.channelType;
+          document.getElementById('channelConfig').value = ch.configJson || '';
+          document.getElementById('channelEnabled').checked = ch.enabled !== false;
+        } else {
+          document.getElementById('channelModalTitle').innerHTML = '<i class="bi bi-plus-lg me-2"></i>新增渠道';
+          document.getElementById('channelId').value = '';
+          document.getElementById('channelName').value = '';
+          document.getElementById('channelType').value = 'WEBHOOK';
+          document.getElementById('channelEnabled').checked = true;
+          onChannelTypeChange();
+        }
+        new bootstrap.Modal(document.getElementById('channelModal')).show();
+      }
+
+      async function saveChannel() {
+        const id = document.getElementById('channelId').value;
+        const payload = {
+          name: document.getElementById('channelName').value.trim(),
+          channelType: document.getElementById('channelType').value,
+          configJson: document.getElementById('channelConfig').value,
+          enabled: document.getElementById('channelEnabled').checked
+        };
+        if (!payload.name) { showToast('请输入渠道名称', 'error'); return; }
+        try {
+          const res = await fetch('/api/alerts/notifications' + (id ? '/' + id : ''), {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (data.success) { bootstrap.Modal.getInstance(document.getElementById('channelModal')).hide(); showToast(id ? '渠道已更新' : '渠道已创建', 'success'); loadAlerts(); }
+          else showToast('保存失败: ' + data.error, 'error');
+        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+      }
+
+      async function deleteChannel(id) {
+        if (!confirm('确认删除该渠道？')) return;
+        const res = await fetch('/api/alerts/notifications/' + id, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) { showToast('已删除', 'success'); loadAlerts(); } else showToast('删除失败: ' + data.error, 'error');
+      }
+
+      async function testChannel(id) {
+        const res = await fetch('/api/alerts/test/' + id, { method: 'POST' });
+        const data = await res.json();
+        if (data.success) showToast(data.message || '测试通知已发送', 'success');
+        else showToast('测试失败: ' + data.error, 'error');
+      }
+
+      async function resolveEvent(id) {
+        const res = await fetch('/api/alerts/events/' + id + '/resolve', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) { showToast('事件已恢复', 'success'); loadAlerts(); }
+        else showToast('操作失败: ' + data.error, 'error');
+      }
+
+      async function cleanupEvents() {
+        const res = await fetch('/api/alerts/events', { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) { showToast(data.message || '已清理', 'success'); loadAlerts(); }
+        else showToast('清理失败: ' + data.error, 'error');
+      }
+
+      function condText(op) { return { GT: '>', GTE: '≥', LT: '<', LTE: '≤', EQ: '=' }[op] || op; }
+      function severityBadge(s) { return s === 'CRITICAL' ? 'badge-danger' : (s === 'WARNING' ? 'badge-warning' : 'badge-info'); }
+      function fmtTime(t) { return t ? t.replace('T', ' ').substring(0, 19) : '-'; }
+    </script>
+</th:block>
+</html>

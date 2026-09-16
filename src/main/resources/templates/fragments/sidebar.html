@@ -23,6 +23,16 @@
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'performance' ? 'active' : ''}" href="/page/performance" data-tooltip="性能监控"><i class="bi bi-speedometer2"></i><span>性能监控</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'connect' ? 'active' : ''}" href="/page/connect" data-tooltip="Connect监控"><i class="bi bi-plug"></i><span>Connect监控</span></a></li>
             </ul>
+            <div class="sidebar-divider"></div>
+            <div class="nav-section">
+                <div class="nav-section-title">告警与诊断</div>
+                <ul class="nav">
+                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'overview' ? 'active' : ''}" href="/page/overview" data-tooltip="集群总览"><i class="bi bi-grid-1x2"></i><span>集群总览</span></a></li>
+                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'broker-health' ? 'active' : ''}" href="/page/broker-health" data-tooltip="Broker健康"><i class="bi bi-hdd-stack"></i><span>Broker健康</span></a></li>
+                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'rebalance' ? 'active' : ''}" href="/page/rebalance" data-tooltip="重平衡监控"><i class="bi bi-arrow-repeat"></i><span>重平衡监控</span></a></li>
+                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'alerts' ? 'active' : ''}" href="/page/alerts" data-tooltip="告警中心"><i class="bi bi-bell"></i><span>告警中心</span></a></li>
+                </ul>
+            </div>
         </div>
         <div class="nav-section">
             <div class="nav-section-title">消息</div>

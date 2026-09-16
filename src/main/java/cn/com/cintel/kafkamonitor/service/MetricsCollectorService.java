@@ -99,6 +99,8 @@ public class MetricsCollectorService {
         // 2. 消费者组 Lag（消息堆积）—— 使用批量查询，避免逐组往返拖慢集群
         try {
             List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroupsWithOffsets(clusterName);
+            double clusterTotalLag = 0;
+            boolean anyRebalancing = false;
             for (ConsumerGroupInfo g : groups) {
                 try {
                     long totalLag = 0;
@@ -113,13 +115,18 @@ public class MetricsCollectorService {
                     // 消费者组总 Lag
                     saveMetric(clusterName, "consumer_lag",
                             "group-" + g.getGroupId(), (double) totalLag, now);
+                    clusterTotalLag += totalLag;
 
                     // Rebalance 检测（状态非 Stable 视为潜在 Rebalance）
                     double reb = "Stable".equals(g.getState()) ? 0.0 : 1.0;
                     saveMetric(clusterName, "rebalance_count",
                             "group-" + g.getGroupId(), reb, now);
+                    if (reb > 0) anyRebalancing = true;
                 } catch (Exception ignored) {}
             }
+            // 集群级聚合指标（供告警规则与总览使用）
+            saveMetric(clusterName, "consumer_lag_total", "cluster", clusterTotalLag, now);
+            saveMetric(clusterName, "rebalance_active", "cluster", anyRebalancing ? 1.0 : 0.0, now);
         } catch (Exception e) {
             log.debug("消费者组 Lag 采集失败: {}", e.getMessage());
         }
@@ -261,6 +268,37 @@ public class MetricsCollectorService {
         }
         // 汇总：集群总消费速率（条/分钟），供性能监控「消息读取速率」使用
         saveMetric(clusterName, "consume_rate_total", "cluster", totalRate, now);
+    }
+
+    /**
+     * 每 5 分钟采集一次分区级健康指标（副本不足 / 离线分区 / ISR / 控制器），供告警与健康页使用。
+     * 该指标涉及 describeTopics，开销较大，故低频采集。
+     */
+    @Scheduled(fixedDelay = 300000, initialDelay = 60000)
+    public void collectClusterHealthMetrics() {
+        List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
+        LocalDateTime now = LocalDateTime.now();
+        for (KafkaCluster cluster : clusters) {
+            String clusterName = cluster.getClusterName();
+            try {
+                Map<String, Object> health = clusterManager.getClusterHealth(clusterName);
+                if (!Boolean.TRUE.equals(health.get("success"))) continue;
+                saveMetric(clusterName, "under_replicated_partitions", "cluster",
+                        ((Number) health.get("underReplicatedPartitions")).doubleValue(), now);
+                saveMetric(clusterName, "offline_partitions", "cluster",
+                        ((Number) health.get("offlinePartitions")).doubleValue(), now);
+                saveMetric(clusterName, "total_partitions", "cluster",
+                        ((Number) health.get("totalPartitions")).doubleValue(), now);
+                double isr = ((Number) health.get("inSyncReplicas")).doubleValue();
+                double total = ((Number) health.get("totalReplicas")).doubleValue();
+                double isrRatio = total > 0 ? Math.round(isr / total * 1000.0) / 10.0 : 100.0;
+                saveMetric(clusterName, "isr_ratio", "cluster", isrRatio, now);
+                saveMetric(clusterName, "controller_id", "cluster",
+                        ((Number) health.get("controllerId")).doubleValue(), now);
+            } catch (Exception e) {
+                log.debug("采集集群 {} 分区健康指标失败: {}", clusterName, e.getMessage());
+            }
+        }
     }
 
     /**

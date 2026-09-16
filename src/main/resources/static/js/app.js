@@ -39,7 +39,15 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // 页面初始化：根据 URL 路径加载对应数据（先匹配更具体的路径）
-function initPage() {
+async function initPage() {
+    // 先加载集群配置：初始化 currentCluster 并绑定侧边栏集群选择器（所有页面通用）
+    // 否则仅靠各页面自身的 ensureClustersLoaded() 时，概览/告警/Broker健康/重平衡等页面
+    // 不会绑定 select 的 onchange，导致切换集群无响应
+    try {
+        await ensureClustersLoaded();
+    } catch (e) {
+        console.warn('初始化集群配置失败:', e);
+    }
     var path = window.location.pathname;
     if (path.includes('/page/cluster-config')) {
         loadClusterConfigs();
@@ -69,13 +77,62 @@ function initPage() {
         loadMonitorCharts();
     } else if (path.includes('/page/connect')) {
         loadConnectors();
+    } else if (path.includes('/page/overview')) {
+        loadOverview();
+    } else if (path.includes('/page/alerts')) {
+        loadAlerts();
+    } else if (path.includes('/page/broker-health')) {
+        loadBrokerHealth();
+    } else if (path.includes('/page/rebalance')) {
+        loadRebalance();
     }
 }
 
 // 页面加载时自动初始化
 document.addEventListener('DOMContentLoaded', function() {
     initPage();
+    startAlertPolling();
 });
+
+// 集群切换时重新加载当前页面数据（兼容新增页面）
+function reloadCurrentPage() {
+    var p = window.location.pathname;
+    if (p.includes('/page/overview') && typeof loadOverview === 'function') loadOverview();
+    else if (p.includes('/page/alerts') && typeof loadAlerts === 'function') loadAlerts();
+    else if (p.includes('/page/broker-health') && typeof loadBrokerHealth === 'function') loadBrokerHealth();
+    else if (p.includes('/page/rebalance') && typeof loadRebalance === 'function') loadRebalance();
+    else initPage();
+}
+
+// 全局告警轮询：每 30 秒检查未恢复的告警事件，通过 Toast 提示（避免重复打扰）
+let alertPollStarted = false;
+function startAlertPolling() {
+    if (alertPollStarted) return;
+    alertPollStarted = true;
+    pollAlerts();
+    setInterval(pollAlerts, 30000);
+}
+async function pollAlerts() {
+    try {
+        const res = await fetchWithTimeout('/api/alerts/events?status=FIRING');
+        const data = await res.json();
+        if (!data.success || !data.events) return;
+        const seen = JSON.parse(localStorage.getItem('alertSeenIds') || '[]');
+        const seenSet = new Set(seen);
+        let changed = false;
+        data.events.forEach(function (ev) {
+            if (!seenSet.has(ev.id)) {
+                seenSet.add(ev.id);
+                changed = true;
+                const color = ev.severity === 'CRITICAL' ? 'danger' : (ev.severity === 'WARNING' ? 'warning' : 'info');
+                showToast('[' + ev.severity + '] ' + ev.clusterName + ': ' + ev.message, color);
+            }
+        });
+        if (changed) {
+            localStorage.setItem('alertSeenIds', JSON.stringify(Array.from(seenSet).slice(-200)));
+        }
+    } catch (e) { /* 忽略轮询错误 */ }
+}
 
 // 离开页面时关闭 WebSocket
 window.addEventListener('beforeunload', function() {
@@ -1196,24 +1253,18 @@ function updateClusterSelector(clusters) {
         select.appendChild(option);
     });
 
-    // 恢复之前选中的值
+    // 恢复之前选中的值（找不到则回退到第一个启用集群）
     if (currentValue && enabledClusters.some(c => c.clusterName === currentValue)) {
         select.value = currentValue;
     } else {
         select.value = enabledClusters[0].clusterName;
-        currentCluster = enabledClusters[0].clusterName;
     }
+    // 无条件同步全局 currentCluster，避免下拉显示值与实际请求的集群不一致
+    currentCluster = select.value;
 
     select.onchange = function() {
         currentCluster = this.value;
-        const activeSection = document.querySelector('.section.active');
-        if (activeSection) {
-            const sectionId = activeSection.id;
-            const section = sectionId.replace('-section', '');
-            if (section === 'cluster') loadBrokers();
-            else if (section === 'topics') loadTopics();
-            else if (section === 'consumers') loadConsumerGroups();
-        }
+        reloadCurrentPage();
     };
 }
 

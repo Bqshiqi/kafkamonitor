@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='集群总览', activePage='overview', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-grid-1x2 me-2"></i>集群总览</h2>
+        <div class="section-actions">
+            <div class="form-check form-switch d-inline-flex align-items-center me-2">
+                <input class="form-check-input" type="checkbox" id="ovAuto" checked onchange="toggleOverviewAuto(this.checked)">
+                <label class="form-check-label ms-1" for="ovAuto">自动刷新(30s)</label>
+            </div>
+            <button class="btn btn-outline-secondary" onclick="loadOverview()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div id="overviewCards" class="row g-4"></div>
+
+    <script>
+      let ovTimer = null;
+
+      async function loadOverview() {
+        const el = document.getElementById('overviewCards');
+        if (!el) return;
+        try {
+          const res = await fetchWithTimeout('/api/overview/clusters');
+          const data = await res.json();
+          if (!data.success) {
+            el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>加载失败</h5><p>' + escapeHtml(data.error || '') + '</p></div></div>';
+            return;
+          }
+          const list = data.data || [];
+          if (list.length === 0) {
+            el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-server"></i><h5>暂无启用集群</h5><p>请在「集群配置」中启用至少一个集群</p></div></div>';
+            return;
+          }
+          el.innerHTML = list.map(function (c) {
+            const statusColor = c.status === 'healthy' ? 'success' : (c.status === 'warning' ? 'warning' : 'danger');
+            const badge = c.status === 'healthy' ? '健康' : (c.status === 'warning' ? '警告' : '严重');
+            const isCurrent = c.clusterName === currentCluster;
+            const cardStyle = isCurrent ? 'border-color:var(--brand-1);box-shadow:0 0 0 3px var(--brand-soft),var(--card-shadow-hover);' : '';
+            const cell = function (v, warn, label) {
+              return '<div class="col-4"><div class="report-stat-value ' + (warn ? 'lag-warning' : '') + '">' + v + '</div><div class="report-stat-label">' + label + '</div></div>';
+            };
+            return '' +
+              '<div class="col-lg-4 col-md-6">' +
+                '<div class="card h-100" style="' + cardStyle + '">' +
+                  '<div class="card-body">' +
+                    '<div class="d-flex justify-content-between align-items-center mb-3">' +
+                      '<h5 class="mb-0"><i class="bi bi-hdd-network me-2" style="color:var(--brand-1)"></i>' + escapeHtml(c.clusterName) +
+                        (isCurrent ? ' <span class="badge badge-primary ms-1">当前</span>' : '') + '</h5>' +
+                      '<span class="badge badge-' + statusColor + '">' + badge + '</span>' +
+                    '</div>' +
+                    '<div class="row text-center g-2">' +
+                      cell(c.brokerOnline + '/' + c.brokerTotal, false, 'Broker在线') +
+                      cell(c.topicCount, false, 'Topic数') +
+                      cell(formatNum(c.totalLag), c.totalLag > 10000, '总积压') +
+                      cell(c.underReplicatedPartitions || 0, (c.underReplicatedPartitions || 0) > 0, '副本不足') +
+                      cell(c.offlinePartitions || 0, (c.offlinePartitions || 0) > 0, '离线分区') +
+                      cell(c.activeAlerts || 0, (c.activeAlerts || 0) > 0, '活跃告警') +
+                    '</div>' +
+                    '<div class="d-flex gap-2 mt-3">' +
+                      '<button class="btn btn-outline-primary btn-sm flex-fill" onclick="gotoCluster(\'' + escapeHtml(c.clusterName) + '\',\'/page/broker-health\')"><i class="bi bi-hdd-stack me-1"></i>Broker健康</button>' +
+                      '<button class="btn btn-outline-secondary btn-sm flex-fill" onclick="gotoCluster(\'' + escapeHtml(c.clusterName) + '\',\'/page/alerts\')"><i class="bi bi-bell me-1"></i>告警</button>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>';
+          }).join('');
+        } catch (e) {
+          el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>请求失败</h5><p>' + e.message + '</p></div></div>';
+        }
+      }
+
+      function gotoCluster(name, url) {
+        const sel = document.getElementById('clusterSelect');
+        if (sel) sel.value = name;
+        currentCluster = name;
+        window.location.href = url;
+      }
+
+      function formatNum(n) {
+        n = n || 0;
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+        return n;
+      }
+
+      function toggleOverviewAuto(on) {
+        if (ovTimer) { clearInterval(ovTimer); ovTimer = null; }
+        if (on) ovTimer = setInterval(loadOverview, 30000);
+      }
+
+      document.addEventListener('DOMContentLoaded', function () {
+        const cb = document.getElementById('ovAuto');
+        toggleOverviewAuto(cb ? cb.checked : true);
+      });
+    </script>
+</th:block>
+</html>
