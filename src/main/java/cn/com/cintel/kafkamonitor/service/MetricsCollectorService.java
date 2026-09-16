@@ -161,8 +161,8 @@ public class MetricsCollectorService {
         }
         Map<String, Object> perf = (Map<String, Object>) dataObj;
 
-        savePerfMetric(clusterName, "perf_bytes_in", perf.get("bytesInRate"), now);
-        savePerfMetric(clusterName, "perf_bytes_out", perf.get("bytesOutRate"), now);
+        // 说明：incoming/outgoing-byte-rate 是 AdminClient 自身的 socket 流量（非消息吞吐），
+        // 消息写入/读取速率改由 offset 差值统计的 produce_rate_total / consume_rate_total 提供
         savePerfMetric(clusterName, "perf_latency_avg", perf.get("requestLatencyAvg"), now);
         savePerfMetric(clusterName, "perf_latency_max", perf.get("requestLatencyMax"), now);
         savePerfMetric(clusterName, "perf_io_ratio", perf.get("ioRatio"), now);
@@ -202,9 +202,10 @@ public class MetricsCollectorService {
         }
     }
 
-    /** 计算每个 Topic 每分钟生产条数 */
+    /** 计算每个 Topic 每分钟生产条数，并汇总集群总生产速率 */
     private void collectTopicProduceRate(String clusterName, LocalDateTime now) {
         Map<String, Long> endOffsets = clusterManager.getTopicEndOffsets(clusterName);
+        double totalRate = 0;
         for (Map.Entry<String, Long> entry : endOffsets.entrySet()) {
             String topic = entry.getKey();
             long currentOffset = entry.getValue();
@@ -227,12 +228,16 @@ public class MetricsCollectorService {
                 ratePerMin = 0.0;
             }
             saveMetric(clusterName, "topic_msg_rate", "topic-" + topic, ratePerMin, now);
+            totalRate += ratePerMin;
         }
+        // 汇总：集群总生产速率（条/分钟），供性能监控「消息写入速率」使用
+        saveMetric(clusterName, "produce_rate_total", "cluster", totalRate, now);
     }
 
-    /** 计算每个消费者组每分钟消费条数 */
+    /** 计算每个消费者组每分钟消费条数，并汇总集群总消费速率 */
     private void collectGroupConsumeRate(String clusterName, LocalDateTime now) {
         Map<String, Long> committedOffsets = clusterManager.getGroupCommittedOffsets(clusterName);
+        double totalRate = 0;
         for (Map.Entry<String, Long> entry : committedOffsets.entrySet()) {
             String groupId = entry.getKey();
             long currentOffset = entry.getValue();
@@ -252,7 +257,10 @@ public class MetricsCollectorService {
                 ratePerMin = 0.0;
             }
             saveMetric(clusterName, "group_msg_rate", "group-" + groupId, ratePerMin, now);
+            totalRate += ratePerMin;
         }
+        // 汇总：集群总消费速率（条/分钟），供性能监控「消息读取速率」使用
+        saveMetric(clusterName, "consume_rate_total", "cluster", totalRate, now);
     }
 
     /**

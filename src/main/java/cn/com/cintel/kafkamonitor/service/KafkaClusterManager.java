@@ -1155,6 +1155,10 @@ public class KafkaClusterManager {
             perfResult.put("ioRatio", perfData.getOrDefault("io-ratio", 0.0));
             perfResult.put("ioWaitRatio", perfData.getOrDefault("io-wait-ratio", 0.0));
 
+            // 消息读写速率（条/分钟）：基于 log end offset / committed offset 差值统计，取最近一次集群汇总值
+            perfResult.put("produceRateTotal", latestClusterMetric(clusterName, "produce_rate_total"));
+            perfResult.put("consumeRateTotal", latestClusterMetric(clusterName, "consume_rate_total"));
+
             // 3. 获取集群节点数作为补充
             try {
                 var cluster = adminClient.describeCluster();
@@ -1425,6 +1429,19 @@ public class KafkaClusterManager {
 
     private double round2(double value) {
         return Math.round(value * 100.0) / 100.0;
+    }
+
+    /** 读取指定指标类型最近一次的集群级（metricKey=cluster）汇总值 */
+    private double latestClusterMetric(String clusterName, String metricType) {
+        try {
+            MetricsSnapshot snapshot = metricsSnapshotRepository
+                    .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(
+                            clusterName, metricType, "cluster");
+            return snapshot != null && snapshot.getMetricValue() != null ? snapshot.getMetricValue() : 0.0;
+        } catch (Exception e) {
+            log.debug("读取指标 {} 失败: {}", metricType, e.getMessage());
+            return 0.0;
+        }
     }
 
     // ==================== Topic / 消费者组 拓扑 ====================

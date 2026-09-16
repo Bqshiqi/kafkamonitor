@@ -1828,9 +1828,13 @@ var perfLiveSnapshot = null;      // 最近一次实时指标值（后端无历�
 var perfAutoRefreshTimer = null;  // 自动刷新定时器
 var PERF_AUTO_REFRESH_MS = 20000;
 
-/** 性能指标类型（后端每 30 秒采集一次，供 4 张趋势图共用统一时间轴） */
+/**
+ * 性能指标类型（供 4 张趋势图共用统一时间轴）
+ * - produce_rate_total / consume_rate_total：消息写入/读取速率（条/分钟，由 offset 差值统计，每分钟采集）
+ * - 其余为后端每 30 秒采集一次的性能指标
+ */
 var PERF_METRIC_TYPES = [
-    'perf_bytes_in', 'perf_bytes_out', 'perf_latency_avg', 'perf_latency_max',
+    'produce_rate_total', 'consume_rate_total', 'perf_latency_avg', 'perf_latency_max',
     'perf_io_ratio', 'perf_io_wait_ratio', 'perf_conn_count', 'perf_conn_rate'
 ];
 
@@ -1885,8 +1889,9 @@ async function loadPerformanceMetrics() {
         }
 
         var perf = data.data;
-        var bytesInRate = perf.bytesInRate || 0;
-        var bytesOutRate = perf.bytesOutRate || 0;
+        // 消息写入/读取速率：基于 offset 差值统计（条/分钟），非 AdminClient 的 socket 流量
+        var produceRate = perf.produceRateTotal || 0;
+        var consumeRate = perf.consumeRateTotal || 0;
         var reqRate = perf.requestRate || 0;
         var latencyAvg = perf.requestLatencyAvg || 0;
         var latencyMax = perf.requestLatencyMax || 0;
@@ -1894,8 +1899,8 @@ async function loadPerformanceMetrics() {
 
         // 更新统计卡片（io-ratio / io-wait-ratio 为 0~1 的比例值，展示时换算为百分比并截断到 100%）
         var ioWaitPct = perfRatioToPercent(ioWaitRatio);
-        updateStatCard('statBytesIn', formatBytes(bytesInRate), 'text-success');
-        updateStatCard('statBytesOut', formatBytes(bytesOutRate), 'text-primary');
+        updateStatCard('statBytesIn', formatNumber(Math.round(produceRate)), 'text-success');
+        updateStatCard('statBytesOut', formatNumber(Math.round(consumeRate)), 'text-primary');
         updateStatCard('statReqRate', formatNumber(Math.round(reqRate)), 'text-warning');
         updateStatCard('statLatency', latencyAvg.toFixed(1), 'text-danger');
         updateStatCard('statLatencyMax', latencyMax.toFixed(1), 'text-danger');
@@ -1917,20 +1922,13 @@ async function loadPerformanceMetrics() {
 function updateStatCard(id, value, cls) {
     var el = document.getElementById(id);
     if (!el) return;
-    var unit = ' KB/s';
-    if (id === 'statBytesIn' || id === 'statBytesOut') unit = ' KB/s';
+    var unit = '';
+    // 消息写入/读取速率单位为「条/分钟」（基于 offset 差值统计）
+    if (id === 'statBytesIn' || id === 'statBytesOut') unit = ' 条/分钟';
     else if (id === 'statReqRate') unit = ' req/s';
     else if (id === 'statLatency' || id === 'statLatencyMax') unit = ' ms';
     else if (id === 'statIoWait') unit = ' %';
     el.innerHTML = '<span class="' + cls + '">' + value + '</span>' + unit;
-}
-
-// 格式化字节速率（输入为 B/s，输出 KB/s 或 MB/s）
-function formatBytes(bps) {
-    if (!bps || bps === 0) return '0.0';
-    if (bps < 1024) return bps.toFixed(1) + ' B';
-    if (bps < 1048576) return (bps / 1024).toFixed(1);
-    return (bps / 1048576).toFixed(2) + ' MB';
 }
 
 // 加载性能趋势数据（一次请求取回全部指标，后端返回统一时间轴）
@@ -1950,7 +1948,7 @@ async function loadPerfTrendCharts() {
     renderPerfTrendCharts(trend);
 }
 
-// 渲染 4 张性能趋势图（共用同一时间轴）
+// 渲染性能趋势图（共用同一时间轴）
 function renderPerfTrendCharts(trend) {
     var axis = (trend && trend.axis) ? trend.axis : [];
     var series = (trend && trend.series) || {};
@@ -1961,8 +1959,8 @@ function renderPerfTrendCharts(trend) {
         var p = perfLiveSnapshot;
         axis = [new Date().toLocaleTimeString('zh-CN', { hour12: false })];
         series = {
-            perf_bytes_in: [p.bytesInRate || 0],
-            perf_bytes_out: [p.bytesOutRate || 0],
+            produce_rate_total: [p.produceRateTotal || 0],
+            consume_rate_total: [p.consumeRateTotal || 0],
             perf_latency_avg: [p.requestLatencyAvg || 0],
             perf_latency_max: [p.requestLatencyMax || 0],
             perf_io_ratio: [p.ioRatio || 0],
@@ -1972,29 +1970,24 @@ function renderPerfTrendCharts(trend) {
         };
     }
 
-    var bytesIn = perfToKb(perfTrendValues(series, 'perf_bytes_in'));
-    var bytesOut = perfToKb(perfTrendValues(series, 'perf_bytes_out'));
+    var produceRate = perfTrendValues(series, 'produce_rate_total');
+    var consumeRate = perfTrendValues(series, 'consume_rate_total');
     var ioRatioPct = perfToPercent(perfTrendValues(series, 'perf_io_ratio'));
     var ioWaitPct = perfToPercent(perfTrendValues(series, 'perf_io_wait_ratio'));
 
-    // 1. 消息吞吐量（写入速率，KB/s）
-    renderTrendLineChart('perfMsgRateChart', '吞吐量 (KB/s)', axis, [
-        { label: '写入速率', data: bytesIn, color: '#10b981' }
+    // 1. 读写速率对比（条/分钟）
+    renderTrendLineChart('perfBytesChart', '条/分钟', axis, [
+        { label: '写入（生产）', data: produceRate, color: '#10b981' },
+        { label: '读取（消费）', data: consumeRate, color: '#6366f1' }
     ]);
 
-    // 2. 读写速率对比（KB/s）
-    renderTrendLineChart('perfBytesChart', '速率 (KB/s)', axis, [
-        { label: '写入', data: bytesIn, color: '#10b981' },
-        { label: '读取', data: bytesOut, color: '#6366f1' }
-    ]);
-
-    // 3. 请求延迟分布（平均 / 最大，ms）
+    // 2. 请求延迟分布（平均 / 最大，ms）
     renderTrendLineChart('perfLatencyChart', '延迟 (ms)', axis, [
         { label: '平均延迟', data: perfTrendValues(series, 'perf_latency_avg'), color: '#ef4444' },
         { label: '最大延迟', data: perfTrendValues(series, 'perf_latency_max'), color: '#f59e0b' }
     ]);
 
-    // 4. 连接与 IO 效率（双 Y 轴：左=百分比，右=连接数/速率）
+    // 3. 连接与 IO 效率（双 Y 轴：左=百分比，右=连接数/速率）
     renderPerfEfficiencyChart(axis, ioRatioPct, ioWaitPct,
         perfTrendValues(series, 'perf_conn_count'),
         perfTrendValues(series, 'perf_conn_rate'));
@@ -2012,13 +2005,6 @@ function perfTrendValues(series, type) {
     return ds;
 }
 
-// B/s -> KB/s
-function perfToKb(values) {
-    return (values || []).map(function (v) {
-        return (v === null || v === undefined) ? null : Math.round(v / 1024 * 100) / 100;
-    });
-}
-
 // 0~1 比例 -> 百分比（Kafka 的 io-ratio/io-wait-ratio 偶尔会略大于 1，展示时按 100% 截断）
 function perfRatioToPercent(v) {
     if (v === null || v === undefined) return null;
@@ -2029,13 +2015,12 @@ function perfToPercent(values) {
     return (values || []).map(function (v) { return perfRatioToPercent(v); });
 }
 
-// 加载时序图表（Lag 积压趋势 + 节点健康度）
+// 加载时序图表（消费者组 Lag 积压趋势）
 async function loadPerfTimeSeriesCharts() {
     await loadPerfLagChart();
-    await loadPerfDiskChart();
 }
 
-// 5. 消费者组 Lag 积压趋势（Top 10，阈值颜色告警）
+// 消费者组 Lag 积压趋势（Top 10，阈值颜色告警）
 async function loadPerfLagChart() {
     var canvas = document.getElementById('perfLagChart');
     if (!canvas) return;
@@ -2069,30 +2054,6 @@ async function loadPerfLagChart() {
     } catch (e) {
         console.warn('加载 Lag 趋势失败', e);
         renderEmptyChart('perfLagChart', '加载失败');
-    }
-}
-
-// 6. 节点健康度（在线占比，阈值告警）
-async function loadPerfDiskChart() {
-    var canvas = document.getElementById('perfDiskChart');
-    if (!canvas) return;
-    try {
-        var res = await fetchWithTimeout(
-            API_BASE + '/' + currentCluster + '/monitor/timeseries?type=disk_usage&hours=' + perfTimeRangeHours);
-        var data = await res.json();
-        if (!data.success || !data.data) { renderEmptyChart('perfDiskChart', '暂无节点数据'); return; }
-
-        var datasets = (data.data.datasets || []).map(function(ds) {
-            var last = ds.values && ds.values.length > 0 ? ds.values[ds.values.length - 1] : 100;
-            var color = last < 50 ? '#ef4444' : (last < 100 ? '#f59e0b' : '#10b981');
-            return { label: ds.label === 'cluster' ? '集群在线率' : ds.label, data: ds.values,
-                     borderColor: color, backgroundColor: color };
-        });
-        var labels = (data.data.datasets[0] && data.data.datasets[0].times) || [];
-        renderPerfTimeseriesChart('perfDiskChart', '在线占比 (%)', labels, datasets);
-    } catch (e) {
-        console.warn('加载节点健康度失败', e);
-        renderEmptyChart('perfDiskChart', '加载失败');
     }
 }
 

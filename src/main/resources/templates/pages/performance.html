@@ -20,20 +20,18 @@
         </div>
     </div>
     <div class="stats-grid" id="perfStats">
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-arrow-up-circle text-success"></i></div><div class="stat-info"><div class="stat-label">消息写入速率</div><div class="stat-value" id="statBytesIn"><span class="text-muted">--</span> KB/s</div></div></div>
-        <div class="stat-card"><div class="stat-icon"><i class="bi bi-arrow-down-circle text-primary"></i></div><div class="stat-info"><div class="stat-label">消息读取速率</div><div class="stat-value" id="statBytesOut"><span class="text-muted">--</span> KB/s</div></div></div>
+        <div class="stat-card"><div class="stat-icon"><i class="bi bi-arrow-up-circle text-success"></i></div><div class="stat-info"><div class="stat-label">消息写入速率</div><div class="stat-value" id="statBytesIn"><span class="text-muted">--</span> 条/分钟</div></div></div>
+        <div class="stat-card"><div class="stat-icon"><i class="bi bi-arrow-down-circle text-primary"></i></div><div class="stat-info"><div class="stat-label">消息读取速率</div><div class="stat-value" id="statBytesOut"><span class="text-muted">--</span> 条/分钟</div></div></div>
         <div class="stat-card"><div class="stat-icon"><i class="bi bi-lightning-charge text-warning"></i></div><div class="stat-info"><div class="stat-label">请求速率</div><div class="stat-value" id="statReqRate"><span class="text-muted">--</span> req/s</div></div></div>
         <div class="stat-card"><div class="stat-icon"><i class="bi bi-clock-history text-danger"></i></div><div class="stat-info"><div class="stat-label">平均延迟</div><div class="stat-value" id="statLatency"><span class="text-muted">--</span> ms</div></div></div>
         <div class="stat-card"><div class="stat-icon"><i class="bi bi-exclamation-triangle text-danger"></i></div><div class="stat-info"><div class="stat-label">最大延迟 (P100)</div><div class="stat-value" id="statLatencyMax"><span class="text-muted">--</span> ms</div></div></div>
         <div class="stat-card"><div class="stat-icon"><i class="bi bi-hdd-stack text-warning"></i></div><div class="stat-info"><div class="stat-label">IO 等待率</div><div class="stat-value" id="statIoWait"><span class="text-muted">--</span> %</div></div></div>
     </div>
     <div class="row g-4">
-        <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-graph-up-arrow me-1"></i>消息吞吐量趋势 (KB/s)</h6><div style="height:240px"><canvas id="perfMsgRateChart"></canvas></div></div></div></div>
-        <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-arrow-left-right me-1"></i>读写速率对比 (KB/s)</h6><div style="height:240px"><canvas id="perfBytesChart"></canvas></div></div></div></div>
+        <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-arrow-left-right me-1"></i>读写速率对比（生产 vs 消费，条/分钟）</h6><div style="height:240px"><canvas id="perfBytesChart"></canvas></div></div></div></div>
         <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-hourglass-split me-1"></i>请求延迟趋势 (ms)</h6><div style="height:240px"><canvas id="perfLatencyChart"></canvas></div></div></div></div>
         <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-speedometer me-1"></i>连接与 IO 效率 <span class="text-muted" style="font-size:11px;font-weight:400;">（左轴:百分比 / 右轴:连接数）</span></h6><div style="height:240px"><canvas id="perfConnectionChart"></canvas></div></div></div></div>
         <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-graph-down-arrow me-1"></i>消费者组 Lag 积压趋势 (Top 10)</h6><div style="height:260px"><canvas id="perfLagChart"></canvas></div></div></div></div>
-        <div class="col-md-6"><div class="card chart-card"><div class="card-body"><h6 class="card-title"><i class="bi bi-hdd me-1"></i>节点健康度（在线占比）</h6><div style="height:260px"><canvas id="perfDiskChart"></canvas></div></div></div></div>
     </div>
     </div>
 </th:block>
