@@ -59,6 +59,11 @@ public class AlertEvent {
     @Column(name = "notified_channels", columnDefinition = "TEXT")
     private String notifiedChannels;
 
+    /** 是否已读（系统内通知的已读标记） */
+    @Column(name = "read_flag")
+    @Builder.Default
+    private Boolean readFlag = false;
+
     @Column(name = "first_fired_at")
     private LocalDateTime firstFiredAt;
 

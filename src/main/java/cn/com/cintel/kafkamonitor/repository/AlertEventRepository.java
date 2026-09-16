@@ -3,10 +3,13 @@ package cn.com.cintel.kafkamonitor.repository;
 import cn.com.cintel.kafkamonitor.entity.AlertEvent;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,4 +30,23 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
     void deleteResolvedBefore(@Param("before") java.time.LocalDateTime before);
 
     List<AlertEvent> findByStatus(String status, Pageable pageable);
+
+    // ==================== 已读（系统内通知） ====================
+
+    long countByReadFlagFalse();
+
+    long countByReadFlagFalseAndClusterName(String clusterName);
+
+    /** 一键已读：全部未读事件 */
+    @Modifying
+    @Transactional
+    @Query("UPDATE AlertEvent e SET e.readFlag = true, e.updateTime = :now WHERE e.readFlag = false")
+    int markAllRead(@Param("now") LocalDateTime now);
+
+    /** 一键已读：指定集群的未读事件 */
+    @Modifying
+    @Transactional
+    @Query("UPDATE AlertEvent e SET e.readFlag = true, e.updateTime = :now "
+            + "WHERE e.readFlag = false AND e.clusterName = :clusterName")
+    int markAllReadByCluster(@Param("clusterName") String clusterName, @Param("now") LocalDateTime now);
 }

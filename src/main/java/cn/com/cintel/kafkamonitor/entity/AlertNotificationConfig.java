@@ -9,7 +9,7 @@ import lombok.NoArgsConstructor;
 import java.time.LocalDateTime;
 
 /**
- * 告警通知渠道配置（Webhook / 邮件）
+ * 告警通知渠道配置（系统内通知 / Webhook / 邮件）
  */
 @Entity
 @Table(name = "alert_notification_config")
@@ -23,7 +23,7 @@ public class AlertNotificationConfig {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** 渠道类型：WEBHOOK / EMAIL */
+    /** 渠道类型：IN_APP（系统内通知） / WEBHOOK / EMAIL */
     @Column(name = "channel_type", nullable = false, length = 20)
     private String channelType;
 

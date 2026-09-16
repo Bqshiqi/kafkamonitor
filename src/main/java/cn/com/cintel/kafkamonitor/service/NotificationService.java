@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.Properties;
 
 /**
- * 告警通知发送服务：支持 Webhook（通用 HTTP POST，兼容钉钉/企业微信/Slack/自定义）与邮件。
+ * 告警通知发送服务：支持系统内通知（IN_APP）、Webhook（通用 HTTP POST，兼容钉钉/企业微信/Slack/自定义）与邮件。
  */
 @Service
 public class NotificationService {
@@ -49,11 +49,23 @@ public class NotificationService {
 
     public void send(AlertEvent event, AlertNotificationConfig cfg) {
         if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
-        if ("WEBHOOK".equalsIgnoreCase(cfg.getChannelType())) {
+        String type = cfg.getChannelType();
+        if ("WEBHOOK".equalsIgnoreCase(type)) {
             sendWebhook(event, cfg);
-        } else if ("EMAIL".equalsIgnoreCase(cfg.getChannelType())) {
+        } else if ("EMAIL".equalsIgnoreCase(type)) {
             sendEmail(event, cfg);
+        } else if ("IN_APP".equalsIgnoreCase(type)) {
+            sendInApp(event, cfg);
         }
+    }
+
+    /**
+     * 系统内通知：不对外发送任何请求。
+     * 告警事件本身已落库并在「告警中心」可见，此处仅记录日志，作为「只在系统内通知」的渠道。
+     */
+    private void sendInApp(AlertEvent event, AlertNotificationConfig cfg) {
+        log.info("站内通知[{}] 生成: [{}] {} - {} (集群: {})",
+                cfg.getName(), event.getSeverity(), event.getRuleName(), event.getMessage(), event.getClusterName());
     }
 
     private void sendWebhook(AlertEvent event, AlertNotificationConfig cfg) {

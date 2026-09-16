@@ -161,6 +161,40 @@ public class AlertController {
         return ok("message", "已清理 7 天前已恢复的事件");
     }
 
+    // ==================== 系统内通知（已读） ====================
+
+    /** 单条标记已读 */
+    @PostMapping("/events/{id}/read")
+    public ResponseEntity<Map<String, Object>> readEvent(@PathVariable Long id) {
+        Optional<AlertEvent> opt = eventRepository.findById(id);
+        if (opt.isEmpty()) return bad("事件不存在");
+        AlertEvent event = opt.get();
+        event.setReadFlag(true);
+        eventRepository.save(event);
+        return ok("message", "已标记为已读");
+    }
+
+    /** 一键已读：不传 cluster 时标记全部未读事件，传 cluster 时仅标记该集群 */
+    @PostMapping("/events/read-all")
+    public ResponseEntity<Map<String, Object>> readAllEvents(@RequestParam(required = false) String cluster) {
+        int count;
+        if (cluster != null && !cluster.isBlank()) {
+            count = eventRepository.markAllReadByCluster(cluster, java.time.LocalDateTime.now());
+        } else {
+            count = eventRepository.markAllRead(java.time.LocalDateTime.now());
+        }
+        return ok("count", count, "已标记 " + count + " 条为已读");
+    }
+
+    /** 未读数量：不传 cluster 时统计全部 */
+    @GetMapping("/events/unread-count")
+    public ResponseEntity<Map<String, Object>> unreadCount(@RequestParam(required = false) String cluster) {
+        long count = (cluster != null && !cluster.isBlank())
+                ? eventRepository.countByReadFlagFalseAndClusterName(cluster)
+                : eventRepository.countByReadFlagFalse();
+        return ok("count", count);
+    }
+
     // ==================== 辅助 ====================
 
     private ResponseEntity<Map<String, Object>> ok(String key, Object data) {

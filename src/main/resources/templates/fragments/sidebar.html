@@ -30,7 +30,7 @@
                     <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'overview' ? 'active' : ''}" href="/page/overview" data-tooltip="集群总览"><i class="bi bi-grid-1x2"></i><span>集群总览</span></a></li>
                     <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'broker-health' ? 'active' : ''}" href="/page/broker-health" data-tooltip="Broker健康"><i class="bi bi-hdd-stack"></i><span>Broker健康</span></a></li>
                     <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'rebalance' ? 'active' : ''}" href="/page/rebalance" data-tooltip="重平衡监控"><i class="bi bi-arrow-repeat"></i><span>重平衡监控</span></a></li>
-                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'alerts' ? 'active' : ''}" href="/page/alerts" data-tooltip="告警中心"><i class="bi bi-bell"></i><span>告警中心</span></a></li>
+                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'alerts' ? 'active' : ''}" href="/page/alerts" data-tooltip="告警中心"><i class="bi bi-bell"></i><span>告警中心</span><span class="badge badge-danger ms-auto" id="navAlertBadge" style="display:none;font-size:10px;">0</span></a></li>
                 </ul>
             </div>
         </div>

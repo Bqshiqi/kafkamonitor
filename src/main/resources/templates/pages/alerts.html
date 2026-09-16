@@ -39,15 +39,16 @@
 
     <!-- 告警事件 -->
     <div class="card">
-        <div class="card-header"><h5><i class="bi bi-list-check me-2"></i>告警事件 <span class="text-muted" id="eventsScopeHint" style="font-size:12px;font-weight:400;"></span></h5>
+        <div class="card-header"><h5><i class="bi bi-list-check me-2"></i>告警事件 <span class="text-muted" id="eventsScopeHint" style="font-size:12px;font-weight:400;"></span> <span class="badge badge-danger ms-1" id="eventsUnreadBadge" style="display:none;">0</span></h5>
             <div class="section-actions">
+                <button class="btn btn-sm btn-outline-primary" onclick="markAllRead()"><i class="bi bi-check2-all me-1"></i>一键已读</button>
                 <button class="btn btn-sm btn-outline-secondary" onclick="cleanupEvents()"><i class="bi bi-trash me-1"></i>清理已恢复</button>
             </div>
         </div>
         <div class="card-body p-0">
             <div class="table-container">
                 <table class="table">
-                    <thead><tr><th>级别</th><th>规则</th><th>集群</th><th>指标值 / 阈值</th><th>详情</th><th>首次</th><th>最近</th><th>状态</th><th>操作</th></tr></thead>
+                    <thead><tr><th>级别</th><th>规则</th><th>集群</th><th>指标值 / 阈值</th><th>详情</th><th>首次</th><th>最近</th><th>状态</th><th>已读</th><th>操作</th></tr></thead>
                     <tbody id="eventsBody"></tbody>
                 </table>
             </div>
@@ -89,7 +90,7 @@
                 <div class="row">
                     <div class="col-md-6 mb-3"><label class="form-label">渠道名称 <span class="text-danger">*</span></label><input type="text" class="form-control" id="channelName" placeholder="例如：钉钉运维群"></div>
                     <div class="col-md-6 mb-3"><label class="form-label">渠道类型</label><select class="form-select" id="channelType" onchange="onChannelTypeChange()">
-                        <option value="WEBHOOK">Webhook（钉钉/企业微信/Slack/自定义）</option><option value="EMAIL">邮件</option></select></div>
+                        <option value="IN_APP">系统内通知（仅站内提示，不对外发送）</option><option value="WEBHOOK">Webhook（钉钉/企业微信/Slack/自定义）</option><option value="EMAIL">邮件</option></select></div>
                     <div class="col-12 mb-3"><label class="form-label">配置 (JSON)</label>
                         <textarea class="form-control font-monospace" id="channelConfig" rows="6" style="font-size:12px"></textarea>
                         <small class="text-muted" id="channelConfigHint"></small></div>
@@ -128,6 +129,10 @@
             const hint = document.getElementById('eventsScopeHint');
             if (hint) hint.textContent = currentCluster ? '（仅显示：' + currentCluster + '）' : '';
             renderEvents(scoped);
+            const unread = scoped.filter(ev => !ev.readFlag).length;
+            const ub = document.getElementById('eventsUnreadBadge');
+            if (ub) { ub.textContent = unread; ub.style.display = unread > 0 ? '' : 'none'; }
+            if (typeof refreshAlertBadge === 'function') refreshAlertBadge();
           }
         } catch (err) {
           showToast('加载告警数据失败: ' + err.message, 'error');
@@ -162,10 +167,16 @@
         if (channels.length === 0) { body.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">暂无渠道，点击右上角「新增渠道」</td></tr>'; return; }
         body.innerHTML = channels.map(function (ch) {
           let cfgText = '-';
-          try { const o = JSON.parse(ch.configJson || '{}'); cfgText = ch.channelType === 'WEBHOOK' ? (o.url || '-') : ((o.smtpHost || '-') + ' → ' + (o.to || '-')); } catch (e) {}
+          try {
+            const o = JSON.parse(ch.configJson || '{}');
+            cfgText = ch.channelType === 'WEBHOOK' ? (o.url || '-')
+              : (ch.channelType === 'IN_APP' ? '站内通知（无外部推送）' : ((o.smtpHost || '-') + ' → ' + (o.to || '-')));
+          } catch (e) {}
+          const typeText = ch.channelType === 'IN_APP' ? '系统内通知' : ch.channelType;
+          const typeBadge = ch.channelType === 'IN_APP' ? 'badge-primary' : 'badge-info';
           return '<tr>' +
             '<td><strong>' + escapeHtml(ch.name) + '</strong></td>' +
-            '<td><span class="badge badge-info">' + ch.channelType + '</span></td>' +
+            '<td><span class="badge ' + typeBadge + '">' + typeText + '</span></td>' +
             '<td><code style="font-size:11px;">' + escapeHtml(cfgText) + '</code></td>' +
             '<td>' + (ch.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>') + '</td>' +
             '<td><div class="action-buttons">' +
@@ -184,8 +195,11 @@
         if (events.length === 0) { body.innerHTML = ''; if (empty) empty.style.display = 'block'; return; }
         if (empty) empty.style.display = 'none';
         body.innerHTML = events.map(function (ev) {
-          return '<tr>' +
-            '<td><span class="badge ' + severityBadge(ev.severity) + '">' + ev.severity + '</span></td>' +
+          const unread = !ev.readFlag;
+          const rowStyle = unread ? ' style="background:rgba(239,68,68,0.05);"' : '';
+          return '<tr' + rowStyle + '>' +
+            '<td><span class="badge ' + severityBadge(ev.severity) + '">' + ev.severity + '</span>' +
+              (unread ? ' <span class="badge badge-danger">未读</span>' : '') + '</td>' +
             '<td>' + escapeHtml(ev.ruleName || '-') + '</td>' +
             '<td>' + escapeHtml(ev.clusterName || '-') + '</td>' +
             '<td>' + (ev.metricValue != null ? ev.metricValue : '-') + ' / ' + (ev.threshold != null ? ev.threshold : '-') + '</td>' +
@@ -193,7 +207,12 @@
             '<td>' + fmtTime(ev.firstFiredAt) + '</td>' +
             '<td>' + fmtTime(ev.lastFiredAt) + '</td>' +
             '<td>' + (ev.status === 'FIRING' ? '<span class="badge badge-danger">触发中</span>' : '<span class="badge badge-success">已恢复</span>') + '</td>' +
-            '<td>' + (ev.status === 'FIRING' ? '<button class="btn-success-action" onclick="resolveEvent(' + ev.id + ')"><i class="bi bi-check-lg"></i> 恢复</button>' : '') + '</td>' +
+            '<td>' + (ev.readFlag ? '<span class="text-muted" style="font-size:12px;">已读</span>'
+                                  : '<span class="text-danger" style="font-size:12px;font-weight:600;">未读</span>') + '</td>' +
+            '<td><div class="action-buttons">' +
+              (unread ? '<button class="btn-info-action" onclick="markEventRead(' + ev.id + ')" title="标记已读"><i class="bi bi-check2"></i></button>' : '') +
+              (ev.status === 'FIRING' ? '<button class="btn-success-action" onclick="resolveEvent(' + ev.id + ')" title="恢复"><i class="bi bi-check-lg"></i> 恢复</button>' : '') +
+            '</div></td>' +
             '</tr>';
         }).join('');
       }
@@ -295,10 +314,16 @@
         const t = document.getElementById('channelType').value;
         const hint = document.getElementById('channelConfigHint');
         const ta = document.getElementById('channelConfig');
-        if (t === 'WEBHOOK') {
+        if (t === 'IN_APP') {
+          ta.readOnly = true;
+          ta.value = '{}';
+          hint.textContent = '系统内通知：告警仅在「告警中心」展示并触发页面提示，不发送 Webhook / 邮件，无需配置。';
+        } else if (t === 'WEBHOOK') {
+          ta.readOnly = false;
           ta.value = '{\n  "url": "https://oapi.dingtalk.com/robot/send?access_token=xxx"\n}';
           hint.textContent = '钉钉/企业微信/Slack/自定义均可，系统将以 POST application/json 推送告警正文。';
         } else {
+          ta.readOnly = false;
           ta.value = '{\n  "smtpHost": "smtp.example.com",\n  "smtpPort": 465,\n  "username": "user@example.com",\n  "password": "***",\n  "from": "user@example.com",\n  "to": "a@example.com,b@example.com",\n  "useSsl": true\n}';
           hint.textContent = '邮件以 JavaMail 发送，useSsl=true 使用 465 端口 SSL。';
         }
@@ -314,12 +339,13 @@
           document.getElementById('channelName').value = ch.name || '';
           document.getElementById('channelType').value = ch.channelType;
           document.getElementById('channelConfig').value = ch.configJson || '';
+          document.getElementById('channelConfig').readOnly = (ch.channelType === 'IN_APP');
           document.getElementById('channelEnabled').checked = ch.enabled !== false;
         } else {
           document.getElementById('channelModalTitle').innerHTML = '<i class="bi bi-plus-lg me-2"></i>新增渠道';
           document.getElementById('channelId').value = '';
           document.getElementById('channelName').value = '';
-          document.getElementById('channelType').value = 'WEBHOOK';
+          document.getElementById('channelType').value = 'IN_APP';
           document.getElementById('channelEnabled').checked = true;
           onChannelTypeChange();
         }
@@ -366,6 +392,29 @@
         const data = await res.json();
         if (data.success) { showToast('事件已恢复', 'success'); loadAlerts(); }
         else showToast('操作失败: ' + data.error, 'error');
+      }
+
+      async function markEventRead(id) {
+        try {
+          const res = await fetch('/api/alerts/events/' + id + '/read', { method: 'POST' });
+          const data = await res.json();
+          if (data.success) { loadAlerts(); }
+          else showToast('操作失败: ' + data.error, 'error');
+        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+      }
+
+      // 一键已读：仅标记当前所选集群范围内的未读事件（未选集群时标记全部）
+      async function markAllRead() {
+        try {
+          const url = '/api/alerts/events/read-all' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '');
+          const res = await fetch(url, { method: 'POST' });
+          const data = await res.json();
+          if (data.success) {
+            showToast(data.message || '已全部标记为已读', 'success');
+            loadAlerts();
+            if (typeof refreshAlertBadge === 'function') refreshAlertBadge();
+          } else showToast('操作失败: ' + data.error, 'error');
+        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
       }
 
       async function cleanupEvents() {

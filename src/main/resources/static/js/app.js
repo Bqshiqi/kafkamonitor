@@ -116,22 +116,38 @@ async function pollAlerts() {
     try {
         const res = await fetchWithTimeout('/api/alerts/events?status=FIRING');
         const data = await res.json();
-        if (!data.success || !data.events) return;
-        const seen = JSON.parse(localStorage.getItem('alertSeenIds') || '[]');
-        const seenSet = new Set(seen);
-        let changed = false;
-        data.events.forEach(function (ev) {
-            if (!seenSet.has(ev.id)) {
-                seenSet.add(ev.id);
-                changed = true;
-                const color = ev.severity === 'CRITICAL' ? 'danger' : (ev.severity === 'WARNING' ? 'warning' : 'info');
-                showToast('[' + ev.severity + '] ' + ev.clusterName + ': ' + ev.message, color);
+        if (data.success && data.events) {
+            const seen = JSON.parse(localStorage.getItem('alertSeenIds') || '[]');
+            const seenSet = new Set(seen);
+            let changed = false;
+            data.events.forEach(function (ev) {
+                if (!seenSet.has(ev.id)) {
+                    seenSet.add(ev.id);
+                    changed = true;
+                    const color = ev.severity === 'CRITICAL' ? 'danger' : (ev.severity === 'WARNING' ? 'warning' : 'info');
+                    showToast('[' + ev.severity + '] ' + ev.clusterName + ': ' + ev.message, color);
+                }
+            });
+            if (changed) {
+                localStorage.setItem('alertSeenIds', JSON.stringify(Array.from(seenSet).slice(-200)));
             }
-        });
-        if (changed) {
-            localStorage.setItem('alertSeenIds', JSON.stringify(Array.from(seenSet).slice(-200)));
         }
     } catch (e) { /* 忽略轮询错误 */ }
+    refreshAlertBadge();
+}
+
+/** 刷新侧边栏「告警中心」未读角标（系统内通知） */
+async function refreshAlertBadge() {
+    const badge = document.getElementById('navAlertBadge');
+    if (!badge) return;
+    try {
+        const res = await fetchWithTimeout('/api/alerts/events/unread-count');
+        const data = await res.json();
+        if (!data.success) return;
+        const n = data.count || 0;
+        badge.textContent = n > 99 ? '99+' : n;
+        badge.style.display = n > 0 ? '' : 'none';
+    } catch (e) { /* 忽略角标刷新错误 */ }
 }
 
 // 离开页面时关闭 WebSocket
