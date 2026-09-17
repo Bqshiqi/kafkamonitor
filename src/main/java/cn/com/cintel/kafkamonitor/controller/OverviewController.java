@@ -5,6 +5,7 @@ import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.repository.AlertEventRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
+import cn.com.cintel.kafkamonitor.repository.ConnectClusterRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
@@ -27,6 +28,7 @@ public class OverviewController {
     private final MetricsSnapshotRepository metricsSnapshotRepository;
     private final AlertEventRepository alertEventRepository;
     private final TopicRecordRepository topicRecordRepository;
+    private final ConnectClusterRepository connectClusterRepository;
     private final KafkaClusterManager clusterManager;
 
     public OverviewController(KafkaClusterRepository kafkaClusterRepository,
@@ -34,12 +36,14 @@ public class OverviewController {
                              MetricsSnapshotRepository metricsSnapshotRepository,
                              AlertEventRepository alertEventRepository,
                              TopicRecordRepository topicRecordRepository,
+                             ConnectClusterRepository connectClusterRepository,
                              KafkaClusterManager clusterManager) {
         this.kafkaClusterRepository = kafkaClusterRepository;
         this.brokerNodeRepository = brokerNodeRepository;
         this.metricsSnapshotRepository = metricsSnapshotRepository;
         this.alertEventRepository = alertEventRepository;
         this.topicRecordRepository = topicRecordRepository;
+        this.connectClusterRepository = connectClusterRepository;
         this.clusterManager = clusterManager;
     }
 
@@ -90,6 +94,14 @@ public class OverviewController {
         s.put("brokerOnline", online);
         s.put("brokerOffline", nodes.size() - online);
 
+        // Rack 数（broker_node 表去重非空 rack）
+        long rackCount = nodes.stream()
+                .map(BrokerNode::getRack)
+                .filter(r -> r != null && !r.isBlank())
+                .distinct()
+                .count();
+        s.put("rackCount", rackCount);
+
         try {
             Map<String, Object> h = clusterManager.getClusterHealth(name);
             if (Boolean.TRUE.equals(h.get("success"))) {
@@ -97,12 +109,38 @@ public class OverviewController {
                 s.put("offlinePartitions", h.get("offlinePartitions"));
                 s.put("totalPartitions", h.get("totalPartitions"));
                 s.put("controllerId", h.get("controllerId"));
+                s.put("controllerHost", h.get("controllerHost"));
+                s.put("clusterId", h.get("clusterId"));
+                s.put("totalReplicas", h.get("totalReplicas"));
+                s.put("inSyncReplicas", h.get("inSyncReplicas"));
             }
         } catch (Exception ignore) { /* 集群不可达时跳过健康指标 */ }
 
         MetricsSnapshot lagSnap = metricsSnapshotRepository
                 .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "consumer_lag_total", "cluster");
         s.put("totalLag", lagSnap != null ? lagSnap.getMetricValue() : 0);
+
+        // 集群级生产/消费速率（条/分钟，最近一次采样）
+        MetricsSnapshot produceSnap = metricsSnapshotRepository
+                .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "produce_rate_total", "cluster");
+        MetricsSnapshot consumeSnap = metricsSnapshotRepository
+                .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "consume_rate_total", "cluster");
+        s.put("produceRate", produceSnap != null ? produceSnap.getMetricValue() : 0);
+        s.put("consumeRate", consumeSnap != null ? consumeSnap.getMetricValue() : 0);
+
+        // Connect 实例数
+        try {
+            s.put("connectInstanceCount", connectClusterRepository.findByClusterName(name).size());
+        } catch (Exception ignore) {
+            s.put("connectInstanceCount", 0);
+        }
+
+        // 消费者组数量（仅列组，不拉取位点，开销较小）
+        try {
+            s.put("consumerGroupCount", clusterManager.listConsumerGroups(name).size());
+        } catch (Exception ignore) {
+            s.put("consumerGroupCount", null);
+        }
 
         long activeAlerts = alertEventRepository.findByClusterNameAndStatus(name, "FIRING").size();
         s.put("activeAlerts", activeAlerts);

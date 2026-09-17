@@ -350,9 +350,15 @@ public class KafkaClusterManager {
             return data;
         }
         try {
-            Node controller = adminClient.describeCluster().controller().get(10, TimeUnit.SECONDS);
+            DescribeClusterResult clusterResult = adminClient.describeCluster();
+            Node controller = clusterResult.controller().get(10, TimeUnit.SECONDS);
             data.put("controllerId", controller != null ? controller.id() : -1);
             data.put("controllerHost", controller != null ? (controller.host() + ":" + controller.port()) : "unknown");
+            try {
+                data.put("clusterId", clusterResult.clusterId().get(10, TimeUnit.SECONDS));
+            } catch (Exception ignore) {
+                data.put("clusterId", null);
+            }
 
             Collection<String> topicNames = adminClient.listTopics().names().get(10, TimeUnit.SECONDS);
             DescribeTopicsResult dtr = adminClient.describeTopics(topicNames);

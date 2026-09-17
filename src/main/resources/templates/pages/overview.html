@@ -25,6 +25,9 @@
 
     <!-- 页签 1：总览（集群健康） -->
     <div id="tab-summary" class="cluster-tab-panel">
+        <!-- 集群标签（身份 / 规模 / 吞吐，与统计卡片同一视觉语言） -->
+        <div class="tag-grid" id="clusterTags"></div>
+
         <div class="stats-grid">
             <div class="stat-card"><div class="stat-icon success"><i class="bi bi-hdd-network"></i></div><div class="stat-info"><h6>Broker 在线</h6><h3 id="ovBrokerOnline">-</h3></div></div>
             <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数</h6><h3 id="ovTopicCount">-</h3></div></div>
@@ -93,8 +96,22 @@
     </div>
 
     <style>
+        /* 集群标签：迷你卡片，复用 .stat-card / .stat-icon 视觉语言
+           12 个标签按内容分 3 组（集群标识 / 分区与副本 / 消费与集成），
+           固定 4 列 × 3 行对齐；grid-auto-rows:1fr 保证每张卡片等高等宽 */
+        .tag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 14px; margin-bottom: 18px; }
+        @media (min-width: 900px) { .tag-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+        .tag-grid .stat-card { padding: 14px 16px; gap: 12px; height: 100%; }
+        .tag-grid .stat-icon { width: 38px; height: 38px; border-radius: 10px; font-size: 18px; }
+        .tag-grid .stat-info h6 { font-size: 11px; margin: 0 0 3px; }
+        .tag-grid .stat-info .stat-value {
+            font-size: 13.5px; font-weight: 600; color: var(--text-strong); line-height: 1.35;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+            overflow: hidden; word-break: break-all; max-width: 100%;
+        }
+
         /* 二级页签 */
-        .cluster-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 24px; }
+        .cluster-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
         .cluster-tab { background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 16px; font-size: 15px; font-weight: 500; color: var(--text-muted); cursor: pointer; transition: var(--transition); }
         .cluster-tab:hover { color: var(--text-body); }
         .cluster-tab.active { color: var(--text-strong); font-weight: 600; border-bottom-color: var(--brand-1); }
@@ -180,6 +197,8 @@
         if (!currentCluster) return;
         const nameEl = document.getElementById('ovClusterName');
         if (nameEl) nameEl.textContent = currentCluster;
+        // 确保集群配置已缓存（标签需要 Broker 地址 / 安全协议）
+        if (typeof ensureClustersLoaded === 'function') await ensureClustersLoaded();
         try {
           const res = await fetchWithTimeout('/api/overview/cluster/' + encodeURIComponent(currentCluster));
           const data = await res.json();
@@ -195,6 +214,7 @@
           setOvText('ovOffline', s.offlinePartitions != null ? s.offlinePartitions : '-', (s.offlinePartitions || 0) > 0);
           setOvText('ovAlerts', s.activeAlerts || 0, (s.activeAlerts || 0) > 0);
           renderClusterStatus(s.status);
+          renderClusterTags(s);
         } catch (e) {
           showToast('请求失败: ' + e.message, 'error');
         }
@@ -220,6 +240,68 @@
         const m = map[status] || ['', status || '未知'];
         wrap.className = 'cluster-status ' + m[0];
         txt.textContent = m[1];
+      }
+
+      /** 当前集群的连接配置（来自 /api/clusters 缓存，由 initPage 预加载） */
+      function currentClusterConfig() {
+        return (allClustersCache || []).find(function (c) { return c.clusterName === currentCluster; }) || null;
+      }
+
+      /** 渲染集群标签：12 张迷你卡片（身份 4 + 规模 5 + 吞吐 3），与统计卡片同一视觉语言 */
+      function renderClusterTags(s) {
+        const box = document.getElementById('clusterTags');
+        if (!box) return;
+        const cfg = currentClusterConfig();
+        const cards = [];
+        const add = function (label, value, icon, color, title) {
+          if (value === undefined || value === null || value === '') return;
+          cards.push('<div class="stat-card"' + (title ? ' title="' + escapeHtml(String(title)) + '"' : '') + '>' +
+            '<div class="stat-icon ' + (color || 'primary') + '"><i class="bi ' + icon + '"></i></div>' +
+            '<div class="stat-info"><h6>' + label + '</h6>' +
+            '<div class="stat-value">' + escapeHtml(String(value)) + '</div></div>' +
+            '</div>');
+        };
+
+        // ① 集群标识（4）：Broker 地址 / 安全协议 / 集群 ID / 控制器
+        if (cfg) {
+          add('Broker 地址', cfg.bootstrapServers, 'bi-hdd-network', 'primary', cfg.bootstrapServers);
+          const proto = cfg.securityProtocol || 'PLAINTEXT';
+          const protoText = (proto.indexOf('SASL') === 0 && cfg.saslMechanism) ? proto + ' · ' + cfg.saslMechanism : proto;
+          add('安全协议', protoText, 'bi-shield-lock', 'primary', protoText);
+        }
+        const clusterId = s.clusterId ? String(s.clusterId) : null;
+        add('集群 ID', clusterId, 'bi-upc-scan', 'info', clusterId);
+        add('控制器', (s.controllerId != null && s.controllerId >= 0) ? '#' + s.controllerId : null,
+            'bi-cpu', 'info', s.controllerHost);
+
+        // ② 分区与副本（4）：分区总数 / 副本总数 / ISR 比例 / Rack 数
+        add('分区总数', s.totalPartitions, 'bi-diagram-3', 'primary');
+        add('副本总数', s.totalReplicas, 'bi-layers', 'primary');
+        if (s.totalReplicas > 0 && s.inSyncReplicas != null) {
+          const isr = Math.round(s.inSyncReplicas / s.totalReplicas * 1000) / 10;
+          add('ISR 比例', isr + '%',
+              isr < 100 ? 'bi-exclamation-triangle' : 'bi-shield-check',
+              isr < 100 ? 'warning' : 'success',
+              s.inSyncReplicas + ' / ' + s.totalReplicas);
+        }
+        add('Rack 数', s.rackCount, 'bi-box', 'info');
+
+        // ③ 消费与集成（4）：消费者组 / 生产速率 / 消费速率 / Connect 实例
+        add('消费者组', s.consumerGroupCount, 'bi-people', 'info');
+        add('生产速率', formatRate(s.produceRate), 'bi-arrow-up-circle', 'success', '条/分钟（最近一次采样）');
+        add('消费速率', formatRate(s.consumeRate), 'bi-arrow-down-circle', 'primary', '条/分钟（最近一次采样）');
+        add('Connect 实例', s.connectInstanceCount != null ? s.connectInstanceCount + ' 个' : null,
+            'bi-plug', 'info', '该集群关联的 Connect 实例数');
+
+        box.innerHTML = cards.join('');
+      }
+
+      /** 速率格式化（条/分钟） */
+      function formatRate(v) {
+        v = Number(v || 0);
+        if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M 条/分';
+        if (v >= 1000) return (v / 1000).toFixed(1) + 'K 条/分';
+        return Math.round(v) + ' 条/分';
       }
 
       function formatNum(n) {
