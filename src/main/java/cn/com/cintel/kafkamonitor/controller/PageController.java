@@ -33,6 +33,7 @@ public class PageController {
         return "redirect:/page/overview?tab=nodes";
     }
 
+    /** Topic 管理页 */
     @GetMapping("/page/topics")
     public String topicsPage() {
         return "pages/topics";
@@ -58,7 +59,7 @@ public class PageController {
         return "pages/producer";
     }
 
-    /** 拓扑图已合并进「集群总览」，保留旧链接做重定向 */
+    /** 拓扑视图已下线，旧链接统一回到集群总览 */
     @GetMapping("/page/topology")
     public String topologyPage() {
         return "redirect:/page/overview";
@@ -84,6 +85,7 @@ public class PageController {
         return "pages/connect";
     }
 
+    /** 集群总览：总览 / 节点 两个页签 */
     @GetMapping("/page/overview")
     public String overviewPage() {
         return "pages/overview";

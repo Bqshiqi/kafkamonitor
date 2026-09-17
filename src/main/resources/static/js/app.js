@@ -2532,10 +2532,10 @@ async function loadTopology() {
     }
 }
 
-/** 构建 Topic 节点 */
-function topoBuildTopicNode(t) {
+/** 构建 Topic 节点（unsubscribed=true 表示没有任何消费者组订阅，灰化并标注） */
+function topoBuildTopicNode(t, unsubscribed) {
     var el = document.createElement('div');
-    el.className = 'topo-node topo-node-topic';
+    el.className = 'topo-node topo-node-topic' + (unsubscribed ? ' topo-node-unsub' : '');
     el.setAttribute('data-topic', t.name);
     el.innerHTML =
         '<div class="topo-node-title"><i class="bi bi-collection"></i>' +
@@ -2543,7 +2543,9 @@ function topoBuildTopicNode(t) {
         (t.internal ? '<span class="badge badge-secondary ms-1">内部</span>' : '') +
         '</div>' +
         '<div class="topo-node-meta">分区 <b>' + (t.partitionCount || 0) + '</b>' +
-        ' · 总偏移量 <b>' + formatNumber(t.totalOffset || 0) + '</b></div>';
+        ' · 总偏移量 <b>' + formatNumber(t.totalOffset || 0) + '</b>' +
+        (unsubscribed ? '<span class="topo-unsub-tag">无消费者</span>' : '') +
+        '</div>';
     return el;
 }
 
@@ -2704,9 +2706,27 @@ function renderTopology() {
     canvas.appendChild(midCol);
     canvas.appendChild(rightCol);
 
+    // 排序：被订阅的 Topic 在前、未被订阅的在后（配合紧凑布局，让有连线的节点相邻、连线更短更清晰）
+    var subscribedTopic = {};
+    allLinks.forEach(function (l) { subscribedTopic[l.topic] = 1; });
+    topics.sort(function (a, b) {
+        return (subscribedTopic[a.name] ? 0 : 1) - (subscribedTopic[b.name] ? 0 : 1);
+    });
+
     var topicNodeEls = {}, groupNodeEls = {};
+    var unsubDividerAdded = false;
+    var subscribedCount = topics.filter(function (t) { return subscribedTopic[t.name]; }).length;
     topics.forEach(function (t) {
-        var el = topoBuildTopicNode(t);
+        var unsubscribed = !subscribedTopic[t.name];
+        // 在"未被订阅"分组前插入分隔标题（仅当存在被订阅的 Topic 时才需要分隔）
+        if (unsubscribed && !unsubDividerAdded && subscribedCount > 0) {
+            var divider = document.createElement('div');
+            divider.className = 'topo-divider';
+            divider.textContent = '未被订阅的 Topic';
+            leftCol.appendChild(divider);
+            unsubDividerAdded = true;
+        }
+        var el = topoBuildTopicNode(t, unsubscribed);
         leftCol.appendChild(el);
         topicNodeEls[t.name] = el;
     });
@@ -2821,7 +2841,7 @@ window.addEventListener('resize', function () {
 
 // ==================== 集群总览：二级页签（总览 / 节点 / 拓扑） ====================
 const CLUSTER_TAB_KEY = 'kafkaMonitorClusterTab';
-const CLUSTER_TABS = ['summary', 'nodes', 'topology'];
+const CLUSTER_TABS = ['summary', 'nodes'];
 let currentClusterTab = 'summary';
 let clusterTabLoaded = {};
 
@@ -2869,8 +2889,6 @@ async function loadClusterTab(tab) {
             if (typeof loadOverview === 'function') await loadOverview();
         } else if (tab === 'nodes') {
             await loadBrokers();
-        } else if (tab === 'topology') {
-            await loadTopology();
         }
         clusterTabLoaded[tab] = true;
     } catch (e) {

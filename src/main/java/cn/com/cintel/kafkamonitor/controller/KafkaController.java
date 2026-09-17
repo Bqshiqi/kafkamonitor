@@ -103,6 +103,23 @@ public class KafkaController {
     }
     
     /**
+     * Topic 管理页聚合数据：Topic 列表 + 每个 Topic 的订阅组数 / 总积压 / 订阅明细 + 集群汇总。
+     * 注意：该字面量路径优先于 /topics/{topicName} 匹配，因此名为 overview 的 Topic 详情请走列表数据。
+     */
+    @GetMapping("/{clusterName}/topics/overview")
+    public Map<String, Object> getTopicsOverview(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            response.put("success", true);
+            response.put("data", clusterManager.getTopicsOverview(clusterName));
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
      * 获取Topic详情
      */
     @GetMapping("/{clusterName}/topics/{topicName}")
