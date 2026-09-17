@@ -122,10 +122,12 @@ public class AlertController {
                                                          @RequestParam(required = false) String cluster) {
         try {
             List<AlertEvent> events;
-            if (status != null && !status.isBlank()) {
+            if (cluster != null && !cluster.isBlank()) {
+                // 已选定集群：只返回该集群的事件（可选按状态过滤）
+                events = eventRepository.findByClusterNameAndStatusOrderByLastFiredAtDesc(
+                        cluster, (status != null && !status.isBlank()) ? status : "FIRING");
+            } else if (status != null && !status.isBlank()) {
                 events = eventRepository.findByStatusOrderByLastFiredAtDesc(status);
-            } else if (cluster != null && !cluster.isBlank()) {
-                events = eventRepository.findByClusterNameAndStatus(cluster, "FIRING");
             } else {
                 events = eventRepository.findAll();
                 events.sort((a, b) -> {

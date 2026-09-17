@@ -6,9 +6,20 @@ import org.springframework.web.bind.annotation.GetMapping;
 @Controller
 public class PageController {
 
+    /**
+     * 登录后统一进入「集群选择」门户页。
+     * 注意：必须用 redirect 而不是 forward —— forward 会让浏览器地址栏停留在 "/"，
+     * 导致前端按 pathname 判断"是否门户页"时失配。
+     */
     @GetMapping("/")
     public String index() {
-        return "forward:/page/cluster";
+        return "redirect:/page/clusters";
+    }
+
+    /** 集群选择门户（登录后首屏）：选择集群进入监控，也可新建集群 */
+    @GetMapping("/page/clusters")
+    public String clustersPortalPage() {
+        return "pages/clusters";
     }
 
     @GetMapping("/login")

@@ -4,6 +4,9 @@
 
 ## 功能特性
 
+### 集群接入
+0. **集群选择门户** — 登录后先进入集群门户（`/page/clusters`），卡片选择集群「进入监控」；进入后系统**只展示该集群的监控数据**，侧边栏「切换集群」可返回门户；门户同时支持新建/编辑/启停/删除集群
+
 ### 监控
 1. **集群节点管理** — 查看节点列表、在线/离线状态、实时统计卡片，支持动态配置Broker参数
 2. **Topic管理** — 查看/创建/删除Topic，查看分区详情和配置信息，支持修改（增加）分区数
@@ -73,6 +76,7 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 
 | 路由 | 页面 |
 |------|------|
+| `/page/clusters` | 集群选择门户（登录后首屏，选择集群进入） |
 | `/page/cluster` | 集群节点 |
 | `/page/topics` | Topic管理 |
 | `/page/consumers` | 消费者组 |
@@ -98,6 +102,7 @@ templates/
 │   ├── layout.html      ← 公共布局（CSS + 侧边栏 + Modal + Toast）
 │   └── sidebar.html     ← 侧边栏片段（支持 activePage 高亮当前页）
 ├── pages/
+│   ├── clusters.html    ← 集群选择门户（登录后首屏）
 │   ├── cluster.html     ← 集群节点
 │   ├── topics.html      ← Topic管理
 │   ├── consumers.html   ← 消费者组

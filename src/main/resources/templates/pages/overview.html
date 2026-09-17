@@ -3,7 +3,10 @@
       th:replace="~{fragments/layout :: layout(title='集群总览', activePage='overview', content=~{::page-content})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
-        <h2><i class="bi bi-grid-1x2 me-2"></i>集群总览</h2>
+        <h2><i class="bi bi-grid-1x2 me-2"></i>当前集群总览
+            <span class="text-muted" id="ovClusterName" style="font-size:13px;font-weight:400;"></span>
+            <span id="ovStatusBar"></span>
+        </h2>
         <div class="section-actions">
             <div class="form-check form-switch d-inline-flex align-items-center me-2">
                 <input class="form-check-input" type="checkbox" id="ovAuto" checked onchange="toggleOverviewAuto(this.checked)">
@@ -13,10 +16,17 @@
         </div>
     </div>
 
-    <!-- 第一层：全局集群健康卡片 -->
-    <div id="overviewCards" class="row g-4"></div>
+    <!-- 当前集群健康统计 -->
+    <div class="stats-grid">
+        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-hdd-network"></i></div><div class="stat-info"><h6>Broker 在线</h6><h3 id="ovBrokerOnline">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数</h6><h3 id="ovTopicCount">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-hourglass-split"></i></div><div class="stat-info"><h6>总积压</h6><h3 id="ovTotalLag">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>副本不足分区</h6><h3 id="ovUR">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-octagon"></i></div><div class="stat-info"><h6>离线分区</h6><h3 id="ovOffline">-</h3></div></div>
+        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-bell"></i></div><div class="stat-info"><h6>活跃告警</h6><h3 id="ovAlerts">-</h3></div></div>
+    </div>
 
-    <!-- 第二层：当前集群拓扑 -->
+    <!-- 当前集群拓扑 -->
     <div class="section-header" id="topologySection" style="margin-top:30px;">
         <h2><i class="bi bi-diagram-2 me-2"></i>当前集群拓扑 <span class="text-muted" id="topoClusterName" style="font-size:13px;font-weight:400;"></span></h2>
         <div class="section-actions">
@@ -117,91 +127,48 @@
     <script>
       let ovTimer = null;
 
-      // ============ 第一层：全局集群健康卡片 ============
+      /** 当前集群健康统计（单集群） */
       async function loadOverview() {
-        const el = document.getElementById('overviewCards');
-        if (!el) return;
+        if (!currentCluster) return;
+        const nameEl = document.getElementById('ovClusterName');
+        if (nameEl) nameEl.textContent = currentCluster;
         try {
-          const res = await fetchWithTimeout('/api/overview/clusters');
+          const res = await fetchWithTimeout('/api/overview/cluster/' + encodeURIComponent(currentCluster));
           const data = await res.json();
-          if (!data.success) {
-            el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>加载失败</h5><p>' + escapeHtml(data.error || '') + '</p></div></div>';
+          if (!data.success || !data.data) {
+            showToast('加载集群总览失败: ' + (data.error || ''), 'error');
             return;
           }
-          const list = data.data || [];
-          if (list.length === 0) {
-            el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-server"></i><h5>暂无启用集群</h5><p>请在「集群配置」中启用至少一个集群</p></div></div>';
-            return;
-          }
-          el.innerHTML = list.map(function (c) {
-            const statusColor = c.status === 'healthy' ? 'success' : (c.status === 'warning' ? 'warning' : 'danger');
-            const badge = c.status === 'healthy' ? '健康' : (c.status === 'warning' ? '警告' : '严重');
-            const isCurrent = c.clusterName === currentCluster;
-            const cardStyle = isCurrent ? 'border-color:var(--brand-1);box-shadow:0 0 0 3px var(--brand-soft),var(--card-shadow-hover);' : '';
-            const cell = function (v, warn, label) {
-              return '<div class="col-4"><div class="report-stat-value ' + (warn ? 'lag-warning' : '') + '">' + v + '</div><div class="report-stat-label">' + label + '</div></div>';
-            };
-            const name = escapeHtml(c.clusterName);
-            return '' +
-              '<div class="col-lg-4 col-md-6">' +
-                '<div class="card h-100 ov-cluster-card" data-cluster="' + name + '" style="' + cardStyle + '">' +
-                  '<div class="card-body">' +
-                    '<div class="d-flex justify-content-between align-items-center mb-3">' +
-                      '<h5 class="mb-0"><i class="bi bi-hdd-network me-2" style="color:var(--brand-1)"></i>' + name +
-                        '<span class="badge badge-primary ms-1 ov-current-badge" style="' + (isCurrent ? '' : 'display:none;') + '">当前</span></h5>' +
-                      '<span class="badge badge-' + statusColor + '">' + badge + '</span>' +
-                    '</div>' +
-                    '<div class="row text-center g-2">' +
-                      cell(c.brokerOnline + '/' + c.brokerTotal, false, 'Broker在线') +
-                      cell(c.topicCount, false, 'Topic数') +
-                      cell(formatNum(c.totalLag), c.totalLag > 10000, '总积压') +
-                      cell(c.underReplicatedPartitions || 0, (c.underReplicatedPartitions || 0) > 0, '副本不足') +
-                      cell(c.offlinePartitions || 0, (c.offlinePartitions || 0) > 0, '离线分区') +
-                      cell(c.activeAlerts || 0, (c.activeAlerts || 0) > 0, '活跃告警') +
-                    '</div>' +
-                    '<div class="d-flex gap-2 mt-3">' +
-                      '<button class="btn btn-outline-primary btn-sm flex-fill" onclick="gotoClusterTopology(\'' + name + '\')" title="查看该集群拓扑"><i class="bi bi-diagram-2 me-1"></i>拓扑</button>' +
-                      '<button class="btn btn-outline-secondary btn-sm flex-fill" onclick="gotoCluster(\'' + name + '\',\'/page/broker-health\')" title="Broker / 分区级健康"><i class="bi bi-hdd-stack me-1"></i>健康</button>' +
-                      '<button class="btn btn-outline-secondary btn-sm flex-fill" onclick="gotoCluster(\'' + name + '\',\'/page/alerts\')" title="告警中心"><i class="bi bi-bell me-1"></i>告警</button>' +
-                    '</div>' +
-                  '</div>' +
-                '</div>' +
-              '</div>';
-          }).join('');
+          const s = data.data;
+          setOvText('ovBrokerOnline', (s.brokerOnline || 0) + '/' + (s.brokerTotal || 0), (s.brokerTotal || 0) > 0 && (s.brokerOffline || 0) > 0);
+          setOvText('ovTopicCount', s.topicCount || 0);
+          setOvText('ovTotalLag', formatNum(s.totalLag), (s.totalLag || 0) > 10000);
+          setOvText('ovUR', s.underReplicatedPartitions != null ? s.underReplicatedPartitions : '-', (s.underReplicatedPartitions || 0) > 0);
+          setOvText('ovOffline', s.offlinePartitions != null ? s.offlinePartitions : '-', (s.offlinePartitions || 0) > 0);
+          setOvText('ovAlerts', s.activeAlerts || 0, (s.activeAlerts || 0) > 0);
+          renderOvStatus(s.status);
         } catch (e) {
-          el.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>请求失败</h5><p>' + e.message + '</p></div></div>';
+          showToast('请求失败: ' + e.message, 'error');
         }
       }
 
-      /** 仅切换卡片高亮，避免重新请求 */
-      function highlightOverviewCard() {
-        document.querySelectorAll('#overviewCards .ov-cluster-card').forEach(function (card) {
-          const on = card.getAttribute('data-cluster') === currentCluster;
-          card.style.borderColor = on ? 'var(--brand-1)' : '';
-          card.style.boxShadow = on ? '0 0 0 3px var(--brand-soft),var(--card-shadow-hover)' : '';
-          const badge = card.querySelector('.ov-current-badge');
-          if (badge) badge.style.display = on ? '' : 'none';
-        });
+      function setOvText(id, value, warn) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = value;
+        el.style.color = warn ? '#dc2626' : '';
       }
 
-      /** 跳到指定集群：同步侧边栏选择器 + 定位拓扑区 + 加载拓扑 */
-      function gotoClusterTopology(name) {
-        const sel = document.getElementById('clusterSelect');
-        if (sel && Array.from(sel.options).some(function (o) { return o.value === name; })) {
-          sel.value = name;
-        }
-        currentCluster = name;
-        highlightOverviewCard();
-        const sec = document.getElementById('topologySection');
-        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (typeof loadTopology === 'function') loadTopology();
-      }
-
-      function gotoCluster(name, url) {
-        const sel = document.getElementById('clusterSelect');
-        if (sel) sel.value = name;
-        currentCluster = name;
-        window.location.href = url;
+      function renderOvStatus(status) {
+        const el = document.getElementById('ovStatusBar');
+        if (!el) return;
+        const map = {
+          healthy: ['badge-success', '健康'],
+          warning: ['badge-warning', '警告'],
+          critical: ['badge-danger', '严重']
+        };
+        const m = map[status] || ['badge-secondary', status || '未知'];
+        el.innerHTML = '<span class="badge ' + m[0] + '" style="vertical-align:middle;"><i class="bi bi-activity me-1"></i>' + m[1] + '</span>';
       }
 
       function formatNum(n) {

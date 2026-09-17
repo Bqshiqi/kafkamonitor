@@ -22,6 +22,8 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
 
     List<AlertEvent> findByClusterNameAndStatus(String clusterName, String status);
 
+    List<AlertEvent> findByClusterNameAndStatusOrderByLastFiredAtDesc(String clusterName, String status);
+
     Optional<AlertEvent> findFirstByRuleIdAndClusterNameAndStatusOrderByLastFiredAtDesc(
             Long ruleId, String clusterName, String status);
 

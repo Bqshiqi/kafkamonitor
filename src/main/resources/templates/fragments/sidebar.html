@@ -49,9 +49,11 @@
         </div>
         <div class="sidebar-divider"></div>
         <div class="cluster-selector">
-            <label><i class="bi bi-server me-1"></i>选择集群</label>
-            <select id="clusterSelect"><option value="docker-kafka">Docker Kafka</option><option value="default">默认集群</option></select>
-            <small class="text-white-50 mt-2 d-block" style="font-size:10px;"><i class="bi bi-info-circle"></i> 请确保Kafka服务已启动</small>
+            <label><i class="bi bi-server me-1"></i>当前集群</label>
+            <div id="currentClusterName" style="color:#fff;font-size:14px;font-weight:600;word-break:break-all;">-</div>
+            <button class="btn btn-sm btn-outline-light w-100 mt-2" onclick="switchCluster()" style="border-color:rgba(255,255,255,0.15);font-size:11px;">
+                <i class="bi bi-arrow-left-right me-1"></i>切换集群
+            </button>
         </div>
         <div class="sidebar-divider"></div>
         <div class="cluster-selector">

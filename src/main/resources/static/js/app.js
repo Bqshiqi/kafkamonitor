@@ -4,6 +4,51 @@ let currentCluster = 'default';
 // 存储Topic列表缓存
 let topicsCache = [];
 
+// ==================== 集群选择（登录后先进入集群门户） ====================
+const CLUSTER_STORAGE_KEY = 'kafkaMonitorCluster';
+const CLUSTER_PORTAL_PATH = '/page/clusters';
+
+/** 是否为集群选择门户页（优先按页面元素判断，路径判断兜底） */
+function isPortalPage() {
+    if (document.getElementById('portalClusters')) return true;
+    return window.location.pathname.indexOf(CLUSTER_PORTAL_PATH) === 0;
+}
+
+/** 是否为集群配置页（不需要先选集群） */
+function isClusterConfigPage() {
+    return window.location.pathname.indexOf('/page/cluster-config') === 0;
+}
+
+/** 当前页是否必须先选定集群 */
+function requiresCluster() {
+    return !isPortalPage() && !isClusterConfigPage();
+}
+
+function getStoredCluster() {
+    return localStorage.getItem(CLUSTER_STORAGE_KEY) || '';
+}
+
+function setStoredCluster(name) {
+    localStorage.setItem(CLUSTER_STORAGE_KEY, name);
+}
+
+function clearStoredCluster() {
+    localStorage.removeItem(CLUSTER_STORAGE_KEY);
+}
+
+/** 在门户页选择集群并进入监控（默认落到当前集群总览） */
+function enterCluster(name) {
+    if (!name) return;
+    setStoredCluster(name);
+    window.location.href = '/page/overview';
+}
+
+/** 返回门户重新选择集群 */
+function switchCluster() {
+    clearStoredCluster();
+    window.location.href = CLUSTER_PORTAL_PATH;
+}
+
 // 侧边栏折叠切换
 function toggleSidebar() {
     var sidebar = document.querySelector('.sidebar');
@@ -40,15 +85,29 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // 页面初始化：根据 URL 路径加载对应数据（先匹配更具体的路径）
 async function initPage() {
-    // 先加载集群配置：初始化 currentCluster 并绑定侧边栏集群选择器（所有页面通用）
-    // 否则仅靠各页面自身的 ensureClustersLoaded() 时，概览/告警/Broker健康/重平衡等页面
-    // 不会绑定 select 的 onchange，导致切换集群无响应
+    var path = window.location.pathname;
+
+    // 集群选择门户：只需加载集群列表，无需已选集群
+    if (isPortalPage()) {
+        loadPortalClusters();
+        return;
+    }
+
+    // 除门户 / 集群配置外，其余页面必须先选定集群，否则回到门户
+    var needCluster = requiresCluster();
+    if (needCluster && !getStoredCluster()) {
+        window.location.replace(CLUSTER_PORTAL_PATH);
+        return;
+    }
+
+    // 加载集群配置：校验并落地当前集群（已选集群被删除/停用时会回到门户）
     try {
         await ensureClustersLoaded();
     } catch (e) {
         console.warn('初始化集群配置失败:', e);
     }
-    var path = window.location.pathname;
+    if (needCluster && !getStoredCluster()) return; // 已被重定向回门户
+
     if (path.includes('/page/cluster-config')) {
         loadClusterConfigs();
     } else if (path.includes('/page/cluster')) {
@@ -76,7 +135,7 @@ async function initPage() {
     } else if (path.includes('/page/connect')) {
         loadConnectors();
     } else if (path.includes('/page/overview')) {
-        // 集群总览已合并拓扑图：上层为全局健康卡片，下层为当前集群拓扑
+        // 集群总览（当前集群）：单集群健康统计 + 拓扑
         loadOverview();
         loadTopology();
     } else if (path.includes('/page/alerts')) {
@@ -85,40 +144,34 @@ async function initPage() {
         loadBrokerHealth();
     } else if (path.includes('/page/rebalance')) {
         loadRebalance();
+    } else {
+        console.warn('initPage 未匹配到页面加载逻辑, path =', path);
+    }
+
+    // 当前集群就绪后再启动告警轮询（只针对所选集群）
+    if (requiresCluster() && getStoredCluster()) {
+        startAlertPolling();
     }
 }
 
 // 页面加载时自动初始化
 document.addEventListener('DOMContentLoaded', function() {
     initPage();
-    startAlertPolling();
 });
 
-// 集群切换时重新加载当前页面数据（兼容新增页面）
-function reloadCurrentPage() {
-    var p = window.location.pathname;
-    if (p.includes('/page/overview')) {
-        // 合并页：切换集群时刷新健康卡片高亮 + 当前集群拓扑
-        if (typeof loadOverview === 'function') loadOverview();
-        if (typeof loadTopology === 'function') loadTopology();
-    }
-    else if (p.includes('/page/alerts') && typeof loadAlerts === 'function') loadAlerts();
-    else if (p.includes('/page/broker-health') && typeof loadBrokerHealth === 'function') loadBrokerHealth();
-    else if (p.includes('/page/rebalance') && typeof loadRebalance === 'function') loadRebalance();
-    else initPage();
-}
-
-// 全局告警轮询：每 30 秒检查未恢复的告警事件，通过 Toast 提示（避免重复打扰）
+// 全局告警轮询：每 30 秒检查当前集群未恢复的告警事件，通过 Toast 提示（避免重复打扰）
 let alertPollStarted = false;
 function startAlertPolling() {
     if (alertPollStarted) return;
+    if (isPortalPage()) return; // 门户页尚未选定集群，不轮询
     alertPollStarted = true;
     pollAlerts();
     setInterval(pollAlerts, 30000);
 }
 async function pollAlerts() {
+    if (!currentCluster) return;
     try {
-        const res = await fetchWithTimeout('/api/alerts/events?status=FIRING');
+        const res = await fetchWithTimeout('/api/alerts/events?status=FIRING&cluster=' + encodeURIComponent(currentCluster));
         const data = await res.json();
         if (data.success && data.events) {
             const seen = JSON.parse(localStorage.getItem('alertSeenIds') || '[]');
@@ -140,12 +193,13 @@ async function pollAlerts() {
     refreshAlertBadge();
 }
 
-/** 刷新侧边栏「告警中心」未读角标（系统内通知） */
+/** 刷新侧边栏「告警中心」未读角标（当前集群，系统内通知） */
 async function refreshAlertBadge() {
     const badge = document.getElementById('navAlertBadge');
     if (!badge) return;
+    if (!currentCluster) { badge.style.display = 'none'; return; }
     try {
-        const res = await fetchWithTimeout('/api/alerts/events/unread-count');
+        const res = await fetchWithTimeout('/api/alerts/events/unread-count?cluster=' + encodeURIComponent(currentCluster));
         const data = await res.json();
         if (!data.success) return;
         const n = data.count || 0;
@@ -1125,7 +1179,11 @@ async function loadCurrentUser() {
         const response = await fetch('/api/auth/user');
         const data = await response.json();
         if (data.success && data.data) {
-            document.getElementById('currentUserDisplay').textContent = data.data.nickname || data.data.username;
+            const name = data.data.nickname || data.data.username;
+            const el = document.getElementById('currentUserDisplay');
+            if (el) el.textContent = name;
+            const portalEl = document.getElementById('portalUser');
+            if (portalEl) portalEl.textContent = name;
         }
     } catch (e) {
         // ignore
@@ -1193,11 +1251,9 @@ async function loadClusterConfigs() {
             console.error('渲染集群配置表格时出错:', renderErr);
         }
 
-        // 更新侧边栏集群选择器（所有页面通用）
-        try {
-            updateClusterSelector(allClustersCache);
-        } catch (selErr) {
-            console.warn('更新集群选择器失败:', selErr);
+        // 校验并落地「门户选择的集群」（门户/集群配置页无需；无效时回到门户）
+        if (requiresCluster()) {
+            initCurrentClusterFromStorage(allClustersCache);
         }
 
         // 异步加载每个集群的 Connect 实例徽章
@@ -1240,52 +1296,129 @@ async function loadConnectBadgesForClusters() {
     }
 }
 
-// 更新集群选择器（只显示启用的集群到侧边栏）
-function updateClusterSelector(clusters) {
-    var select = document.getElementById('clusterSelect');
-    if (!select) return;
-    var currentValue = select.value;
-    select.innerHTML = '';
+// 校验并落地「门户选择的集群」，同步侧边栏当前集群展示
+function initCurrentClusterFromStorage(clusters) {
+    var enabled = (clusters || []).filter(function (c) { return c.enabled; });
+    var stored = getStoredCluster();
+    if (!stored || !enabled.some(function (c) { return c.clusterName === stored; })) {
+        // 已选集群不存在或已停用 → 清除选择并回到门户
+        clearStoredCluster();
+        window.location.replace(CLUSTER_PORTAL_PATH);
+        return false;
+    }
+    currentCluster = stored;
+    setCurrentClusterDisplay(stored);
+    return true;
+}
 
-    if (!clusters || clusters.length === 0) {
-        const option = document.createElement('option');
-        option.value = 'default';
-        option.textContent = '默认集群';
-        select.appendChild(option);
+// 同步侧边栏「当前集群」展示
+function setCurrentClusterDisplay(name) {
+    var el = document.getElementById('currentClusterName');
+    if (el) el.textContent = name || '-';
+}
+
+// ==================== 集群选择门户 ====================
+
+/** 门户页：加载全部集群（含停用）并渲染卡片 */
+async function loadPortalClusters() {
+    var container = document.getElementById('portalClusters');
+    if (!container) return;
+    try {
+        showLoading();
+        var res = await fetchWithTimeout('/api/clusters');
+        var data = await res.json();
+        hideLoading();
+        if (!data.success) {
+            container.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>加载失败</h5><p>' + escapeHtml(data.error || '') + '</p></div></div>';
+            return;
+        }
+        allClustersCache = data.data || [];
+        renderPortalClusters();
+    } catch (e) {
+        hideLoading();
+        container.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>请求失败</h5><p>' + escapeHtml(e.message) + '</p></div></div>';
+    }
+}
+
+/** 渲染门户集群卡片 */
+function renderPortalClusters() {
+    var container = document.getElementById('portalClusters');
+    if (!container) return;
+    var list = (allClustersCache || []).slice();
+    var enabledCount = list.filter(function (c) { return c.enabled; }).length;
+    var summaryEl = document.getElementById('portalSummary');
+    if (summaryEl) {
+        summaryEl.textContent = '共 ' + list.length + ' 个集群，' + enabledCount + ' 个已启用';
+    }
+    if (list.length === 0) {
+        container.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-server"></i>' +
+            '<h5>还没有集群</h5><p>点击右上角「新建集群」添加第一个 Kafka 集群</p></div></div>';
         return;
     }
+    container.innerHTML = list.map(function (c) {
+        var enabled = !!c.enabled;
+        return '<div class="col-xl-4 col-lg-6">' +
+          '<div class="card h-100 portal-card' + (enabled ? '' : ' portal-card-off') + '">' +
+            '<div class="card-body d-flex flex-column">' +
+              '<div class="d-flex justify-content-between align-items-start mb-2">' +
+                '<h5 class="mb-0"><i class="bi bi-hdd-network me-2" style="color:var(--brand-1)"></i>' + escapeHtml(c.clusterName || '') + '</h5>' +
+                (enabled ? '<span class="badge badge-success">已启用</span>' : '<span class="badge badge-secondary">已停用</span>') +
+              '</div>' +
+              '<div class="portal-meta">' +
+                '<div><i class="bi bi-diagram-3 me-1"></i><code>' + escapeHtml(c.bootstrapServers || '-') + '</code></div>' +
+                '<div><i class="bi bi-shield-lock me-1"></i>' + escapeHtml(c.securityProtocol || 'PLAINTEXT') + '</div>' +
+                (c.connectUrl ? '<div><i class="bi bi-plug me-1"></i><code>' + escapeHtml(c.connectUrl) + '</code></div>' : '') +
+                (c.remark ? '<div class="text-muted"><i class="bi bi-info-circle me-1"></i>' + escapeHtml(c.remark) + '</div>' : '') +
+              '</div>' +
+              '<div class="mt-auto d-flex gap-2 pt-3">' +
+                (enabled
+                  ? '<button class="btn btn-primary btn-sm flex-fill" onclick="enterClusterById(' + c.id + ')"><i class="bi bi-box-arrow-in-right me-1"></i>进入监控</button>'
+                  : '<button class="btn btn-outline-secondary btn-sm flex-fill" disabled><i class="bi bi-slash-circle me-1"></i>已停用</button>') +
+                '<button class="btn btn-outline-secondary btn-sm" onclick="editCluster(' + c.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+                '<button class="btn btn-outline-secondary btn-sm" onclick="toggleClusterById(' + c.id + ')" title="' + (enabled ? '停用' : '启用') + '"><i class="bi bi-power"></i></button>' +
+                '<button class="btn btn-outline-secondary btn-sm" onclick="deleteClusterById(' + c.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }).join('');
+}
 
-    // 只在侧边栏显示启用的集群
-    const enabledClusters = clusters.filter(c => c.enabled);
-    if (enabledClusters.length === 0) {
-        const option = document.createElement('option');
-        option.value = '';
-        option.textContent = '无可用集群';
-        option.disabled = true;
-        select.appendChild(option);
-        return;
-    }
+function findClusterById(id) {
+    return (allClustersCache || []).find(function (c) { return c.id === id; });
+}
 
-    enabledClusters.forEach(cluster => {
-        const option = document.createElement('option');
-        option.value = cluster.clusterName;
-        option.textContent = `${cluster.clusterName} (${cluster.bootstrapServers})`;
-        select.appendChild(option);
-    });
+function enterClusterById(id) {
+    var c = findClusterById(id);
+    if (!c) { showToast('集群不存在', 'error'); return; }
+    if (!c.enabled) { showToast('该集群已停用，请先启用', 'error'); return; }
+    enterCluster(c.clusterName);
+}
 
-    // 恢复之前选中的值（找不到则回退到第一个启用集群）
-    if (currentValue && enabledClusters.some(c => c.clusterName === currentValue)) {
-        select.value = currentValue;
+function toggleClusterById(id) {
+    var c = findClusterById(id);
+    if (!c) return;
+    toggleCluster(c.id, !c.enabled);
+}
+
+function deleteClusterById(id) {
+    var c = findClusterById(id);
+    if (!c) return;
+    deleteCluster(c.id, c.clusterName);
+}
+
+/** 集群列表刷新（门户 / 集群配置页通用） */
+function refreshClusterLists() {
+    if (document.getElementById('portalClusters')) {
+        loadPortalClusters();
     } else {
-        select.value = enabledClusters[0].clusterName;
+        loadClusterConfigs();
     }
-    // 无条件同步全局 currentCluster，避免下拉显示值与实际请求的集群不一致
-    currentCluster = select.value;
+}
 
-    select.onchange = function() {
-        currentCluster = this.value;
-        reloadCurrentPage();
-    };
+/** 打开「新建集群」弹窗（门户与集群配置页通用） */
+function prepareAddCluster() {
+    setupAddMode();
 }
 
 // 设置模态框为新增模式
@@ -1377,7 +1510,7 @@ async function saveCluster() {
             showToast(editingClusterId ? '集群更新成功' : '集群添加成功', 'success');
             bootstrap.Modal.getInstance(document.getElementById('addClusterModal')).hide();
             resetClusterForm();
-            loadClusterConfigs();
+            refreshClusterLists();
         } else {
             showToast('操作失败: ' + data.error, 'error');
         }
@@ -1415,7 +1548,7 @@ function editCluster(id) {
 // 停用/启用集群（下线集群时使用，不删除数据）
 async function toggleCluster(id, enabled) {
     const action = enabled ? '启用' : '停用';
-    if (!enabled && !confirm(`确定要停用此集群吗？\n\n停用后，该集群将不再在侧边栏显示，但配置数据会保留。`)) {
+    if (!enabled && !confirm(`确定要停用此集群吗？\n\n停用后，该集群将无法进入监控（在集群门户显示为已停用），但配置数据会保留。`)) {
         return;
     }
 
@@ -1432,7 +1565,7 @@ async function toggleCluster(id, enabled) {
 
         if (data.success) {
             showToast(`集群已${action}`, 'success');
-            loadClusterConfigs();
+            refreshClusterLists();
         } else {
             showToast('操作失败: ' + data.error, 'error');
         }
@@ -1457,7 +1590,7 @@ async function deleteCluster(id, clusterName) {
 
         if (data.success) {
             showToast(`集群"${clusterName}"已删除`, 'success');
-            loadClusterConfigs();
+            refreshClusterLists();
         } else {
             showToast('删除失败: ' + data.error, 'error');
         }

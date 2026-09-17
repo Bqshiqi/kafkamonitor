@@ -1,10 +1,8 @@
 package cn.com.cintel.kafkamonitor.controller;
 
-import cn.com.cintel.kafkamonitor.entity.AlertEvent;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
-import cn.com.cintel.kafkamonitor.entity.TopicRecord;
 import cn.com.cintel.kafkamonitor.repository.AlertEventRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
@@ -15,6 +13,10 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
 
+/**
+ * 集群总览：以「进入的当前集群」为维度提供健康摘要。
+ * 登录后先选择集群，页面不再展示其他集群的监控数据。
+ */
 @RestController
 @RequestMapping("/api/overview")
 @CrossOrigin(origins = "*")
@@ -42,7 +44,23 @@ public class OverviewController {
     }
 
     /**
-     * 全局总览：返回所有启用集群的健康摘要
+     * 当前集群健康摘要（单集群）
+     */
+    @GetMapping("/cluster/{clusterName}")
+    public Map<String, Object> overviewOne(@PathVariable String clusterName) {
+        Map<String, Object> resp = new HashMap<>();
+        try {
+            resp.put("success", true);
+            resp.put("data", buildSummary(clusterName));
+        } catch (Exception e) {
+            resp.put("success", false);
+            resp.put("error", e.getMessage());
+        }
+        return resp;
+    }
+
+    /**
+     * 全部启用集群的健康摘要（保留给需要跨集群聚合的场景）
      */
     @GetMapping("/clusters")
     public Map<String, Object> overviewAll() {
@@ -50,44 +68,7 @@ public class OverviewController {
         try {
             List<Map<String, Object>> summaries = new ArrayList<>();
             for (KafkaCluster c : kafkaClusterRepository.findByEnabledTrue()) {
-                String name = c.getClusterName();
-                Map<String, Object> s = new LinkedHashMap<>();
-                s.put("clusterName", name);
-
-                List<BrokerNode> nodes = brokerNodeRepository.findByClusterName(name);
-                long online = nodes.stream().filter(n -> "online".equals(n.getStatus())).count();
-                s.put("brokerTotal", nodes.size());
-                s.put("brokerOnline", online);
-                s.put("brokerOffline", nodes.size() - online);
-
-                try {
-                    Map<String, Object> h = clusterManager.getClusterHealth(name);
-                    if (Boolean.TRUE.equals(h.get("success"))) {
-                        s.put("underReplicatedPartitions", h.get("underReplicatedPartitions"));
-                        s.put("offlinePartitions", h.get("offlinePartitions"));
-                        s.put("totalPartitions", h.get("totalPartitions"));
-                        s.put("controllerId", h.get("controllerId"));
-                    }
-                } catch (Exception ignore) { /* 集群不可达时跳过健康指标 */ }
-
-                MetricsSnapshot lagSnap = metricsSnapshotRepository
-                        .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "consumer_lag_total", "cluster");
-                s.put("totalLag", lagSnap != null ? lagSnap.getMetricValue() : 0);
-
-                long activeAlerts = alertEventRepository.findByClusterNameAndStatus(name, "FIRING").size();
-                s.put("activeAlerts", activeAlerts);
-                s.put("topicCount", topicRecordRepository.findByClusterName(name).size());
-
-                String status = "healthy";
-                Number offP = (Number) s.get("offlinePartitions");
-                Number urP = (Number) s.get("underReplicatedPartitions");
-                if (nodes.size() - online > 0 || (offP != null && offP.doubleValue() > 0)) {
-                    status = "critical";
-                } else if ((urP != null && urP.doubleValue() > 0) || activeAlerts > 0) {
-                    status = "warning";
-                }
-                s.put("status", status);
-                summaries.add(s);
+                summaries.add(buildSummary(c.getClusterName()));
             }
             resp.put("success", true);
             resp.put("data", summaries);
@@ -96,5 +77,46 @@ public class OverviewController {
             resp.put("error", e.getMessage());
         }
         return resp;
+    }
+
+    /** 汇总单个集群的健康指标 */
+    private Map<String, Object> buildSummary(String name) {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("clusterName", name);
+
+        List<BrokerNode> nodes = brokerNodeRepository.findByClusterName(name);
+        long online = nodes.stream().filter(n -> "online".equals(n.getStatus())).count();
+        s.put("brokerTotal", nodes.size());
+        s.put("brokerOnline", online);
+        s.put("brokerOffline", nodes.size() - online);
+
+        try {
+            Map<String, Object> h = clusterManager.getClusterHealth(name);
+            if (Boolean.TRUE.equals(h.get("success"))) {
+                s.put("underReplicatedPartitions", h.get("underReplicatedPartitions"));
+                s.put("offlinePartitions", h.get("offlinePartitions"));
+                s.put("totalPartitions", h.get("totalPartitions"));
+                s.put("controllerId", h.get("controllerId"));
+            }
+        } catch (Exception ignore) { /* 集群不可达时跳过健康指标 */ }
+
+        MetricsSnapshot lagSnap = metricsSnapshotRepository
+                .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "consumer_lag_total", "cluster");
+        s.put("totalLag", lagSnap != null ? lagSnap.getMetricValue() : 0);
+
+        long activeAlerts = alertEventRepository.findByClusterNameAndStatus(name, "FIRING").size();
+        s.put("activeAlerts", activeAlerts);
+        s.put("topicCount", topicRecordRepository.findByClusterName(name).size());
+
+        String status = "healthy";
+        Number offP = (Number) s.get("offlinePartitions");
+        Number urP = (Number) s.get("underReplicatedPartitions");
+        if (nodes.size() - online > 0 || (offP != null && offP.doubleValue() > 0)) {
+            status = "critical";
+        } else if ((urP != null && urP.doubleValue() > 0) || activeAlerts > 0) {
+            status = "warning";
+        }
+        s.put("status", status);
+        return s;
     }
 }

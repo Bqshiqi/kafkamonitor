@@ -75,6 +75,7 @@ kafkamonitor/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
 │   │       │   │   └── sidebar.html                  # 侧边栏片段（支持activePage高亮）
 │   │       │   ├── pages/
+│   │       │   │   ├── clusters.html                 # 集群选择门户（登录后首屏）
 │   │       │   │   ├── cluster.html                  # 集群节点
 │   │       │   │   ├── topics.html                   # Topic管理
 │   │       │   │   ├── consumers.html                # 消费者组

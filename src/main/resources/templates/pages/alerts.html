@@ -118,7 +118,7 @@
           const [r, c, e] = await Promise.all([
             fetchWithTimeout('/api/alerts/rules').then(r => r.json()),
             fetchWithTimeout('/api/alerts/notifications').then(r => r.json()),
-            fetchWithTimeout('/api/alerts/events').then(r => r.json())
+            fetchWithTimeout('/api/alerts/events' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => r.json())
           ]);
           if (r.success) renderRules(r.rules || []);
           if (c.success) renderChannels(c.channels || []);
