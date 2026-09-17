@@ -15,7 +15,7 @@
         <div class="nav-section">
             <div class="nav-section-title">监控</div>
             <ul class="nav flex-column">
-                <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'cluster' ? 'active' : ''}" href="/page/cluster" data-tooltip="集群节点"><i class="bi bi-hdd-network"></i><span>集群节点</span></a></li>
+                <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'overview' ? 'active' : ''}" href="/page/overview" data-tooltip="集群总览"><i class="bi bi-grid-1x2"></i><span>集群总览</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'topics' ? 'active' : ''}" href="/page/topics" data-tooltip="Topic管理"><i class="bi bi-collection"></i><span>Topic管理</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'consumers' ? 'active' : ''}" href="/page/consumers" data-tooltip="消费者组"><i class="bi bi-people"></i><span>消费者组</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'producers' ? 'active' : ''}" href="/page/producers" data-tooltip="生产者监控"><i class="bi bi-send-check"></i><span>生产者监控</span></a></li>
@@ -27,7 +27,6 @@
             <div class="nav-section">
                 <div class="nav-section-title">告警与诊断</div>
                 <ul class="nav">
-                    <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'overview' ? 'active' : ''}" href="/page/overview" data-tooltip="集群总览"><i class="bi bi-grid-1x2"></i><span>集群总览</span></a></li>
                     <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'broker-health' ? 'active' : ''}" href="/page/broker-health" data-tooltip="Broker健康"><i class="bi bi-hdd-stack"></i><span>Broker健康</span></a></li>
                     <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'rebalance' ? 'active' : ''}" href="/page/rebalance" data-tooltip="重平衡监控"><i class="bi bi-arrow-repeat"></i><span>重平衡监控</span></a></li>
                     <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'alerts' ? 'active' : ''}" href="/page/alerts" data-tooltip="告警中心"><i class="bi bi-bell"></i><span>告警中心</span><span class="badge badge-danger ms-auto" id="navAlertBadge" style="display:none;font-size:10px;">0</span></a></li>

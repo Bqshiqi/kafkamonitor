@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 class TemplateRenderSmokeTest {
 
     private static final String[] PAGES = {
-            "pages/clusters", "pages/cluster", "pages/topics", "pages/consumers",
+            "pages/clusters", "pages/topics", "pages/consumers",
             "pages/producers", "pages/performance", "pages/messages", "pages/producer",
             "pages/monitor", "pages/cluster-config", "pages/connect", "pages/overview",
             "pages/alerts", "pages/broker-health", "pages/rebalance"

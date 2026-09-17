@@ -3,68 +3,89 @@
       th:replace="~{fragments/layout :: layout(title='集群总览', activePage='overview', content=~{::page-content})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
-        <h2><i class="bi bi-grid-1x2 me-2"></i>当前集群总览
+        <h2><i class="bi bi-grid-1x2 me-2"></i>集群总览
             <span class="text-muted" id="ovClusterName" style="font-size:13px;font-weight:400;"></span>
-            <span id="ovStatusBar"></span>
         </h2>
         <div class="section-actions">
             <div class="form-check form-switch d-inline-flex align-items-center me-2">
-                <input class="form-check-input" type="checkbox" id="ovAuto" checked onchange="toggleOverviewAuto(this.checked)">
-                <label class="form-check-label ms-1" for="ovAuto">自动刷新(30s)</label>
+                <input class="form-check-input" type="checkbox" id="clusterAutoRefresh" checked onchange="toggleClusterTabAuto(this.checked)">
+                <label class="form-check-label ms-1" for="clusterAutoRefresh">自动刷新(30s)</label>
             </div>
-            <button class="btn btn-outline-secondary" onclick="loadOverview()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+            <button class="btn btn-outline-secondary" onclick="refreshActiveClusterTab()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
         </div>
     </div>
 
-    <!-- 当前集群健康统计 -->
-    <div class="stats-grid">
-        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-hdd-network"></i></div><div class="stat-info"><h6>Broker 在线</h6><h3 id="ovBrokerOnline">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数</h6><h3 id="ovTopicCount">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-hourglass-split"></i></div><div class="stat-info"><h6>总积压</h6><h3 id="ovTotalLag">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>副本不足分区</h6><h3 id="ovUR">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-octagon"></i></div><div class="stat-info"><h6>离线分区</h6><h3 id="ovOffline">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-bell"></i></div><div class="stat-info"><h6>活跃告警</h6><h3 id="ovAlerts">-</h3></div></div>
+    <!-- 二级页签：总览 / 节点 / 拓扑 -->
+    <div class="cluster-tabs">
+        <button type="button" class="cluster-tab active" data-tab="summary" onclick="onClusterTabClick('summary')">总览</button>
+        <button type="button" class="cluster-tab" data-tab="nodes" onclick="onClusterTabClick('nodes')">节点</button>
+        <button type="button" class="cluster-tab" data-tab="topology" onclick="onClusterTabClick('topology')">拓扑</button>
+        <span class="cluster-status" id="clusterStatus"><i></i><span id="clusterStatusText">-</span></span>
     </div>
 
-    <!-- 当前集群拓扑 -->
-    <div class="section-header" id="topologySection" style="margin-top:30px;">
-        <h2><i class="bi bi-diagram-2 me-2"></i>当前集群拓扑 <span class="text-muted" id="topoClusterName" style="font-size:13px;font-weight:400;"></span></h2>
-        <div class="section-actions">
-            <div class="form-check form-switch d-inline-flex align-items-center me-2">
-                <input class="form-check-input" type="checkbox" id="topoLagOnly" onchange="renderTopology()">
-                <label class="form-check-label ms-1" for="topoLagOnly">仅显示有积压</label>
-            </div>
-            <input type="text" class="form-control form-control-sm" id="topoSearch"
-                   placeholder="搜索 Topic / 消费者组" style="width:220px" oninput="renderTopology()">
-            <button class="btn btn-outline-secondary" onclick="loadTopology()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+    <!-- 页签 1：总览（集群健康） -->
+    <div id="tab-summary" class="cluster-tab-panel">
+        <div class="stats-grid">
+            <div class="stat-card"><div class="stat-icon success"><i class="bi bi-hdd-network"></i></div><div class="stat-info"><h6>Broker 在线</h6><h3 id="ovBrokerOnline">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数</h6><h3 id="ovTopicCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-hourglass-split"></i></div><div class="stat-info"><h6>总积压</h6><h3 id="ovTotalLag">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>副本不足分区</h6><h3 id="ovUR">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-octagon"></i></div><div class="stat-info"><h6>离线分区</h6><h3 id="ovOffline">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-bell"></i></div><div class="stat-info"><h6>活跃告警</h6><h3 id="ovAlerts">-</h3></div></div>
         </div>
     </div>
 
-    <div class="stats-grid">
-        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数量</h6><h3 id="statTopoTopicCount">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon info"><i class="bi bi-people"></i></div><div class="stat-info"><h6>消费者组</h6><h3 id="statTopoGroupCount">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon success"><i class="bi bi-share"></i></div><div class="stat-info"><h6>订阅关系</h6><h3 id="statTopoLinkCount">-</h3></div></div>
-        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>未消费总量</h6><h3 id="statTopoTotalLag">-</h3></div></div>
+    <!-- 页签 2：节点（集群节点列表） -->
+    <div id="tab-nodes" class="cluster-tab-panel" style="display:none;">
+        <div class="stats-grid" id="brokerStats">
+            <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-hdd"></i></div><div class="stat-info"><h6>节点总数</h6><h3 id="brokerCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon success"><i class="bi bi-check-circle"></i></div><div class="stat-info"><h6>在线节点</h6><h3 id="brokerOnlineCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-circle"></i></div><div class="stat-info"><h6>离线节点</h6><h3 id="brokerOfflineCount">-</h3></div></div>
+        </div>
+        <div class="table-container">
+            <table class="table" id="brokersTable">
+                <thead><tr><th><i class="bi bi-hash me-1"></i>Broker ID</th><th><i class="bi bi-pc me-1"></i>Host</th><th><i class="bi bi-plug me-1"></i>Port</th><th><i class="bi bi-box me-1"></i>Rack</th><th><i class="bi bi-circle-fill me-1"></i>状态</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
     </div>
 
-    <div class="card topo-card">
-        <div class="card-body">
-            <div class="topo-toolbar">
-                <span class="topo-chip"><i class="bi bi-collection me-1"></i>Topic <b id="topoLeftCount">0</b></span>
-                <i class="bi bi-arrow-right topo-arrow"></i>
-                <span class="topo-chip"><i class="bi bi-people me-1"></i>消费者组 <b id="topoRightCount">0</b></span>
-                <span class="topo-legend">
-                    <span class="topo-legend-item"><i class="topo-dot ok"></i>无积压</span>
-                    <span class="topo-legend-item"><i class="topo-dot warn"></i>Lag ≤ 1K</span>
-                    <span class="topo-legend-item"><i class="topo-dot danger"></i>Lag &gt; 1K</span>
-                </span>
-            </div>
-            <div class="topo-scroll">
-                <div class="topo-canvas" id="topoCanvas">
-                    <div class="empty-state">
-                        <i class="bi bi-diagram-2"></i>
-                        <h5>加载中…</h5>
-                        <p class="text-muted">正在构建 Topic 与消费者组的拓扑关系</p>
+    <!-- 页签 3：拓扑（Topic / 消费者组） -->
+    <div id="tab-topology" class="cluster-tab-panel" style="display:none;">
+        <div class="stats-grid">
+            <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>Topic 数量</h6><h3 id="statTopoTopicCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon info"><i class="bi bi-people"></i></div><div class="stat-info"><h6>消费者组</h6><h3 id="statTopoGroupCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon success"><i class="bi bi-share"></i></div><div class="stat-info"><h6>订阅关系</h6><h3 id="statTopoLinkCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>未消费总量</h6><h3 id="statTopoTotalLag">-</h3></div></div>
+        </div>
+
+        <div class="card topo-card">
+            <div class="card-body">
+                <div class="topo-toolbar">
+                    <span class="topo-chip"><i class="bi bi-collection me-1"></i>Topic <b id="topoLeftCount">0</b></span>
+                    <i class="bi bi-arrow-right topo-arrow"></i>
+                    <span class="topo-chip"><i class="bi bi-people me-1"></i>消费者组 <b id="topoRightCount">0</b></span>
+                    <span class="topo-legend">
+                        <span class="topo-legend-item"><i class="topo-dot ok"></i>无积压</span>
+                        <span class="topo-legend-item"><i class="topo-dot warn"></i>Lag ≤ 1K</span>
+                        <span class="topo-legend-item"><i class="topo-dot danger"></i>Lag &gt; 1K</span>
+                    </span>
+                    <div class="d-flex align-items-center gap-2 ms-3">
+                        <div class="form-check form-switch d-inline-flex align-items-center mb-0">
+                            <input class="form-check-input" type="checkbox" id="topoLagOnly" onchange="renderTopology()">
+                            <label class="form-check-label ms-1" for="topoLagOnly" style="font-size:12.5px;">仅显示有积压</label>
+                        </div>
+                        <input type="text" class="form-control form-control-sm" id="topoSearch"
+                               placeholder="搜索 Topic / 消费者组" style="width:200px" oninput="renderTopology()">
+                    </div>
+                </div>
+                <div class="topo-scroll">
+                    <div class="topo-canvas" id="topoCanvas">
+                        <div class="empty-state">
+                            <i class="bi bi-diagram-2"></i>
+                            <h5>加载中…</h5>
+                            <p class="text-muted">正在构建 Topic 与消费者组的拓扑关系</p>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -72,6 +93,21 @@
     </div>
 
     <style>
+        /* 二级页签 */
+        .cluster-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 24px; }
+        .cluster-tab { background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 16px; font-size: 15px; font-weight: 500; color: var(--text-muted); cursor: pointer; transition: var(--transition); }
+        .cluster-tab:hover { color: var(--text-body); }
+        .cluster-tab.active { color: var(--text-strong); font-weight: 600; border-bottom-color: var(--brand-1); }
+        .cluster-status { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; font-size: 12.5px; color: var(--text-muted); }
+        .cluster-status i { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; display: inline-block; }
+        .cluster-status.ok i { background: #10b981; }
+        .cluster-status.ok { color: #059669; }
+        .cluster-status.warn i { background: #f59e0b; }
+        .cluster-status.warn { color: #d97706; }
+        .cluster-status.danger i { background: #ef4444; }
+        .cluster-status.danger { color: #dc2626; }
+
+        /* 拓扑 */
         .topo-card { margin-top: 4px; }
         .topo-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #f0f0f0; }
         .topo-chip { background: #f3f4f6; color: #374151; border-radius: 20px; padding: 5px 14px; font-size: 13px; }
@@ -125,9 +161,21 @@
     </style>
 
     <script>
-      let ovTimer = null;
+      let clusterTabAutoTimer = null;
 
-      /** 当前集群健康统计（单集群） */
+      /**
+       * 页签点击入口（页面本地函数）。
+       * 若浏览器仍缓存着旧版 app.js（缺少 switchClusterTab），给出明确提示而不是静默无响应。
+       */
+      function onClusterTabClick(tab) {
+        if (typeof switchClusterTab === 'function') {
+          switchClusterTab(tab);
+          return;
+        }
+        showToast('页面脚本版本过旧（浏览器缓存），请强制刷新：Ctrl+F5 / Cmd+Shift+R', 'error');
+      }
+
+      /** 总览页签：当前集群健康统计 */
       async function loadOverview() {
         if (!currentCluster) return;
         const nameEl = document.getElementById('ovClusterName');
@@ -146,7 +194,7 @@
           setOvText('ovUR', s.underReplicatedPartitions != null ? s.underReplicatedPartitions : '-', (s.underReplicatedPartitions || 0) > 0);
           setOvText('ovOffline', s.offlinePartitions != null ? s.offlinePartitions : '-', (s.offlinePartitions || 0) > 0);
           setOvText('ovAlerts', s.activeAlerts || 0, (s.activeAlerts || 0) > 0);
-          renderOvStatus(s.status);
+          renderClusterStatus(s.status);
         } catch (e) {
           showToast('请求失败: ' + e.message, 'error');
         }
@@ -159,16 +207,19 @@
         el.style.color = warn ? '#dc2626' : '';
       }
 
-      function renderOvStatus(status) {
-        const el = document.getElementById('ovStatusBar');
-        if (!el) return;
+      /** 页签右上角集群状态指示（● 健康 / 警告 / 严重） */
+      function renderClusterStatus(status) {
+        const wrap = document.getElementById('clusterStatus');
+        const txt = document.getElementById('clusterStatusText');
+        if (!wrap || !txt) return;
         const map = {
-          healthy: ['badge-success', '健康'],
-          warning: ['badge-warning', '警告'],
-          critical: ['badge-danger', '严重']
+          healthy: ['ok', '健康'],
+          warning: ['warn', '警告'],
+          critical: ['danger', '严重']
         };
-        const m = map[status] || ['badge-secondary', status || '未知'];
-        el.innerHTML = '<span class="badge ' + m[0] + '" style="vertical-align:middle;"><i class="bi bi-activity me-1"></i>' + m[1] + '</span>';
+        const m = map[status] || ['', status || '未知'];
+        wrap.className = 'cluster-status ' + m[0];
+        txt.textContent = m[1];
       }
 
       function formatNum(n) {
@@ -178,14 +229,19 @@
         return n;
       }
 
-      function toggleOverviewAuto(on) {
-        if (ovTimer) { clearInterval(ovTimer); ovTimer = null; }
-        if (on) ovTimer = setInterval(loadOverview, 30000);
+      /** 自动刷新：只刷新当前页签 */
+      function toggleClusterTabAuto(on) {
+        if (clusterTabAutoTimer) { clearInterval(clusterTabAutoTimer); clusterTabAutoTimer = null; }
+        if (on) {
+          clusterTabAutoTimer = setInterval(function () {
+            if (typeof refreshActiveClusterTab === 'function') refreshActiveClusterTab();
+          }, 30000);
+        }
       }
 
       document.addEventListener('DOMContentLoaded', function () {
-        const cb = document.getElementById('ovAuto');
-        toggleOverviewAuto(cb ? cb.checked : true);
+        const cb = document.getElementById('clusterAutoRefresh');
+        toggleClusterTabAuto(cb ? cb.checked : true);
       });
     </script>
 </th:block>

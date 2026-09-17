@@ -32,23 +32,22 @@
 
 ### 2. 监控侧边栏（进入集群后）
 
-选定集群进入后，侧边栏分为三个分组，共 13 个功能页面，**所有页面仅展示当前集群的数据**（不含集群管理）：
+选定集群进入后，侧边栏分为三个分组，共 12 个功能页面，**所有页面仅展示当前集群的数据**（不含集群管理）。「集群总览」为侧边栏第一项，进入集群后的默认落地页：
 
 | 分组 | 页面 | 路径 |
 |------|------|------|
-| 监控 | 集群节点 | `/page/cluster` |
+| 监控 | 集群总览（总览 / 节点 / 拓扑 三个页签） | `/page/overview` |
 | 监控 | Topic管理 | `/page/topics` |
 | 监控 | 消费者组 | `/page/consumers` |
 | 监控 | 生产者监控 | `/page/producers` |
 | 监控 | 性能监控 | `/page/performance` |
 | 监控 | 监控图表 | `/page/monitor` |
 | 监控 | Connect监控 | `/page/connect` |
-| 消息 | 消息浏览 | `/page/messages` |
-| 消息 | 消息生产 | `/page/producer` |
-| 告警 | 集群总览 | `/page/overview` |
 | 告警 | Broker健康 | `/page/broker-health` |
 | 告警 | 重平衡监控 | `/page/rebalance` |
 | 告警 | 告警中心 | `/page/alerts` |
+| 消息 | 消息浏览 | `/page/messages` |
+| 消息 | 消息生产 | `/page/producer` |
 
 **侧边栏折叠**：点击标题右侧的 `«` 按钮可折叠侧边栏为图标模式，鼠标悬停图标显示功能名称。
 
@@ -56,17 +55,7 @@
 
 ## 功能说明
 
-### 1. 集群节点
-
-查看所有 Broker 节点，含在线/离线状态。
-
-- 统计卡片：节点总数 / 在线数 / 离线数
-- 离线节点半透明显示
-- 点击「刷新」更新数据
-
-> 节点信息自动持久化到 MySQL `broker_node` 表。
-
-### 2. Topic管理
+### 1. Topic管理
 
 查看/创建/删除 Topic。
 
@@ -88,7 +77,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
   -d '[{"name":"topic1","partitions":3,"replicationFactor":1}]'
 ```
 
-### 3. 消费者组
+### 2. 消费者组
 
 查看消费者组列表和详情。
 
@@ -101,12 +90,21 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
   - Lag > 0 红色加粗告警
 - **导出**：点击「导出」下拉菜单，可将消费者组列表导出为 CSV 或 JSON（含状态、成员数、Topic 数、总积压量、总消息数）
 
-### 4. 集群总览（当前集群，含拓扑图）
+### 3. 集群总览（当前集群，含集群节点与拓扑）
 
-`/page/overview` 只展示**当前进入的集群**，分上下两层：
+`/page/overview` 是进入集群后的默认落地页，只展示**当前进入的集群**；通过顶部二级页签在三个子页面间切换（页签会记忆在本地并同步为 `?tab=`，便于刷新与分享）：
 
-- **健康统计**：Broker 在线（在线 / 总数）、Topic 数、总积压、副本不足分区、离线分区、活跃告警，以及集群健康徽章（健康 / 警告 / 严重）；支持 30 秒自动刷新
-- **拓扑区**：Topic ↔ 消费者组订阅关系与消费进度（原独立的「拓扑图」页已合并至此；旧路径 `/page/topology` 会自动重定向到本页）
+| 页签 | 内容 | 数据来源 |
+|------|------|----------|
+| **总览** | Broker 在线（在线/总数）、Topic 数、总积压、副本不足分区、离线分区、活跃告警 | `GET /api/overview/cluster/{name}` |
+| **节点** | 集群节点列表：节点总数 / 在线节点 / 离线节点 统计卡片 + Broker 明细表（ID / Host / Port / Rack / 状态） | `GET /api/kafka/{name}/brokers` |
+| **拓扑** | Topic ↔ 消费者组订阅关系与消费进度 | `GET /api/kafka/{name}/topology` |
+
+- 页签右侧显示集群状态指示（● 健康 / 警告 / 严重，来自总览的汇总状态）
+- 右上角「自动刷新(30s)」与「刷新」按钮都只刷新**当前页签**
+- 页签数据**按需懒加载**：首次切到某个页签才发起请求，避免一次性拉全部
+- 原独立的「集群节点」页已并入「节点」页签（`/page/cluster` 重定向到 `/page/overview?tab=nodes`）；原「拓扑图」页已并入「拓扑」页签（`/page/topology` 重定向到 `/page/overview`）
+- 节点数据自动持久化到 MySQL `broker_node` 表，离线节点在表格中半透明显示
 
 直观展示 **Topic ↔ 消费者组** 的订阅关系与消费进度。
 
@@ -130,7 +128,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 数据来源：`GET /api/kafka/{cluster}/topology`，后端聚合 `listTopics` + `getConsumerGroupDetail`。
 
-### 5. 生产者监控
+### 4. 生产者监控
 
 按 Topic 监控消息生产情况（对**任意生产者**都有效，无需开启幂等）。
 
@@ -147,7 +145,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 > **速率统计口径**：由后端每 60 秒采集各 Topic 的 log end offset 差值计算（条/分钟），不依赖生产者上报任何指标。
 > **局限说明**：生产者客户端的细粒度指标（record-send-rate、压缩率、发送重试次数等）属于生产者应用自身的 JMX 指标，需在生产者侧开启 JMX 才能采集，本系统不涉及。
 
-### 6. 性能监控 ✨
+### 5. 性能监控 ✨
 
 实时监控 Kafka 集群性能指标。
 
@@ -169,7 +167,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 数据来源：**消息写入/读取速率**基于位点差值统计（分别为 `produce_rate_total`、`consume_rate_total`，每分钟采集一次），与「生产者监控」页口径一致；其余卡片（请求速率、延迟、IO、连接数）取自**监控端 AdminClient 的内置 metrics**，反映监控程序与 broker 之间的请求与连接情况，并非集群全局指标，解读时请注意。4 张趋势图读取 `metrics_snapshot` 表（保留最近 24 小时），无需额外 JMX 配置。应用刚启动、历史采样点不足 1 个时，图表会用实时值兜底显示单点，约 1 分钟后自动累积成趋势线。
 
-### 7. 消息浏览
+### 6. 消息浏览
 
 消费并查看 Kafka 消息。
 
@@ -178,7 +176,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - 表格展示：Partition / Offset / Key / Value / Timestamp / Headers
 - **导出消息**：点击「导出消息」下拉菜单，可基于当前所选 Topic 与最大消息数，将消息导出为 CSV 或 JSON
 
-### 8. 消息生产
+### 7. 消息生产
 
 向 Kafka 发送消息。
 
@@ -189,7 +187,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **发送单条**：成功后显示 Partition/Offset，清空内容区
 - **批量发送 100 条**：显示汇总（成功 X 条，失败 Y 条）
 
-### 9. 监控图表
+### 8. 监控图表
 
 可视化监控大盘。
 
@@ -203,7 +201,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 性能说明：时序数据后端缓存 30 秒（指标本身每分钟才采集一次，刷新/切换时间范围几乎瞬时）；序列超过 12 个时仅显示活跃度（峰值）最高的 12 个，时间点超过 360 个时按分钟桶降采样（取桶内最大值以保留峰值），因此 `24h` 视图下图表会显示「已按 N 分钟聚合」提示。
 
-### 10. 集群管理（仅从门户进入）
+### 9. 集群管理（仅从门户进入）
 
 管理 Kafka 集群连接配置，**只在「集群选择」门户通过「集群管理」按钮进入**，属于监控上下文之外：页面不显示侧边栏，顶部提供「返回集群选择」。
 
@@ -212,7 +210,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **编辑/启停/删除**：操作列按钮
 - 门户卡片也提供同样的新建/编辑/启停/删除，日常管理可直接在门户完成
 
-### 11. Connect监控 ✨
+### 10. Connect监控 ✨
 
 管理 Kafka Connect 连接器（Connector）。**一个 Kafka 集群可关联多个 Connect 实例**。
 
@@ -311,6 +309,23 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.4.3 (2026-09-17)
+- ✅ **修复集群总览「节点 / 拓扑」页签点击无反应**：浏览器可能仍在用缓存的旧 `app.js`（页面 HTML 是新的、脚本却是旧的，`onclick` 抛 `ReferenceError` 后静默失效，表现为"总览有数据但页签点不动"）
+  - 新增静态资源**内容指纹版本化**（`spring.web.resources.chain.strategy.content.enabled`，模板已用 `@{}` 引用）：JS/CSS 一改动 URL 立即变化，浏览器必然拉取新版本
+  - 叠加 `spring.web.resources.cache.cachecontrol.no-cache=true`：强制浏览器每次回源校验（ETag / Last-Modified），双保险
+  - 页签点击改由**页面本地函数** `onClusterTabClick()` 处理：检测到脚本版本不一致时**明确提示**「请强制刷新（Ctrl+F5 / Cmd+Shift+R）」，不再静默无响应
+  - 自动刷新定时器同样做了旧脚本兜底
+
+### v2.4.2 (2026-09-17)
+- ✅ **「集群总览」重构为带二级页签的集群详情页**：顶部页签 `总览 / 节点 / 拓扑`，页签右侧显示集群状态指示（● 健康 / 警告 / 严重）
+  - **总览**：当前集群健康统计（Broker 在线、Topic 数、总积压、副本不足分区、离线分区、活跃告警）
+  - **节点**：原「集群节点」页并入——节点总数 / 在线节点 / 离线节点 统计卡片 + Broker 明细表（ID / Host / Port / Rack / 状态）
+  - **拓扑**：原「拓扑图」并入——Topic ↔ 消费者组订阅关系与消费进度
+  - 页签数据**按需懒加载**；页签记忆在本地并同步为 `?tab=`（便于刷新/分享）；「自动刷新(30s)」与「刷新」只作用于当前页签
+- ✅ 侧边栏「集群总览」上移至**最上方**（监控分组第一项，进入集群后的默认落地页）；移除「集群节点」菜单项（已并入页签）
+- ✅ 旧路径 `/page/cluster` 重定向到 `/page/overview?tab=nodes`；删除冗余模板 `pages/cluster.html`；兜底跳转页 `index.html` 改为指向 `/page/clusters`
+- ✅ 侧边栏功能页面数 13 → 12
 
 ### v2.4.1 (2026-09-17)
 - ✅ **修复登录后集群门户列表为空**：首页 `/` 由 `forward:/page/clusters` 改为 `redirect:/page/clusters`（forward 会让地址栏停留在 `/`，导致前端按 pathname 判断"是否门户页"失配、静默不加载数据）；`isPortalPage()` 改为**优先按页面元素**判断，路径判断仅作兜底

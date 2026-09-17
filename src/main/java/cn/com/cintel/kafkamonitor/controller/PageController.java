@@ -27,9 +27,10 @@ public class PageController {
         return "login";
     }
 
+    /** 集群节点列表已并入「集群总览」的「节点」页签，保留旧链接做重定向 */
     @GetMapping("/page/cluster")
     public String clusterPage() {
-        return "pages/cluster";
+        return "redirect:/page/overview?tab=nodes";
     }
 
     @GetMapping("/page/topics")

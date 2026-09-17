@@ -110,8 +110,6 @@ async function initPage() {
 
     if (path.includes('/page/cluster-config')) {
         loadClusterConfigs();
-    } else if (path.includes('/page/cluster')) {
-        loadBrokers();
     } else if (path.includes('/page/topics')) {
         loadTopics();
     } else if (path.includes('/page/consumers')) {
@@ -135,9 +133,8 @@ async function initPage() {
     } else if (path.includes('/page/connect')) {
         loadConnectors();
     } else if (path.includes('/page/overview')) {
-        // 集群总览（当前集群）：单集群健康统计 + 拓扑
-        loadOverview();
-        loadTopology();
+        // 集群总览（当前集群）：二级页签 总览 / 节点 / 拓扑，按页签懒加载
+        initClusterTabs();
     } else if (path.includes('/page/alerts')) {
         loadAlerts();
     } else if (path.includes('/page/broker-health')) {
@@ -2821,6 +2818,76 @@ window.addEventListener('resize', function () {
     if (topoResizeTimer) clearTimeout(topoResizeTimer);
     topoResizeTimer = setTimeout(function () { renderTopology(); }, 200);
 });
+
+// ==================== 集群总览：二级页签（总览 / 节点 / 拓扑） ====================
+const CLUSTER_TAB_KEY = 'kafkaMonitorClusterTab';
+const CLUSTER_TABS = ['summary', 'nodes', 'topology'];
+let currentClusterTab = 'summary';
+let clusterTabLoaded = {};
+
+/** 读取初始页签：URL ?tab= 优先，其次 localStorage，最后默认 summary */
+function resolveInitialClusterTab() {
+    var t = null;
+    try {
+        t = new URLSearchParams(window.location.search).get('tab');
+    } catch (e) { /* ignore */ }
+    if (!t || CLUSTER_TABS.indexOf(t) < 0) {
+        t = localStorage.getItem(CLUSTER_TAB_KEY);
+    }
+    return (t && CLUSTER_TABS.indexOf(t) >= 0) ? t : 'summary';
+}
+
+/** 切换页签（force=true 时强制重新拉取数据） */
+async function switchClusterTab(tab, force) {
+    if (CLUSTER_TABS.indexOf(tab) < 0) tab = 'summary';
+    currentClusterTab = tab;
+
+    document.querySelectorAll('.cluster-tab').forEach(function (el) {
+        el.classList.toggle('active', el.getAttribute('data-tab') === tab);
+    });
+    CLUSTER_TABS.forEach(function (t) {
+        var panel = document.getElementById('tab-' + t);
+        if (panel) panel.style.display = (t === tab) ? '' : 'none';
+    });
+
+    // 记忆页签 + 同步到 URL（便于刷新/分享）
+    localStorage.setItem(CLUSTER_TAB_KEY, tab);
+    try {
+        var url = new URL(window.location.href);
+        url.searchParams.set('tab', tab);
+        window.history.replaceState(null, '', url.pathname + url.search);
+    } catch (e) { /* ignore */ }
+
+    if (!force && clusterTabLoaded[tab]) return;
+    await loadClusterTab(tab);
+}
+
+/** 页签数据懒加载 */
+async function loadClusterTab(tab) {
+    try {
+        if (tab === 'summary') {
+            if (typeof loadOverview === 'function') await loadOverview();
+        } else if (tab === 'nodes') {
+            await loadBrokers();
+        } else if (tab === 'topology') {
+            await loadTopology();
+        }
+        clusterTabLoaded[tab] = true;
+    } catch (e) {
+        console.warn('加载集群总览页签失败:', tab, e);
+    }
+}
+
+/** 刷新当前页签（自动刷新与「刷新」按钮共用） */
+function refreshActiveClusterTab() {
+    loadClusterTab(currentClusterTab || 'summary');
+}
+
+/** 页面初始化：定位初始页签并加载 */
+function initClusterTabs() {
+    clusterTabLoaded = {};
+    return switchClusterTab(resolveInitialClusterTab(), true);
+}
 
 // ==================== Topic 生产者监控 ====================
 var producerData = null;
