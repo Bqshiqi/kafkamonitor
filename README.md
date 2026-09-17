@@ -5,7 +5,7 @@
 ## 功能特性
 
 ### 集群接入
-0. **集群选择门户** — 登录后先进入集群门户（`/page/clusters`），卡片选择集群「进入监控」；进入后系统**只展示该集群的监控数据**，侧边栏「切换集群」可返回门户；门户同时支持新建/编辑/启停/删除集群
+0. **集群选择门户** — 登录后先进入集群门户（`/page/clusters`），卡片选择集群「进入监控」；进入后系统**只展示该集群的监控数据**，侧边栏「切换集群」可返回门户；门户同时支持新建/编辑/启停/删除集群，集群管理**只在门户提供**（进入监控后侧边栏不再出现集群配置）
 
 ### 监控
 1. **集群节点管理** — 查看节点列表、在线/离线状态、实时统计卡片，支持动态配置Broker参数
@@ -70,7 +70,7 @@ CREATE DATABASE IF NOT EXISTS kafka_monitor DEFAULT CHARSET utf8mb4;
 mvn clean package -DskipTests
 java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 ```
-访问 http://localhost:8080 → 首次使用请在「集群配置」页面添加并启用集群。
+访问 http://localhost:8080 → 登录后进入「集群选择」门户，先选择（或新建）一个集群再「进入监控」。
 
 ## 页面路由
 
@@ -90,8 +90,8 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/messages` | 消息浏览 |
 | `/page/producer` | 消息生产 |
 | `/page/monitor` | 监控图表 |
-| `/page/cluster-config` | 集群配置 |
 | `/page/connect` | Connect监控 |
+| `/page/cluster-config` | 集群管理（仅从门户「集群管理」进入，无侧边栏） |
 
 ## 前端架构
 

@@ -20,6 +20,7 @@
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'consumers' ? 'active' : ''}" href="/page/consumers" data-tooltip="消费者组"><i class="bi bi-people"></i><span>消费者组</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'producers' ? 'active' : ''}" href="/page/producers" data-tooltip="生产者监控"><i class="bi bi-send-check"></i><span>生产者监控</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'performance' ? 'active' : ''}" href="/page/performance" data-tooltip="性能监控"><i class="bi bi-speedometer2"></i><span>性能监控</span></a></li>
+                <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'monitor' ? 'active' : ''}" href="/page/monitor" data-tooltip="监控图表"><i class="bi bi-bar-chart-line"></i><span>监控图表</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'connect' ? 'active' : ''}" href="/page/connect" data-tooltip="Connect监控"><i class="bi bi-plug"></i><span>Connect监控</span></a></li>
             </ul>
             <div class="sidebar-divider"></div>
@@ -38,13 +39,6 @@
             <ul class="nav flex-column">
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'messages' ? 'active' : ''}" href="/page/messages" data-tooltip="消息浏览"><i class="bi bi-inbox"></i><span>消息浏览</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'producer' ? 'active' : ''}" href="/page/producer" data-tooltip="消息生产"><i class="bi bi-send"></i><span>消息生产</span></a></li>
-            </ul>
-        </div>
-        <div class="nav-section">
-            <div class="nav-section-title">工具</div>
-            <ul class="nav flex-column">
-                <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'monitor' ? 'active' : ''}" href="/page/monitor" data-tooltip="监控图表"><i class="bi bi-bar-chart-line"></i><span>监控图表</span></a></li>
-                <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'cluster-config' ? 'active' : ''}" href="/page/cluster-config" data-tooltip="集群配置"><i class="bi bi-gear"></i><span>集群配置</span></a></li>
             </ul>
         </div>
         <div class="sidebar-divider"></div>
