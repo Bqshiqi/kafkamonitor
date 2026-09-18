@@ -12,6 +12,7 @@ import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.ElectionType;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.Node;
 import org.apache.kafka.common.TopicPartition;
@@ -985,7 +986,552 @@ public class KafkaClusterManager {
         AlterConfigsResult result = adminClient.incrementalAlterConfigs(operations);
         result.all().get();
     }
-    
+
+    // ==================== 运维操作：位点重置 / 消息截断 / 消费组删除 / 副本与 Leader ====================
+
+    /** 分区快照：副本分布 + 位点范围（截断消息、副本重分配共用） */
+    private static class PartitionSnapshot {
+        String topic;
+        int partition;
+        int leader;
+        List<Integer> replicas;
+        List<Integer> isr;
+        long earliestOffset;
+        long logEndOffset;
+    }
+
+    /**
+     * 批量获取若干 Topic 各分区的副本分布与位点范围。
+     * <p>仅 3 次 AdminClient 往返（describeTopics + 两次 listOffsets），避免逐分区查询的 N+1。
+     */
+    private List<PartitionSnapshot> describePartitionSnapshots(AdminClient adminClient, Collection<String> topicNames)
+            throws ExecutionException, InterruptedException {
+        List<PartitionSnapshot> snapshots = new ArrayList<>();
+        if (topicNames == null || topicNames.isEmpty()) {
+            return snapshots;
+        }
+
+        Map<String, TopicDescription> descriptions = adminClient.describeTopics(topicNames).allTopicNames().get();
+        Map<TopicPartition, OffsetSpec> earliestSpecs = new LinkedHashMap<>();
+        for (TopicDescription desc : descriptions.values()) {
+            for (TopicPartitionInfo p : desc.partitions()) {
+                PartitionSnapshot s = new PartitionSnapshot();
+                s.topic = desc.name();
+                s.partition = p.partition();
+                s.leader = p.leader() != null ? p.leader().id() : -1;
+                s.replicas = p.replicas().stream().map(Node::id).collect(Collectors.toList());
+                s.isr = p.isr().stream().map(Node::id).collect(Collectors.toList());
+                snapshots.add(s);
+                earliestSpecs.put(new TopicPartition(s.topic, s.partition), OffsetSpec.earliest());
+            }
+        }
+        if (snapshots.isEmpty()) {
+            return snapshots;
+        }
+
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> earliest =
+                adminClient.listOffsets(earliestSpecs).all().get();
+        Map<TopicPartition, OffsetSpec> latestSpecs = earliestSpecs.keySet().stream()
+                .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest()));
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> latest =
+                adminClient.listOffsets(latestSpecs).all().get();
+
+        for (PartitionSnapshot s : snapshots) {
+            TopicPartition tp = new TopicPartition(s.topic, s.partition);
+            s.earliestOffset = earliest.containsKey(tp) ? earliest.get(tp).offset() : 0L;
+            s.logEndOffset = latest.containsKey(tp) ? latest.get(tp).offset() : 0L;
+        }
+        return snapshots;
+    }
+
+    /**
+     * 重置消费者组消费位点（预览 / 执行）。
+     * <p>支持 4 种方式：EARLIEST（最早）/ LATEST（最新）/ OFFSET（统一指定位点）/ TIMESTAMP（按时间点）。
+     * 目标位点会自动收敛到 [earliest, logEnd]；时间方式下若该时间之后没有消息则回退到最早位点。
+     * <p>执行前校验组内无活跃成员——Kafka 不允许对仍有在线消费者的组提交位点。
+     *
+     * @param preview true=只计算并返回预览表，不提交
+     */
+    public Map<String, Object> resetConsumerGroupOffsets(String clusterName, String groupId,
+                                                        Map<String, Object> request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        String mode = String.valueOf(request.getOrDefault("mode", "LATEST")).toUpperCase(Locale.ROOT);
+        Long offsetValue = toLong(request.get("offset"));
+        Long timestamp = toLong(request.get("timestamp"));
+        List<String> topicFilter = toStringList(request.get("topics"));
+
+        if ("OFFSET".equals(mode) && offsetValue == null) {
+            throw new IllegalArgumentException("「指定 offset」方式必须提供 offset");
+        }
+        if ("TIMESTAMP".equals(mode) && timestamp == null) {
+            throw new IllegalArgumentException("「按时间」方式必须提供 timestamp（毫秒时间戳）");
+        }
+
+        // 1. 组内已提交位点决定重置范围
+        Map<TopicPartition, OffsetAndMetadata> committed;
+        try {
+            committed = adminClient.listConsumerGroupOffsets(groupId).partitionsToOffsetAndMetadata().get();
+        } catch (Exception e) {
+            throw new IllegalArgumentException("读取消费组位点失败（组可能不存在）: " + e.getMessage());
+        }
+        if (committed == null || committed.isEmpty()) {
+            throw new IllegalArgumentException("消费组 " + groupId + " 没有已提交位点，无需重置");
+        }
+
+        List<TopicPartition> targets = committed.keySet().stream()
+                .filter(tp -> topicFilter.isEmpty() || topicFilter.contains(tp.topic()))
+                .sorted(Comparator.comparing(TopicPartition::topic).thenComparingInt(TopicPartition::partition))
+                .collect(Collectors.toList());
+        if (targets.isEmpty()) {
+            throw new IllegalArgumentException("所选 Topic 在该消费组中没有已提交位点");
+        }
+
+        // 2. 批量取 earliest / latest（时间方式再取一次 forTimestamp）
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> earliest = adminClient.listOffsets(
+                targets.stream().collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.earliest()))).all().get();
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> latest = adminClient.listOffsets(
+                targets.stream().collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest()))).all().get();
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> byTime = new HashMap<>();
+        if ("TIMESTAMP".equals(mode)) {
+            byTime = adminClient.listOffsets(targets.stream()
+                    .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.forTimestamp(timestamp)))).all().get();
+        }
+
+        // 3. 计算每个分区的目标位点
+        Map<TopicPartition, OffsetAndMetadata> newOffsets = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        long totalNewLag = 0L;
+        for (TopicPartition tp : targets) {
+            long currentOffset = committed.get(tp).offset();
+            long earliestOffset = earliest.containsKey(tp) ? earliest.get(tp).offset() : 0L;
+            long logEnd = latest.containsKey(tp) ? latest.get(tp).offset() : 0L;
+
+            long targetOffset;
+            String note = "";
+            switch (mode) {
+                case "EARLIEST" -> targetOffset = earliestOffset;
+                case "OFFSET" -> {
+                    targetOffset = Math.max(earliestOffset, Math.min(offsetValue, logEnd));
+                    if (targetOffset != offsetValue) note = "已收敛到 [earliest, logEnd] 区间";
+                }
+                case "TIMESTAMP" -> {
+                    long tsOffset = byTime.containsKey(tp) ? byTime.get(tp).offset() : -1L;
+                    if (tsOffset < 0) {
+                        targetOffset = earliestOffset;
+                        note = "该时间之后无消息，回退到最早位点";
+                    } else {
+                        targetOffset = tsOffset;
+                    }
+                }
+                default -> targetOffset = logEnd; // LATEST
+            }
+            long newLag = Math.max(0L, logEnd - targetOffset);
+            totalNewLag += newLag;
+            newOffsets.put(tp, new OffsetAndMetadata(targetOffset));
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("topic", tp.topic());
+            row.put("partition", tp.partition());
+            row.put("currentOffset", currentOffset);
+            row.put("targetOffset", targetOffset);
+            row.put("earliestOffset", earliestOffset);
+            row.put("logEndOffset", logEnd);
+            row.put("currentLag", Math.max(0L, logEnd - currentOffset));
+            row.put("newLag", newLag);
+            if (!note.isEmpty()) row.put("note", note);
+            rows.add(row);
+        }
+
+        // 4. 执行（组内必须无活跃成员）
+        if (!preview) {
+            ConsumerGroupDescription desc = adminClient.describeConsumerGroups(Collections.singletonList(groupId))
+                    .describedGroups().get(groupId).get();
+            int memberCount = desc.members() != null ? desc.members().size() : 0;
+            if (memberCount > 0) {
+                throw new IllegalArgumentException("消费组仍有 " + memberCount
+                        + " 个活跃成员，请先停止所有消费者实例后再重置位点");
+            }
+            adminClient.alterConsumerGroupOffsets(groupId, newOffsets).all().get();
+            log.info("已重置消费组 {} 位点: mode={}, 分区数={}", groupId, mode, newOffsets.size());
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("groupId", groupId);
+        data.put("mode", mode);
+        data.put("preview", preview);
+        data.put("rowCount", rows.size());
+        data.put("totalNewLag", totalNewLag);
+        data.put("rows", rows);
+        return data;
+    }
+
+    /**
+     * 删除消费者组。Kafka 仅允许删除没有活跃成员的组。
+     */
+    public void deleteConsumerGroup(String clusterName, String groupId)
+            throws ExecutionException, InterruptedException {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        ConsumerGroupDescription desc = adminClient.describeConsumerGroups(Collections.singletonList(groupId))
+                .describedGroups().get(groupId).get();
+        int memberCount = desc.members() != null ? desc.members().size() : 0;
+        if (memberCount > 0) {
+            throw new IllegalArgumentException("消费组仍有 " + memberCount
+                    + " 个活跃成员，请先停止所有消费者实例后再删除");
+        }
+        adminClient.deleteConsumerGroups(Collections.singletonList(groupId)).all().get();
+        log.info("已删除消费组: {}/{}", clusterName, groupId);
+    }
+
+    /**
+     * 按位点截断 Topic 消息（预览 / 执行，即推进 low watermark）。
+     * <p>三种方式：keepLastN（每分区仅保留最近 N 条）/ TIMESTAMP（截断该时间之前的消息）/
+     * OFFSET（逐分区指定位点）。目标位点收敛到 [earliest, logEnd]，不会低于当前最早位点。
+     * <p>⚠️ 截断不可恢复，且会同步作用于该分区的所有副本。
+     *
+     * @param preview true=只计算并返回预览表，不执行
+     */
+    public Map<String, Object> truncateTopicRecords(String clusterName, String topicName,
+                                                   Map<String, Object> request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        String mode = String.valueOf(request.getOrDefault("mode", "OFFSET")).toUpperCase(Locale.ROOT);
+        Long keepLastN = toLong(request.get("keepLastN"));
+        Long timestamp = toLong(request.get("timestamp"));
+
+        if (keepLastN != null && keepLastN <= 0) {
+            throw new IllegalArgumentException("「保留最近 N 条」中的 N 必须大于 0");
+        }
+        if (keepLastN == null && "TIMESTAMP".equals(mode) && timestamp == null) {
+            throw new IllegalArgumentException("按时间截断必须提供 timestamp（毫秒时间戳）");
+        }
+
+        List<PartitionSnapshot> snapshots = describePartitionSnapshots(adminClient, Collections.singletonList(topicName));
+        if (snapshots.isEmpty()) {
+            throw new IllegalArgumentException("Topic " + topicName + " 不存在或没有分区");
+        }
+
+        // OFFSET 方式：逐分区指定位点 { partitions: [ {partition, offset} ] }
+        Map<Integer, Long> manualOffsets = new HashMap<>();
+        if (request.get("partitions") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    Long p = toLong(m.get("partition"));
+                    Long off = toLong(m.get("offset"));
+                    if (p != null && off != null) {
+                        manualOffsets.put(p.intValue(), off);
+                    }
+                }
+            }
+        }
+
+        // TIMESTAMP 方式：批量把时间点换算成位点
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> byTime = new HashMap<>();
+        if (keepLastN == null && "TIMESTAMP".equals(mode)) {
+            Map<TopicPartition, OffsetSpec> specs = new LinkedHashMap<>();
+            for (PartitionSnapshot s : snapshots) {
+                specs.put(new TopicPartition(topicName, s.partition), OffsetSpec.forTimestamp(timestamp));
+            }
+            byTime = adminClient.listOffsets(specs).all().get();
+        }
+
+        Map<TopicPartition, RecordsToDelete> deleteMap = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        long totalWillDelete = 0L;
+        for (PartitionSnapshot s : snapshots) {
+            TopicPartition tp = new TopicPartition(topicName, s.partition);
+            long earliestOffset = s.earliestOffset;
+            long logEnd = s.logEndOffset;
+            Long targetOffset = null;
+            String note = "";
+
+            if (keepLastN != null) {
+                targetOffset = Math.max(earliestOffset, logEnd - keepLastN);
+            } else if ("TIMESTAMP".equals(mode)) {
+                long off = byTime.containsKey(tp) ? byTime.get(tp).offset() : -1L;
+                if (off < 0) {
+                    note = "该时间之后无消息，跳过";
+                } else {
+                    targetOffset = off;
+                }
+            } else {
+                targetOffset = manualOffsets.get(s.partition);
+                if (targetOffset == null) {
+                    note = "未指定位点，跳过";
+                }
+            }
+
+            long willDelete = 0L;
+            if (targetOffset != null) {
+                long clamped = Math.max(earliestOffset, Math.min(targetOffset, logEnd));
+                if (clamped != targetOffset) {
+                    note = "已收敛到 [earliest, logEnd] 区间";
+                }
+                willDelete = clamped - earliestOffset;
+                if (willDelete > 0) {
+                    deleteMap.put(tp, RecordsToDelete.beforeOffset(clamped));
+                    totalWillDelete += willDelete;
+                    targetOffset = clamped;
+                } else if (note.isEmpty()) {
+                    note = "无数据可截断";
+                }
+            }
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("partition", s.partition);
+            row.put("leader", s.leader);
+            row.put("earliestOffset", earliestOffset);
+            row.put("logEndOffset", logEnd);
+            row.put("targetOffset", targetOffset);
+            row.put("willDelete", willDelete);
+            if (!note.isEmpty()) row.put("note", note);
+            rows.add(row);
+        }
+
+        if (!preview) {
+            if (deleteMap.isEmpty()) {
+                throw new IllegalArgumentException("没有可截断的数据（目标位点未超过当前最早位点）");
+            }
+            adminClient.deleteRecords(deleteMap).all().get();
+            log.info("已截断 Topic {} 消息: mode={}, 分区数={}, 删除条数≈{}", topicName, mode, deleteMap.size(), totalWillDelete);
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("topic", topicName);
+        data.put("mode", keepLastN != null ? "KEEP_LAST_N" : mode);
+        data.put("preview", preview);
+        data.put("partitionCount", rows.size());
+        data.put("totalWillDelete", totalWillDelete);
+        data.put("rows", rows);
+        return data;
+    }
+
+    /**
+     * 分区副本重分配（预览 / 执行）。
+     * <p>两种模式：
+     * <ul>
+     *   <li><b>BALANCE</b>：按 Broker 列表轮转生成目标副本列表（保持原副本数），使副本与首选 Leader 尽量均摊；</li>
+     *   <li><b>MANUAL</b>：逐分区指定目标副本列表
+     *       （{@code assignments: { "topic": [ {"partition":0, "replicas":[1,2]} ] } }）。</li>
+     * </ul>
+     * 已在重分配中的分区会被跳过，避免任务冲突；重分配为异步过程，可用
+     * {@link #listPartitionReassignments(String)} 查看进度。
+     *
+     * @param preview true=只返回方案，不执行
+     */
+    public Map<String, Object> reassignPartitions(String clusterName, Map<String, Object> request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        String mode = String.valueOf(request.getOrDefault("mode", "BALANCE")).toUpperCase(Locale.ROOT);
+
+        List<Integer> brokerIds = adminClient.describeCluster().nodes().get().stream()
+                .map(Node::id).sorted().collect(Collectors.toList());
+        if (brokerIds.isEmpty()) {
+            throw new IllegalArgumentException("无法获取集群 Broker 列表");
+        }
+
+        // 进行中的重分配：同分区不可重复提交
+        Set<TopicPartition> inProgress = new HashSet<>();
+        try {
+            inProgress.addAll(adminClient.listPartitionReassignments().reassignments().get().keySet());
+        } catch (Exception e) {
+            log.debug("读取进行中的重分配失败: {}", e.getMessage());
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<TopicPartition, Optional<NewPartitionReassignment>> plans = new LinkedHashMap<>();
+        int unchanged = 0;
+        int skipped = 0;
+
+        if ("MANUAL".equals(mode)) {
+            Map<?, ?> assignments = request.get("assignments") instanceof Map<?, ?> m ? m : Collections.emptyMap();
+            for (Map.Entry<?, ?> entry : assignments.entrySet()) {
+                String topic = String.valueOf(entry.getKey());
+                if (!(entry.getValue() instanceof List<?> parts)) continue;
+                for (Object o : parts) {
+                    if (!(o instanceof Map<?, ?> pm)) continue;
+                    Long p = toLong(pm.get("partition"));
+                    List<Integer> replicas = toIntList(pm.get("replicas"));
+                    if (p == null || replicas.isEmpty()) continue;
+                    TopicPartition tp = new TopicPartition(topic, p.intValue());
+                    if (inProgress.contains(tp)) {
+                        skipped++;
+                        continue;
+                    }
+                    if (new HashSet<>(replicas).size() != replicas.size()) {
+                        throw new IllegalArgumentException(tp + " 的副本列表存在重复 Broker");
+                    }
+                    List<Integer> unknown = replicas.stream().filter(id -> !brokerIds.contains(id)).collect(Collectors.toList());
+                    if (!unknown.isEmpty()) {
+                        throw new IllegalArgumentException(tp + " 指定的 Broker " + unknown + " 不在集群节点列表中");
+                    }
+                    plans.put(tp, Optional.of(new NewPartitionReassignment(replicas)));
+                    rows.add(reassignRow(tp, null, replicas, true));
+                }
+            }
+        } else {
+            List<String> topics = toStringList(request.get("topics"));
+            if (topics.isEmpty()) {
+                topics = listTopics(clusterName, false).stream().map(TopicInfo::getName).collect(Collectors.toList());
+            }
+            if (topics.isEmpty()) {
+                throw new IllegalArgumentException("集群中没有可重分配的 Topic");
+            }
+            for (PartitionSnapshot s : describePartitionSnapshots(adminClient, topics)) {
+                TopicPartition tp = new TopicPartition(s.topic, s.partition);
+                if (inProgress.contains(tp)) {
+                    skipped++;
+                    continue;
+                }
+                int rf = Math.min(Math.max(s.replicas.size(), 1), brokerIds.size());
+                int startIdx = s.partition % brokerIds.size();
+                List<Integer> newReplicas = new ArrayList<>();
+                for (int i = 0; i < rf; i++) {
+                    newReplicas.add(brokerIds.get((startIdx + i) % brokerIds.size()));
+                }
+                if (newReplicas.equals(s.replicas)) {
+                    unchanged++;
+                    continue;
+                }
+                plans.put(tp, Optional.of(new NewPartitionReassignment(newReplicas)));
+                rows.add(reassignRow(tp, s.replicas, newReplicas, true));
+            }
+        }
+
+        if (!preview) {
+            if (plans.isEmpty()) {
+                throw new IllegalArgumentException("没有需要调整的分区（副本分布已均衡，或分区正在重分配中）");
+            }
+            adminClient.alterPartitionReassignments(plans).all().get();
+            log.info("已提交副本重分配: mode={}, 分区数={}", mode, plans.size());
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("mode", mode);
+        data.put("preview", preview);
+        data.put("brokerIds", brokerIds);
+        data.put("changedCount", plans.size());
+        data.put("unchangedCount", unchanged);
+        data.put("skippedCount", skipped);
+        data.put("inProgressCount", inProgress.size());
+        data.put("rows", rows);
+        return data;
+    }
+
+    private Map<String, Object> reassignRow(TopicPartition tp, List<Integer> currentReplicas,
+                                            List<Integer> newReplicas, boolean changed) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("topic", tp.topic());
+        row.put("partition", tp.partition());
+        row.put("currentReplicas", currentReplicas);
+        row.put("newReplicas", newReplicas);
+        row.put("changed", changed);
+        return row;
+    }
+
+    /**
+     * 查询进行中的副本重分配任务（异步任务进度）。
+     */
+    public List<Map<String, Object>> listPartitionReassignments(String clusterName)
+            throws ExecutionException, InterruptedException {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Map<TopicPartition, PartitionReassignment> reassignments =
+                adminClient.listPartitionReassignments().reassignments().get();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<TopicPartition, PartitionReassignment> e : reassignments.entrySet()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("topic", e.getKey().topic());
+            row.put("partition", e.getKey().partition());
+            row.put("replicas", e.getValue().replicas());
+            row.put("addingReplicas", e.getValue().addingReplicas());
+            row.put("removingReplicas", e.getValue().removingReplicas());
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /**
+     * Leader 选举。
+     * <p>PREFERRED（优选，推荐）：把 Leader 切回首选副本，不指定分区时作用于全集群，不丢数据；
+     * UNCLEAN（强制）：必须明确指定分区，可能丢数据（首选副本不在 ISR 时强制切主）。
+     */
+    public Map<String, Object> electLeaders(String clusterName, Map<String, Object> request)
+            throws ExecutionException, InterruptedException {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        String electionType = String.valueOf(request.getOrDefault("electionType", "PREFERRED")).toUpperCase(Locale.ROOT);
+        boolean unclean = "UNCLEAN".equals(electionType);
+
+        Set<TopicPartition> partitions = new LinkedHashSet<>();
+        if (request.get("partitions") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    Long p = toLong(m.get("partition"));
+                    if (m.get("topic") != null && p != null) {
+                        partitions.add(new TopicPartition(String.valueOf(m.get("topic")), p.intValue()));
+                    }
+                }
+            }
+        }
+        if (unclean && partitions.isEmpty()) {
+            throw new IllegalArgumentException("强制选举（UNCLEAN）必须明确指定分区，该操作可能造成数据丢失");
+        }
+
+        try {
+            adminClient.electLeaders(unclean ? ElectionType.UNCLEAN : ElectionType.PREFERRED,
+                    partitions.isEmpty() ? null : partitions).all().get();
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Leader 选举失败: " + rootMessage(e));
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("electionType", unclean ? "UNCLEAN" : "PREFERRED");
+        data.put("scope", partitions.isEmpty() ? "全集群" : partitions.size() + " 个分区");
+        data.put("partitionCount", partitions.size());
+        return data;
+    }
+
+    /** 取最底层异常信息 */
+    private String rootMessage(Throwable t) {
+        Throwable c = t;
+        while (c.getCause() != null) {
+            c = c.getCause();
+        }
+        return c.getMessage() != null ? c.getMessage() : String.valueOf(t.getMessage());
+    }
+
+    private Long toLong(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number n) return n.longValue();
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private List<Integer> toIntList(Object value) {
+        List<Integer> list = new ArrayList<>();
+        if (value instanceof List<?> l) {
+            for (Object o : l) {
+                Long n = toLong(o);
+                if (n != null) list.add(n.intValue());
+            }
+        }
+        return list;
+    }
+
+    private List<String> toStringList(Object value) {
+        List<String> list = new ArrayList<>();
+        if (value instanceof List<?> l) {
+            for (Object o : l) {
+                if (o != null && !String.valueOf(o).isBlank()) list.add(String.valueOf(o));
+            }
+        } else if (value instanceof String s && !s.isBlank()) {
+            list.add(s);
+        }
+        return list;
+    }
+
     /**
      * 获取所有消费者组
      */

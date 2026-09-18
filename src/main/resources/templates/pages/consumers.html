@@ -21,5 +21,52 @@
             <tbody></tbody>
         </table>
     </div>
+
+    <!-- 重置消费位点 -->
+    <div class="modal fade" id="resetOffsetModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-arrow-counterclockwise me-2"></i>重置消费位点</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3"><label class="form-label">消费者组</label>
+                    <input type="text" class="form-control" id="resetGroupId" readonly></div>
+                <div class="row">
+                    <div class="col-md-6"><div class="mb-3"><label class="form-label">重置方式</label>
+                        <select class="form-select" id="resetMode" onchange="onResetModeChange()">
+                            <option value="EARLIEST">最早 earliest（从头消费）</option>
+                            <option value="LATEST" selected>最新 latest（跳到最新）</option>
+                            <option value="OFFSET">指定 offset</option>
+                            <option value="TIMESTAMP">按时间点</option>
+                        </select></div></div>
+                    <div class="col-md-6"><div class="mb-3" id="resetValueWrap" style="display:none;">
+                        <label class="form-label" id="resetValueLabel">值</label>
+                        <input type="number" class="form-control" id="resetValueNumber" min="0" value="0">
+                        <input type="datetime-local" class="form-control" id="resetValueTime" style="display:none;">
+                    </div></div>
+                </div>
+                <div class="mb-3"><label class="form-label">作用范围（Topic）</label>
+                    <select class="form-select" id="resetTopics" multiple size="5" onchange="document.getElementById('resetExecBtn').disabled = true;"></select>
+                    <small class="text-muted">按住 Ctrl / ⌘ 可多选；<b>不选任何项</b>表示该组的全部已提交分区</small>
+                </div>
+                <div class="alert alert-warning py-2 mb-3" style="font-size:12px;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>重置前请先<b>停止该消费组的所有消费者实例</b>：Kafka 不允许对仍有活跃成员的组提交位点。
+                </div>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-outline-primary btn-sm" onclick="previewResetOffsets()"><i class="bi bi-search me-1"></i>预览</button>
+                    <button class="btn btn-danger btn-sm" id="resetExecBtn" onclick="executeResetOffsets()" disabled><i class="bi bi-check-lg me-1"></i>执行重置</button>
+                </div>
+                <div class="table-container mt-3" id="resetPreviewWrap" style="display:none;max-height:300px;overflow:auto;">
+                    <div class="text-muted mb-2" id="resetPreviewSummary" style="font-size:12px;"></div>
+                    <table class="table">
+                        <thead><tr><th>Topic</th><th>分区</th><th>当前位点</th><th>目标位点</th><th>LogEnd</th><th>重置前 Lag</th><th>重置后 Lag</th></tr></thead>
+                        <tbody id="resetPreviewBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button></div>
+        </div></div>
+    </div>
 </th:block>
 </html>

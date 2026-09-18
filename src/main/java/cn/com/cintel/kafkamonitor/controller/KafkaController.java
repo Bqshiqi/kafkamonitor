@@ -602,4 +602,147 @@ public class KafkaController {
         }
         return response;
     }
+
+    // ==================== 运维操作（位点重置 / 截断消息 / 消费组删除 / 副本与 Leader） ====================
+
+    /**
+     * 重置消费者组消费位点
+     * <p>请求体：{ mode: EARLIEST|LATEST|OFFSET|TIMESTAMP, offset: 100, timestamp: 1726500000000, topics: ["t1"] }
+     * @param preview true 时只返回预览（目标位点与重置前后 Lag），不提交
+     */
+    @PostMapping("/{clusterName}/consumer-groups/{groupId}/offsets/reset")
+    public Map<String, Object> resetConsumerGroupOffsets(
+            @PathVariable String clusterName,
+            @PathVariable String groupId,
+            @RequestParam(defaultValue = "false") boolean preview,
+            @RequestBody(required = false) Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.resetConsumerGroupOffsets(
+                    clusterName, groupId, request != null ? request : new HashMap<>(), preview);
+            response.put("success", true);
+            response.put("data", data);
+            response.put("message", preview
+                    ? "预览完成，共 " + data.get("rowCount") + " 个分区"
+                    : "已重置 " + data.get("rowCount") + " 个分区的位点");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 删除消费者组（仅允许删除无活跃成员的组）
+     */
+    @DeleteMapping("/{clusterName}/consumer-groups/{groupId}")
+    public Map<String, Object> deleteConsumerGroup(
+            @PathVariable String clusterName,
+            @PathVariable String groupId) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            clusterManager.deleteConsumerGroup(clusterName, groupId);
+            response.put("success", true);
+            response.put("message", "消费者组已删除");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 按位点截断 Topic 消息（推进 low watermark）
+     * <p>请求体支持三种方式：keepLastN（每分区保留最近 N 条）、
+     * { mode: TIMESTAMP, timestamp: ... }、{ mode: OFFSET, partitions: [{"partition":0,"offset":100}] }
+     * @param preview true 时只返回预览（将删除条数），不执行
+     */
+    @PostMapping("/{clusterName}/topics/{topicName}/delete-records")
+    public Map<String, Object> truncateTopicRecords(
+            @PathVariable String clusterName,
+            @PathVariable String topicName,
+            @RequestParam(defaultValue = "false") boolean preview,
+            @RequestBody(required = false) Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.truncateTopicRecords(
+                    clusterName, topicName, request != null ? request : new HashMap<>(), preview);
+            response.put("success", true);
+            response.put("data", data);
+            response.put("message", preview
+                    ? "预览完成，将删除约 " + data.get("totalWillDelete") + " 条消息"
+                    : "已截断消息，删除约 " + data.get("totalWillDelete") + " 条");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 分区副本重分配
+     * <p>请求体：{ mode: BALANCE, topics: ["t1"] } 或
+     * { mode: MANUAL, assignments: { "t1": [ {"partition":0,"replicas":[1,2]} ] } }
+     * @param preview true 时只返回重分配方案，不执行
+     */
+    @PostMapping("/{clusterName}/partitions/reassign")
+    public Map<String, Object> reassignPartitions(
+            @PathVariable String clusterName,
+            @RequestParam(defaultValue = "false") boolean preview,
+            @RequestBody(required = false) Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.reassignPartitions(
+                    clusterName, request != null ? request : new HashMap<>(), preview);
+            response.put("success", true);
+            response.put("data", data);
+            response.put("message", preview
+                    ? "方案生成完成，需调整 " + data.get("changedCount") + " 个分区"
+                    : "已提交重分配任务，涉及 " + data.get("changedCount") + " 个分区");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 进行中的副本重分配任务（异步进度）
+     */
+    @GetMapping("/{clusterName}/partitions/reassignments")
+    public Map<String, Object> listPartitionReassignments(@PathVariable String clusterName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            response.put("success", true);
+            response.put("data", clusterManager.listPartitionReassignments(clusterName));
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * Leader 选举
+     * <p>请求体：{ electionType: PREFERRED|UNCLEAN, partitions: [{"topic":"t1","partition":0}] }
+     * （PREFERRED 且不传 partitions 时作用于全集群；UNCLEAN 必须指定分区）
+     */
+    @PostMapping("/{clusterName}/partitions/elect-leaders")
+    public Map<String, Object> electLeaders(
+            @PathVariable String clusterName,
+            @RequestBody(required = false) Map<String, Object> request) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            Map<String, Object> data = clusterManager.electLeaders(
+                    clusterName, request != null ? request : new HashMap<>());
+            response.put("success", true);
+            response.put("data", data);
+            response.put("message", "已发起 " + data.get("electionType")
+                    + " 选举（" + data.get("scope") + "）");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
 }

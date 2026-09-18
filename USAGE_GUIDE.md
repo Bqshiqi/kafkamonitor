@@ -62,10 +62,14 @@
 - 列表显示：Topic 名称、分区数、副本数
 - 点击「详情」查看分区信息（Leader / Replicas / ISR / Offset）
 - 点击「创建Topic」打开模态框，填写名称、分区数、副本数
-- **修改分区数**：点击行内「分区」按钮，在模态框中填写新分区数即可扩容
-  - Kafka **仅支持增加**分区，不支持减少（减少会报错并给出当前分区数提示）
-  - 内部 Topic（如 `__consumer_offsets`）不提供该操作
-  - 扩容后**含 Key 的消息分区归属会发生变化**，操作前会二次确认
+- **分区运维**：点击行内「分区运维」按钮打开弹窗，包含 4 类操作
+  - **扩容分区**：填写新分区数即可扩容
+    - Kafka **仅支持增加**分区，不支持减少（减少会报错并给出当前分区数提示）
+    - 内部 Topic（如 `__consumer_offsets`）不提供该操作
+    - 扩容后**含 Key 的消息分区归属会发生变化**，操作前会二次确认
+  - **截断消息**（`deleteRecords`，推进起始位点 / low watermark）：支持三种方式 —— **保留最近 N 条** / **按时间点**（截断该时间之前的消息）/ **逐分区指定位点**；**先预览后执行**，预览表逐分区给出 `Earliest / LogEnd / 目标位点 / 将删除条数`；⚠️ 不可恢复，会同步作用于该分区的所有副本
+  - **副本重分配**（`alterPartitionReassignments`）：**自动均衡**（按 Broker 轮转生成目标副本列表、保持原副本数，范围可选「当前 Topic」或「集群内全部 Topic」）或**手动指定**（逐行编辑 `分区号: 副本1,副本2`，已按当前副本预填）；弹窗内可查看**进行中的重分配任务**；异步任务，已在重分配中的分区会自动跳过
+  - **Leader 选举**（`electLeaders`）：**优选选举 PREFERRED**（把 Leader 切回首选副本，范围可选 当前 Topic / 整个集群 / 自定义分区，不丢数据）或**强制选举 UNCLEAN**（必须指定分区，可能丢数据，执行前二次确认）
 - **导出**：点击「导出」下拉菜单，可将 Topic 列表导出为 CSV 或 JSON（含分区数、总大小、总消息数）
 
 > Topic 列表持久化到 MySQL `topic_record` 表，Kafka 离线时回退到缓存。
@@ -88,6 +92,14 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
   - **分区消费详情表格** — 合并了成员信息与 Offsets 信息
     - Topic | 分区 | 消费者(Client ID) | Host | Offset | Log End | Lag
   - Lag > 0 红色加粗告警
+- **「重置位点」按钮**：把该组已提交的位点重置到指定位置，支持 4 种方式
+  - **最早 earliest**（从头消费）/ **最新 latest**（跳到最新）
+  - **指定 offset**：统一设置目标位点；超出 `[earliest, logEnd]` 区间会自动收敛，并在预览表中标注
+  - **按时间点**：重置为该时间之后第一条消息的位点；若该时间之后该分区没有消息，则回退到最早位点
+  - **作用范围（Topic）**：可多选该组的 Topic；不选表示该组的全部已提交分区
+  - **先预览、后执行**：预览表逐分区显示 `当前位点 / 目标位点 / LogEnd / 重置前 Lag / 重置后 Lag`
+  - ⚠️ 执行前必须**停止该组的所有消费者实例**——Kafka 不允许对仍有活跃成员的组提交位点，后端会明确拦截并提示当前成员数
+- **「删除」按钮**：删除消费者组（仅当组内无活跃成员；删除后该组提交的位点信息丢失）
 - **导出**：点击「导出」下拉菜单，可将消费者组列表导出为 CSV 或 JSON（含状态、成员数、Topic 数、总积压量、总消息数）
 
 ### 3. 集群总览（当前集群）
@@ -301,6 +313,17 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.4.8 (2026-09-17)
+- ✅ **新增 5 组 Kafka 运维操作**（全部支持「先预览、后执行」，危险操作均有二次确认）
+  - **消费位点重置**：`POST /api/kafka/{name}/consumer-groups/{groupId}/offsets/reset?preview=`，支持 `EARLIEST` / `LATEST` / `OFFSET` / `TIMESTAMP` 四种方式，可按 Topic 限定范围；预览表逐分区给出 当前位点 / 目标位点 / LogEnd / 重置前后 Lag；目标位点自动收敛到 `[earliest, logEnd]`，时间方式下无消息时回退到最早位点；**执行前校验组内无活跃成员**
+  - **消费组删除**：`DELETE /api/kafka/{name}/consumer-groups/{groupId}`，同样要求组内无活跃成员
+  - **按位点截断消息**（`deleteRecords`）：`POST /api/kafka/{name}/topics/{topicName}/delete-records?preview=`，支持「保留最近 N 条 / 按时间点 / 逐分区指定位点」，预览给出逐分区将删除条数
+  - **分区副本重分配**（`alterPartitionReassignments`）：`POST /api/kafka/{name}/partitions/reassign?preview=`，支持 自动均衡（按 Broker 轮转、保持原副本数，范围可选当前 Topic 或集群全部 Topic）与 手动指定（逐分区目标副本列表）；`GET /api/kafka/{name}/partitions/reassignments` 查看进行中任务的异步进度；已在重分配中的分区自动跳过
+  - **Leader 选举**（`electLeaders`）：`POST /api/kafka/{name}/partitions/elect-leaders`，支持 `PREFERRED`（优选，不丢数据，可不指定分区即作用于全集群）与 `UNCLEAN`（强制，必须指定分区，执行前二次确认）
+- ✅ **前端入口**：消费者组行内新增 **重置位点 / 删除**；Topic 行内「分区」按钮升级为 **分区运维**（扩容分区 + 截断消息 + 副本重分配 + Leader 选举），并可按「分区运维 → 相应按钮」直达
+- ✅ **后端性能**：新增 `describePartitionSnapshots()`，对多分区 / 多 Topic 用 `describeTopics` + 2 次批量 `listOffsets` 取副本与位点范围，避免逐分区往返的 N+1
+- ℹ️ 未新增数据库表 / 字段（运维操作全部直连 Kafka AdminClient 执行），不涉及 Flyway 迁移
 
 ### v2.4.7 (2026-09-17)
 - ✅ **下线「全局拓扑」视图，Topic 管理恢复为表格页**（撤销 v2.4.6 的双视图改造）

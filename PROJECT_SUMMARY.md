@@ -13,9 +13,13 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 节点信息持久化到 MySQL（broker_node 表）
 
 ### Topic 管理
-- 表格展示：Topic 名称 / 分区数 / 副本数 + 操作（详情 · 分区 · 删除）
+- 表格展示：Topic 名称 / 分区数 / 副本数 + 操作（详情 · 分区运维 · 删除）
 - 查看/创建/删除 Topic，查看分区详情（Leader / Replicas / ISR / Offset）与配置信息
-- 增加分区（仅支持增加）、批量创建
+- **分区运维**（`/api/kafka/{name}/topics/{t}/delete-records`、`/api/kafka/{name}/partitions/*`）
+  - 扩容分区（仅支持增加）、批量创建
+  - **按位点截断消息**：保留最近 N 条 / 按时间点 / 逐分区指定位点，先预览（逐分区给出将删除条数）后执行
+  - **副本重分配**：自动均衡（按 Broker 轮转、保持原副本数）或手动指定；可查看进行中任务进度
+  - **Leader 选举**：优选（不丢数据，可作用于全集群）或强制（必须指定分区，可能丢数据）
 - 导出 Topic 列表为 CSV / JSON
 - Topic 信息持久化到 MySQL（topic_record 表），Kafka 离线时回退到缓存
 - ℹ️ 相关能力保留但当前无页面入口：`GET /api/kafka/{name}/topics/overview`（Topic + 订阅 + 积压聚合）、`GET /api/kafka/{name}/topology`（Topic ↔ 消费者组拓扑）与前端拓扑渲染函数，后续可按需重新挂载
@@ -24,6 +28,8 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 消费者组列表（状态 / 成员数 / 协议）
 - **行内展开详情**：成员列表 + Offsets 合并表格，点击「详情」折叠/展开
 - 消费者组统计（Lag 积压量）
+- **重置消费位点**（`/api/kafka/{name}/consumer-groups/{g}/offsets/reset`）：earliest / latest / 指定 offset / 按时间点，可限定 Topic 范围；先预览（当前位点 / 目标位点 / 重置前后 Lag）再执行；要求组内无活跃成员
+- **删除消费者组**（`DELETE /api/kafka/{name}/consumer-groups/{g}`）：仅允许删除无活跃成员的组
 
 ### 生产者监控
 - 按 Topic 统计消息总量与生产速率（条/分钟，基于 log end offset 差值，每 60 秒采集）

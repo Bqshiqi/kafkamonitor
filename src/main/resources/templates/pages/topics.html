@@ -22,5 +22,124 @@
             <tbody></tbody>
         </table>
     </div>
+
+    <!-- 截断消息（deleteRecords） -->
+    <div class="modal fade" id="truncateModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-scissors me-2"></i>截断消息 · <span id="truncateTopicName" class="text-muted"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-danger py-2" style="font-size:12px;">
+                    <i class="bi bi-exclamation-octagon me-1"></i><b>不可恢复</b>：截断会推进分区的起始位点（low watermark），并在该分区的所有副本上删除历史数据。
+                </div>
+                <div class="row">
+                    <div class="col-md-4"><div class="mb-3"><label class="form-label">截断方式</label>
+                        <select class="form-select" id="truncateMode" onchange="onTruncateModeChange()">
+                            <option value="KEEP_LAST_N">保留最近 N 条</option>
+                            <option value="TIMESTAMP">按时间点（截断之前的消息）</option>
+                            <option value="OFFSET">逐分区指定位点</option>
+                        </select></div></div>
+                    <div class="col-md-4" id="truncateNumericWrap"><div class="mb-3"><label class="form-label">保留条数 N</label>
+                        <input type="number" class="form-control" id="truncateKeepN" value="1000" min="1"></div></div>
+                    <div class="col-md-4" id="truncateTimeWrap" style="display:none;"><div class="mb-3"><label class="form-label">时间点</label>
+                        <input type="datetime-local" class="form-control" id="truncateTime"></div></div>
+                </div>
+                <div class="table-container" style="max-height:280px;overflow:auto;">
+                    <table class="table">
+                        <thead><tr><th>分区</th><th>Leader</th><th>Earliest</th><th>LogEnd</th><th>目标位点</th><th>将删除</th><th>说明</th></tr></thead>
+                        <tbody id="truncateBody"><tr><td colspan="7" class="text-center text-muted py-3">加载中...</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="d-flex gap-2 mt-3">
+                    <button class="btn btn-outline-primary btn-sm" onclick="previewTruncate()"><i class="bi bi-search me-1"></i>预览</button>
+                    <button class="btn btn-danger btn-sm" id="truncateExecBtn" onclick="executeTruncate()" disabled><i class="bi bi-scissors me-1"></i>执行截断</button>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button></div>
+        </div></div>
+    </div>
+
+    <!-- 副本重分配 -->
+    <div class="modal fade" id="reassignModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-shuffle me-2"></i>副本重分配 · <span id="reassignTopicName" class="text-muted"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row">
+                    <div class="col-md-6"><div class="mb-3"><label class="form-label">方案生成方式</label>
+                        <select class="form-select" id="reassignMode" onchange="onReassignModeChange()">
+                            <option value="BALANCE">自动均衡（按 Broker 轮转，保持原副本数）</option>
+                            <option value="MANUAL">手动指定（逐分区编辑副本列表）</option>
+                        </select></div></div>
+                    <div class="col-md-6" id="reassignScopeWrap"><div class="mb-3"><label class="form-label">均衡范围</label>
+                        <select class="form-select" id="reassignScope">
+                            <option value="TOPIC">当前 Topic</option>
+                            <option value="CLUSTER">集群内全部 Topic</option>
+                        </select></div></div>
+                </div>
+                <div id="reassignManualWrap" style="display:none;">
+                    <div class="mb-2 text-muted" style="font-size:12px;">每行一个分区，格式 <code>分区号: 副本1,副本2</code>（第一个为该分区的首选 Leader）；已按当前副本预填，可直接修改。</div>
+                    <textarea class="form-control" id="reassignManual" rows="6" style="font-family:monospace;font-size:12px;"></textarea>
+                </div>
+                <div class="alert alert-warning py-2 mt-3 mb-0" style="font-size:12px;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>重分配是<b>异步任务</b>，会在集群内迁移副本数据、占用网络与磁盘 IO；已在重分配中的分区会自动跳过以避免冲突。
+                </div>
+                <div class="table-container mt-3" id="reassignPreviewWrap" style="display:none;max-height:260px;overflow:auto;">
+                    <table class="table">
+                        <thead><tr><th>Topic</th><th>分区</th><th>当前副本</th><th>目标副本</th></tr></thead>
+                        <tbody id="reassignPreviewBody"></tbody>
+                    </table>
+                </div>
+                <div class="mt-3" style="font-size:12px;"><i class="bi bi-activity me-1"></i><span id="reassignResult"><span class="text-muted">加载中...</span></span></div>
+                <div class="d-flex gap-2 mt-3">
+                    <button class="btn btn-outline-primary btn-sm" onclick="previewReassign()"><i class="bi bi-search me-1"></i>生成方案</button>
+                    <button class="btn btn-danger btn-sm" id="reassignExecBtn" onclick="executeReassign()" disabled><i class="bi bi-shuffle me-1"></i>执行重分配</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="loadReassignProgress()"><i class="bi bi-arrow-clockwise me-1"></i>刷新进度</button>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button></div>
+        </div></div>
+    </div>
+
+    <!-- Leader 选举 -->
+    <div class="modal fade" id="electLeadersModal" tabindex="-1">
+        <div class="modal-dialog"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-lightning-charge me-2"></i>Leader 选举 · <span id="electTopicName" class="text-muted"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3"><label class="form-label">选举类型</label>
+                    <select class="form-select" id="electType" onchange="onElectTypeChange()">
+                        <option value="PREFERRED">优选选举（PREFERRED，推荐，不丢数据）</option>
+                        <option value="UNCLEAN">强制选举（UNCLEAN，可能丢数据）</option>
+                    </select></div>
+                <div class="mb-3"><label class="form-label">作用范围</label>
+                    <select class="form-select" id="electScope" onchange="onElectScopeChange()">
+                        <option value="TOPIC">当前 Topic 的全部分区</option>
+                        <option value="CLUSTER">整个集群的全部分区</option>
+                        <option value="CUSTOM">自定义分区</option>
+                    </select></div>
+                <div class="mb-3" id="electCustomWrap" style="display:none;">
+                    <label class="form-label">分区列表</label>
+                    <textarea class="form-control" id="electCustom" rows="5" style="font-family:monospace;font-size:12px;" placeholder="每行一个：分区号 或 topic:分区号"></textarea>
+                </div>
+                <div class="alert alert-info py-2 mb-2" id="electClusterHint" style="display:none;font-size:12px;">
+                    <i class="bi bi-info-circle me-1"></i>全集群优选选举会把所有分区的 Leader 切回首选副本，用于消除 Leader 分布不均，不会丢数据。
+                </div>
+                <div class="alert alert-danger py-2 mb-0" id="electUncleanHint" style="display:none;font-size:12px;">
+                    <i class="bi bi-exclamation-octagon me-1"></i>强制选举在首选副本不在 ISR 时会强制切主，<b>可能造成数据丢失</b>，请仅在副本不可用时使用。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="executeElectLeaders()"><i class="bi bi-lightning-charge me-1"></i>发起选举</button>
+            </div>
+        </div></div>
+    </div>
 </th:block>
 </html>

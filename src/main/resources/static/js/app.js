@@ -349,7 +349,7 @@ async function loadTopics() {
                             </button>
                             ${!topic.internal ? `
                             <button class="btn-warning-action" onclick="openPartitionModal('${escapeHtml(topic.name)}', ${partitionCount})">
-                                <i class="bi bi-distribute-vertical"></i> 分区
+                                <i class="bi bi-distribute-vertical"></i> 分区运维
                             </button>
                             <button class="btn-danger-action" onclick="deleteTopic('${escapeHtml(topic.name)}')">
                                 <i class="bi bi-trash"></i> 删除
@@ -553,9 +553,17 @@ async function createTopic() {
     }
 }
 
-// 打开「修改分区数」模态框
+// 当前正在运维的 Topic（分区/截断/重分配/选举共用）
+let currentTopicOps = { name: '', partitionCount: 0 };
+// 截断消息：当前 Topic 的分区明细 / 最近一次预览结果
+let truncatePartitionList = [];
+// 副本重分配：当前 Topic 的分区明细
+let reassignPartitionList = [];
+
+// 打开「分区运维」模态框
 function openPartitionModal(topicName, currentCount) {
     const current = parseInt(currentCount) || 0;
+    currentTopicOps = { name: topicName, partitionCount: current };
     document.getElementById('partitionTopicName').value = topicName;
     document.getElementById('partitionCurrentCount').value = current;
     const input = document.getElementById('partitionNewCount');
@@ -611,6 +619,381 @@ async function updateTopicPartitions() {
     } catch (error) {
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
+    }
+}
+
+// ==================== Topic 运维：截断消息 / 副本重分配 / Leader 选举 ====================
+
+/** datetime-local 输入值 */
+function toLocalDatetimeValue(date) {
+    const p = n => String(n).padStart(2, '0');
+    return date.getFullYear() + '-' + p(date.getMonth() + 1) + '-' + p(date.getDate())
+        + 'T' + p(date.getHours()) + ':' + p(date.getMinutes());
+}
+
+/** 拉取 Topic 分区明细（分区 / Leader / 副本 / 位点范围） */
+async function fetchTopicPartitionList(topicName) {
+    const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || '加载 Topic 详情失败');
+    return (data.data && data.data.partitions) || [];
+}
+
+/** 关闭「分区运维」框并打开子弹窗 */
+function openOpsModal(fromId, toId, onShown) {
+    const from = bootstrap.Modal.getInstance(document.getElementById(fromId));
+    if (from) from.hide();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById(toId)).show();
+    if (typeof onShown === 'function') onShown();
+}
+
+// ---------- 截断消息（deleteRecords） ----------
+
+function openTruncateModal() {
+    openOpsModal('partitionModal', 'truncateModal', async function () {
+        document.getElementById('truncateTopicName').textContent = currentTopicOps.name;
+        document.getElementById('truncateMode').value = 'KEEP_LAST_N';
+        onTruncateModeChange();
+        document.getElementById('truncateExecBtn').disabled = true;
+        const body = document.getElementById('truncateBody');
+        body.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">加载中...</td></tr>';
+        try {
+            truncatePartitionList = await fetchTopicPartitionList(currentTopicOps.name);
+            renderTruncateTable(null);
+        } catch (e) {
+            body.innerHTML = '<tr><td colspan="7" class="text-center text-danger py-3">' + escapeHtml(e.message) + '</td></tr>';
+        }
+    });
+}
+
+function onTruncateModeChange() {
+    const mode = document.getElementById('truncateMode').value;
+    document.getElementById('truncateNumericWrap').style.display = (mode === 'KEEP_LAST_N') ? '' : 'none';
+    document.getElementById('truncateTimeWrap').style.display = (mode === 'TIMESTAMP') ? '' : 'none';
+    if (mode === 'TIMESTAMP' && !document.getElementById('truncateTime').value) {
+        document.getElementById('truncateTime').value = toLocalDatetimeValue(new Date());
+    }
+    document.getElementById('truncateExecBtn').disabled = true;
+    if (truncatePartitionList.length) renderTruncateTable(null);
+}
+
+/** 渲染分区表；preview 为预览结果（null 表示仅展示当前位点范围） */
+function renderTruncateTable(preview) {
+    const mode = document.getElementById('truncateMode').value;
+    const previewMap = {};
+    if (preview && preview.rows) preview.rows.forEach(r => { previewMap[r.partition] = r; });
+
+    document.getElementById('truncateBody').innerHTML = truncatePartitionList.map(function (p) {
+        const pv = previewMap[p.partition];
+        let targetCell;
+        if (mode === 'OFFSET') {
+            const val = pv && pv.targetOffset != null ? pv.targetOffset : (p.earliestOffset || 0);
+            targetCell = '<input type="number" class="form-control form-control-sm" style="width:130px;" ' +
+                'id="truncateOff_' + p.partition + '" value="' + val + '">';
+        } else {
+            targetCell = (pv && pv.targetOffset != null) ? formatNumber(pv.targetOffset) : '-';
+        }
+        return '<tr>' +
+            '<td>P' + p.partition + '</td>' +
+            '<td>' + (p.leader >= 0 ? p.leader : '<span class="lag-warning">-</span>') + '</td>' +
+            '<td>' + formatNumber(p.earliestOffset || 0) + '</td>' +
+            '<td>' + formatNumber(p.latestOffset || 0) + '</td>' +
+            '<td>' + targetCell + '</td>' +
+            '<td>' + (pv ? formatNumber(pv.willDelete || 0) : '-') + '</td>' +
+            '<td class="text-muted" style="font-size:11px;">' + (pv && pv.note ? escapeHtml(pv.note) : '') + '</td>' +
+            '</tr>';
+    }).join('');
+}
+
+function buildTruncatePayload() {
+    const mode = document.getElementById('truncateMode').value;
+    if (mode === 'KEEP_LAST_N') {
+        const n = parseInt(document.getElementById('truncateKeepN').value);
+        if (!n || n < 1) { showToast('请输入有效的保留条数', 'error'); return null; }
+        return { keepLastN: n };
+    }
+    if (mode === 'TIMESTAMP') {
+        const v = document.getElementById('truncateTime').value;
+        if (!v) { showToast('请选择时间点', 'error'); return null; }
+        return { mode: 'TIMESTAMP', timestamp: new Date(v).getTime() };
+    }
+    const partitions = truncatePartitionList.map(function (p) {
+        const el = document.getElementById('truncateOff_' + p.partition);
+        return el ? { partition: p.partition, offset: parseInt(el.value) || 0 } : null;
+    }).filter(Boolean);
+    return { mode: 'OFFSET', partitions: partitions };
+}
+
+async function previewTruncate() {
+    const payload = buildTruncatePayload();
+    if (!payload) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(currentTopicOps.name)}/delete-records?preview=true`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (!data.success) { showToast('预览失败: ' + data.error, 'error'); return; }
+        const d = data.data || {};
+        document.getElementById('truncateExecBtn').disabled = !((d.totalWillDelete || 0) > 0);
+        if (payload.mode === 'OFFSET') {
+            // 逐分区填了位点，直接按返回值重画（保留输入框与对应目标值）
+            renderTruncateTable({
+                rows: (d.rows || []).map(function (r) { return { partition: r.partition, targetOffset: r.targetOffset, willDelete: r.willDelete, note: r.note }; })
+            });
+        } else {
+            renderTruncateTable(d);
+        }
+        showToast('预览完成：将删除约 ' + formatNumber(d.totalWillDelete || 0) + ' 条消息', 'info');
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+async function executeTruncate() {
+    if (!confirm('确定要截断 Topic「' + currentTopicOps.name + '」的消息吗？\n\n此操作不可恢复：会推进分区起始位点，并在所有副本上删除历史数据。')) return;
+    const payload = buildTruncatePayload();
+    if (!payload) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(currentTopicOps.name)}/delete-records`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (data.success) {
+            showToast(data.message || '截断完成', 'success');
+            const modal = bootstrap.Modal.getInstance(document.getElementById('truncateModal'));
+            if (modal) modal.hide();
+            loadTopics();
+        } else {
+            showToast('截断失败: ' + data.error, 'error');
+        }
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+// ---------- 副本重分配 ----------
+
+function openReassignModal() {
+    openOpsModal('partitionModal', 'reassignModal', async function () {
+        document.getElementById('reassignTopicName').textContent = currentTopicOps.name;
+        document.getElementById('reassignScope').value = 'TOPIC';
+        document.getElementById('reassignMode').value = 'BALANCE';
+        onReassignModeChange();
+        document.getElementById('reassignPreviewWrap').style.display = 'none';
+        document.getElementById('reassignExecBtn').disabled = true;
+        document.getElementById('reassignResult').innerHTML = '<span class="text-muted">加载中...</span>';
+        try {
+            reassignPartitionList = await fetchTopicPartitionList(currentTopicOps.name);
+            document.getElementById('reassignManual').value = reassignPartitionList
+                .map(p => p.partition + ': ' + (p.replicas || []).join(',')).join('\n');
+        } catch (e) {
+            showToast('加载分区信息失败: ' + e.message, 'error');
+        }
+        loadReassignProgress();
+    });
+}
+
+function onReassignModeChange() {
+    const mode = document.getElementById('reassignMode').value;
+    document.getElementById('reassignManualWrap').style.display = (mode === 'MANUAL') ? '' : 'none';
+    document.getElementById('reassignPreviewWrap').style.display = 'none';
+    document.getElementById('reassignExecBtn').disabled = true;
+}
+
+function buildReassignPayload() {
+    const mode = document.getElementById('reassignMode').value;
+    if (mode === 'MANUAL') {
+        const text = document.getElementById('reassignManual').value || '';
+        const parts = [];
+        let bad = null;
+        text.split('\n').forEach(function (line) {
+            const s = line.trim();
+            if (!s || bad) return;
+            const m = s.match(/^(\d+)\s*[:=]\s*([\d,\s]+)$/);
+            if (!m) { bad = s; return; }
+            const replicas = m[2].split(',').map(x => parseInt(x.trim())).filter(x => !isNaN(x));
+            if (!replicas.length) { bad = s; return; }
+            parts.push({ partition: parseInt(m[1]), replicas: replicas });
+        });
+        if (bad) { showToast('无法解析行「' + bad + '」，格式应为 分区号: 副本1,副本2', 'error'); return null; }
+        if (!parts.length) { showToast('请至少填写一个分区的目标副本列表', 'error'); return null; }
+        const assignments = {};
+        assignments[currentTopicOps.name] = parts;
+        return { mode: 'MANUAL', assignments: assignments };
+    }
+    const scope = document.getElementById('reassignScope').value;
+    return { mode: 'BALANCE', topics: scope === 'CLUSTER' ? [] : [currentTopicOps.name] };
+}
+
+async function previewReassign() {
+    const payload = buildReassignPayload();
+    if (!payload) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/partitions/reassign?preview=true`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (!data.success) { showToast('方案生成失败: ' + data.error, 'error'); return; }
+        const d = data.data || {};
+        document.getElementById('reassignPreviewWrap').style.display = '';
+        document.getElementById('reassignPreviewBody').innerHTML = (d.rows || []).map(function (r) {
+            return '<tr>' +
+                '<td>' + escapeHtml(r.topic) + '</td>' +
+                '<td>P' + r.partition + '</td>' +
+                '<td>' + escapeHtml((r.currentReplicas || []).join(',')) + '</td>' +
+                '<td><strong>' + escapeHtml((r.newReplicas || []).join(',')) + '</strong></td>' +
+                '</tr>';
+        }).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">副本分布已均衡，无需调整</td></tr>';
+        document.getElementById('reassignExecBtn').disabled = !((d.changedCount || 0) > 0);
+        showToast('需调整 ' + (d.changedCount || 0) + ' 个分区（跳过进行中 ' + (d.skippedCount || 0) + ' 个）', 'info');
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+async function executeReassign() {
+    if (!confirm('确定要执行副本重分配吗？\n\n重分配会在集群内迁移分区副本，过程中会占用网络与磁盘 IO，可能影响读写性能。')) return;
+    const payload = buildReassignPayload();
+    if (!payload) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/partitions/reassign`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (data.success) {
+            showToast(data.message || '已提交重分配任务', 'success');
+            loadReassignProgress();
+        } else {
+            showToast('重分配失败: ' + data.error, 'error');
+        }
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+/** 进行中的重分配任务 */
+async function loadReassignProgress() {
+    const box = document.getElementById('reassignResult');
+    if (!box) return;
+    try {
+        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/partitions/reassignments`);
+        const data = await res.json();
+        if (!data.success) { box.innerHTML = '<span class="text-danger">' + escapeHtml(data.error || '') + '</span>'; return; }
+        const rows = data.data || [];
+        if (!rows.length) { box.innerHTML = '<span class="text-muted">当前没有进行中的重分配任务</span>'; return; }
+        box.innerHTML = '进行中 ' + rows.length + ' 个分区：' + rows.slice(0, 20).map(function (r) {
+            const moving = (r.addingReplicas || []).concat(r.removingReplicas || []);
+            return '<span class="badge badge-info me-1">' + escapeHtml(r.topic) + '-P' + r.partition +
+                (moving.length ? '（迁移 ' + escapeHtml(moving.join(',')) + '）' : '') + '</span>';
+        }).join('') + (rows.length > 20 ? ' …' : '');
+    } catch (e) {
+        box.innerHTML = '<span class="text-danger">' + escapeHtml(e.message) + '</span>';
+    }
+}
+
+// ---------- Leader 选举 ----------
+
+function openElectLeadersModal() {
+    openOpsModal('partitionModal', 'electLeadersModal', function () {
+        document.getElementById('electTopicName').textContent = currentTopicOps.name;
+        document.getElementById('electType').value = 'PREFERRED';
+        document.getElementById('electScope').value = 'TOPIC';
+        onElectScopeChange();
+        const lines = [];
+        for (let i = 0; i < (currentTopicOps.partitionCount || 0); i++) lines.push(String(i));
+        document.getElementById('electCustom').value = lines.join('\n');
+    });
+}
+
+function onElectScopeChange() {
+    const scope = document.getElementById('electScope').value;
+    document.getElementById('electCustomWrap').style.display = (scope === 'CUSTOM') ? '' : 'none';
+    const typeSel = document.getElementById('electType');
+    // 全集群不支持强制选举（Kafka 要求 UNCLEAN 必须指定分区）
+    document.getElementById('electClusterHint').style.display = (scope === 'CLUSTER') ? '' : 'none';
+    if (scope === 'CLUSTER' && typeSel.value === 'UNCLEAN') {
+        typeSel.value = 'PREFERRED';
+    }
+    onElectTypeChange();
+}
+
+function onElectTypeChange() {
+    const unclean = document.getElementById('electType').value === 'UNCLEAN';
+    document.getElementById('electUncleanHint').style.display = unclean ? '' : 'none';
+}
+
+function buildElectPayload() {
+    const type = document.getElementById('electType').value;
+    const scope = document.getElementById('electScope').value;
+    if (scope === 'CLUSTER') {
+        if (type === 'UNCLEAN') { showToast('强制选举必须指定分区，不能作用于全集群', 'error'); return null; }
+        return { electionType: type, partitions: [] };
+    }
+    let list = [];
+    if (scope === 'TOPIC') {
+        for (let i = 0; i < (currentTopicOps.partitionCount || 0); i++) {
+            list.push({ topic: currentTopicOps.name, partition: i });
+        }
+    } else {
+        (document.getElementById('electCustom').value || '').split('\n').forEach(function (line) {
+            const s = line.trim();
+            if (!s) return;
+            const idx = s.lastIndexOf(':');
+            const topic = idx > 0 ? s.substring(0, idx) : currentTopicOps.name;
+            const p = parseInt(idx > 0 ? s.substring(idx + 1) : s);
+            if (!isNaN(p)) list.push({ topic: topic, partition: p });
+        });
+    }
+    if (!list.length) { showToast('没有可选举的分区', 'error'); return null; }
+    return { electionType: type, partitions: list };
+}
+
+async function executeElectLeaders() {
+    const payload = buildElectPayload();
+    if (!payload) return;
+    if (payload.electionType === 'UNCLEAN' &&
+        !confirm('强制选举（UNCLEAN）在首选副本不在 ISR 时会强制切换 Leader，可能造成数据丢失。确定继续吗？')) {
+        return;
+    }
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/partitions/elect-leaders`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (data.success) {
+            showToast(data.message || '已发起 Leader 选举', 'success');
+            const modal = bootstrap.Modal.getInstance(document.getElementById('electLeadersModal'));
+            if (modal) modal.hide();
+        } else {
+            showToast('选举失败: ' + data.error, 'error');
+        }
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
     }
 }
 
@@ -697,6 +1080,12 @@ async function loadConsumerGroups() {
                                     <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
                                         <span class="toggle-icon">▶</span> 详情
                                     </button>
+                                    <button class="btn-info-action" onclick="openResetOffsetModal('${escapeHtml(group.groupId)}')">
+                                        <i class="bi bi-arrow-counterclockwise"></i> 重置位点
+                                    </button>
+                                    <button class="btn-danger-action" onclick="deleteConsumerGroup('${escapeHtml(group.groupId)}')">
+                                        <i class="bi bi-trash"></i> 删除
+                                    </button>
                                 </div>
                             </td>
                         `;
@@ -731,6 +1120,159 @@ function getStateColor(state) {
         'UNKNOWN': 'secondary'
     };
     return colors[state] || 'secondary';
+}
+
+// ==================== 消费位点重置 / 删除消费者组 ====================
+
+/** 打开「重置消费位点」弹窗（预填该组已提交位点的 Topic 列表） */
+async function openResetOffsetModal(groupId) {
+    document.getElementById('resetGroupId').value = groupId;
+    document.getElementById('resetMode').value = 'LATEST';
+    document.getElementById('resetTopics').innerHTML = '';
+    document.getElementById('resetPreviewWrap').style.display = 'none';
+    document.getElementById('resetExecBtn').disabled = true;
+    onResetModeChange();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('resetOffsetModal')).show();
+
+    try {
+        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
+        const data = await res.json();
+        if (!data.success) { showToast('加载消费组位点失败: ' + data.error, 'error'); return; }
+        const topics = Array.from(new Set(((data.data && data.data.offsets) || []).map(o => o.topic))).sort();
+        const sel = document.getElementById('resetTopics');
+        sel.innerHTML = topics.length
+            ? topics.map(t => '<option value="' + escapeHtml(t) + '">' + escapeHtml(t) + '</option>').join('')
+            : '<option disabled>该组没有已提交位点</option>';
+    } catch (e) {
+        showToast('加载消费组位点失败: ' + e.message, 'error');
+    }
+}
+
+/** 重置方式联动（数值输入 / 时间选择） */
+function onResetModeChange() {
+    const mode = document.getElementById('resetMode').value;
+    const wrap = document.getElementById('resetValueWrap');
+    const num = document.getElementById('resetValueNumber');
+    const time = document.getElementById('resetValueTime');
+    const label = document.getElementById('resetValueLabel');
+    document.getElementById('resetExecBtn').disabled = true;
+    if (mode === 'OFFSET') {
+        wrap.style.display = '';
+        num.style.display = '';
+        time.style.display = 'none';
+        label.textContent = '目标 offset';
+    } else if (mode === 'TIMESTAMP') {
+        wrap.style.display = '';
+        num.style.display = 'none';
+        time.style.display = '';
+        label.textContent = '时间点（该时间之后的消息开始消费）';
+        if (!time.value) time.value = toLocalDatetimeValue(new Date(Date.now() - 3600 * 1000));
+    } else {
+        wrap.style.display = 'none';
+    }
+}
+
+/** 组装位点重置请求体 */
+function buildResetPayload() {
+    const mode = document.getElementById('resetMode').value;
+    const selected = document.getElementById('resetTopics').selectedOptions || [];
+    const topics = Array.from(selected).map(o => o.value).filter(v => v && v !== 'undefined');
+    const payload = { mode: mode, topics: topics };
+    if (mode === 'OFFSET') {
+        payload.offset = parseInt(document.getElementById('resetValueNumber').value) || 0;
+    } else if (mode === 'TIMESTAMP') {
+        const v = document.getElementById('resetValueTime').value;
+        if (!v) { showToast('请选择时间点', 'error'); return null; }
+        payload.timestamp = new Date(v).getTime();
+    }
+    return payload;
+}
+
+async function previewResetOffsets() {
+    const groupId = document.getElementById('resetGroupId').value;
+    const payload = buildResetPayload();
+    if (!payload) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/offsets/reset?preview=true`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (!data.success) { showToast('预览失败: ' + data.error, 'error'); return; }
+        const d = data.data || {};
+        const rows = d.rows || [];
+        document.getElementById('resetPreviewWrap').style.display = '';
+        document.getElementById('resetPreviewSummary').textContent =
+            '共 ' + rows.length + ' 个分区 · 重置后总 Lag ≈ ' + formatNumber(d.totalNewLag || 0);
+        document.getElementById('resetPreviewBody').innerHTML = rows.map(function (r) {
+            return '<tr>' +
+                '<td>' + escapeHtml(r.topic) + '</td>' +
+                '<td>P' + r.partition + '</td>' +
+                '<td>' + formatNumber(r.currentOffset) + '</td>' +
+                '<td><strong>' + formatNumber(r.targetOffset) + '</strong>' +
+                    (r.note ? ' <span class="text-muted" style="font-size:11px;">(' + escapeHtml(r.note) + ')</span>' : '') + '</td>' +
+                '<td>' + formatNumber(r.logEndOffset) + '</td>' +
+                '<td' + (r.currentLag > 0 ? ' class="lag-warning"' : '') + '>' + formatNumber(r.currentLag) + '</td>' +
+                '<td' + (r.newLag > 0 ? ' class="lag-warning"' : '') + '>' + formatNumber(r.newLag) + '</td>' +
+                '</tr>';
+        }).join('');
+        document.getElementById('resetExecBtn').disabled = rows.length === 0;
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+async function executeResetOffsets() {
+    const groupId = document.getElementById('resetGroupId').value;
+    if (!confirm('确定要重置消费组「' + groupId + '」的位点吗？\n\n请确保已停止该组的所有消费者实例，重置后消费者将从新位点开始消费。')) return;
+    const payload = buildResetPayload();
+    if (!payload) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/offsets/reset`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        hideLoading();
+        if (data.success) {
+            showToast(data.message || '位点已重置', 'success');
+            const modal = bootstrap.Modal.getInstance(document.getElementById('resetOffsetModal'));
+            if (modal) modal.hide();
+        } else {
+            showToast('重置失败: ' + data.error, 'error');
+        }
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+/** 删除消费者组（仅允许删除无活跃成员的组） */
+async function deleteConsumerGroup(groupId) {
+    if (!confirm('确定要删除消费者组「' + groupId + '」吗？\n\n仅当该组没有活跃成员时才能删除；删除后该组提交的位点信息会丢失。')) return;
+    try {
+        showLoading();
+        const res = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`, {
+            method: 'DELETE'
+        });
+        const data = await res.json();
+        hideLoading();
+        if (data.success) {
+            showToast('消费者组已删除', 'success');
+            loadConsumerGroups();
+        } else {
+            showToast('删除失败: ' + data.error, 'error');
+        }
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
 }
 
 // 切换消费者组详情展开/折叠
