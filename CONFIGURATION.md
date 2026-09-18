@@ -172,6 +172,15 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `socket.connection.setup.timeout.ms` | 5000 | 连接建立超时 |
 | `connections.max.idle.ms` | 300000 | 连接最大空闲时间 |
 
+## 登录安全与审计
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `security.audit.retention-days` | 180 | 审计日志保留天数，每日自动清理 |
+
+> 登录失败锁定策略当前为内置常量：**连续失败 5 次锁定 15 分钟**（持久化到 `sys_user` 表，多实例部署同样有效）；管理员可在「系统管理 → 用户管理」手动解锁。
+> 权限模型为 RBAC：用户可拥有多个角色，权限取并集；所有写接口由 `@RequirePermission` 强制鉴权，未标注的 `/api` 写请求默认拒绝。
+
 ## 性能优化
 
 ```bash

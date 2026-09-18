@@ -361,10 +361,10 @@
                 const data = await response.json();
 
                 if (data.success) {
-                    // 登录成功，直接进入集群选择门户
-                    showToast('登录成功，正在跳转...', 'success');
+                    const mustChange = data.data && data.data.mustChangePassword;
+                    showToast(mustChange ? '请先修改初始密码...' : '登录成功，正在跳转...', 'success');
                     setTimeout(() => {
-                        window.location.href = '/page/clusters';
+                        window.location.href = mustChange ? '/page/overview?changePassword=1' : '/page/clusters';
                     }, 500);
                 } else {
                     showError(data.error || '登录失败');

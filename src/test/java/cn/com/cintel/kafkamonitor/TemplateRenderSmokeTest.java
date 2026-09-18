@@ -22,7 +22,8 @@ class TemplateRenderSmokeTest {
             "pages/clusters", "pages/topics", "pages/consumers",
             "pages/producers", "pages/performance", "pages/messages", "pages/producer",
             "pages/monitor", "pages/cluster-config", "pages/connect", "pages/overview",
-            "pages/alerts", "pages/broker-health", "pages/rebalance"
+            "pages/alerts", "pages/broker-health", "pages/rebalance",
+            "pages/users", "pages/roles", "pages/audit"
     };
 
     private SpringTemplateEngine engine() {

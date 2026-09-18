@@ -1,6 +1,9 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.dto.*;
+import cn.com.cintel.kafkamonitor.security.Audit;
+import cn.com.cintel.kafkamonitor.security.PermCodes;
+import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterManager;
 import cn.com.cintel.kafkamonitor.service.KafkaMessageService;
 import org.apache.kafka.clients.producer.RecordMetadata;
@@ -47,6 +50,8 @@ public class KafkaController {
     /**
      * 更新Broker配置
      */ 
+    @RequirePermission(PermCodes.PARTITION_MANAGE)
+    @Audit(action = "BROKER_CONFIG_UPDATE", resourceType = "BROKER")
     @PostMapping("/{clusterName}/brokers/{brokerId}/config")
     public Map<String, Object> updateBrokerConfig(
             @PathVariable String clusterName,
@@ -141,6 +146,8 @@ public class KafkaController {
     /**
      * 创建Topic
      */
+    @RequirePermission(PermCodes.TOPIC_CREATE)
+    @Audit(action = "TOPIC_CREATE", resourceType = "TOPIC")
     @PostMapping("/{clusterName}/topics")
     public Map<String, Object> createTopic(
             @PathVariable String clusterName,
@@ -167,6 +174,8 @@ public class KafkaController {
     /**
      * 批量创建Topic
      */
+    @RequirePermission(PermCodes.TOPIC_CREATE)
+    @Audit(action = "TOPIC_CREATE_BATCH", resourceType = "TOPIC")
     @PostMapping("/{clusterName}/topics/batch")
     public Map<String, Object> createTopicsBatch(
             @PathVariable String clusterName,
@@ -186,6 +195,8 @@ public class KafkaController {
     /**
      * 删除Topic
      */
+    @RequirePermission(PermCodes.TOPIC_DELETE)
+    @Audit(action = "TOPIC_DELETE", resourceType = "TOPIC")
     @DeleteMapping("/{clusterName}/topics/{topicName}")
     public Map<String, Object> deleteTopic(
             @PathVariable String clusterName,
@@ -205,6 +216,8 @@ public class KafkaController {
     /**
      * 增加分区
      */
+    @RequirePermission(PermCodes.TOPIC_ALTER)
+    @Audit(action = "TOPIC_PARTITION_INCREASE", resourceType = "TOPIC")
     @PostMapping("/{clusterName}/topics/{topicName}/partitions")
     public Map<String, Object> increasePartitions(
             @PathVariable String clusterName,
@@ -285,6 +298,7 @@ public class KafkaController {
     /**
      * 消费消息
      */
+    @RequirePermission(PermCodes.MESSAGE_VIEW)
     @PostMapping("/{clusterName}/consume")
     public Map<String, Object> consumeMessages(
             @PathVariable String clusterName,
@@ -312,6 +326,7 @@ public class KafkaController {
     /**
      * 从指定offset消费
      */
+    @RequirePermission(PermCodes.MESSAGE_VIEW)
     @PostMapping("/{clusterName}/consume/from-offset")
     public Map<String, Object> consumeFromOffset(
             @PathVariable String clusterName,
@@ -342,6 +357,7 @@ public class KafkaController {
     /**
      * 发送单条消息
      */
+    @RequirePermission(PermCodes.MESSAGE_PRODUCE)
     @PostMapping("/{clusterName}/produce")
     public Map<String, Object> produceMessage(
             @PathVariable String clusterName,
@@ -365,6 +381,7 @@ public class KafkaController {
     /**
      * 批量发送消息
      */
+    @RequirePermission(PermCodes.MESSAGE_PRODUCE)
     @PostMapping("/{clusterName}/produce/batch")
     public Map<String, Object> produceMessagesBatch(
             @PathVariable String clusterName,
@@ -610,6 +627,8 @@ public class KafkaController {
      * <p>请求体：{ mode: EARLIEST|LATEST|OFFSET|TIMESTAMP, offset: 100, timestamp: 1726500000000, topics: ["t1"] }
      * @param preview true 时只返回预览（目标位点与重置前后 Lag），不提交
      */
+    @RequirePermission(PermCodes.CONSUMER_GROUP_MANAGE)
+    @Audit(action = "OFFSET_RESET", resourceType = "CONSUMER_GROUP")
     @PostMapping("/{clusterName}/consumer-groups/{groupId}/offsets/reset")
     public Map<String, Object> resetConsumerGroupOffsets(
             @PathVariable String clusterName,
@@ -635,6 +654,8 @@ public class KafkaController {
     /**
      * 删除消费者组（仅允许删除无活跃成员的组）
      */
+    @RequirePermission(PermCodes.CONSUMER_GROUP_MANAGE)
+    @Audit(action = "CONSUMER_GROUP_DELETE", resourceType = "CONSUMER_GROUP")
     @DeleteMapping("/{clusterName}/consumer-groups/{groupId}")
     public Map<String, Object> deleteConsumerGroup(
             @PathVariable String clusterName,
@@ -657,6 +678,8 @@ public class KafkaController {
      * { mode: TIMESTAMP, timestamp: ... }、{ mode: OFFSET, partitions: [{"partition":0,"offset":100}] }
      * @param preview true 时只返回预览（将删除条数），不执行
      */
+    @RequirePermission(PermCodes.TOPIC_ALTER)
+    @Audit(action = "TOPIC_DELETE_RECORDS", resourceType = "TOPIC")
     @PostMapping("/{clusterName}/topics/{topicName}/delete-records")
     public Map<String, Object> truncateTopicRecords(
             @PathVariable String clusterName,
@@ -685,6 +708,8 @@ public class KafkaController {
      * { mode: MANUAL, assignments: { "t1": [ {"partition":0,"replicas":[1,2]} ] } }
      * @param preview true 时只返回重分配方案，不执行
      */
+    @RequirePermission(PermCodes.PARTITION_MANAGE)
+    @Audit(action = "PARTITION_REASSIGN", resourceType = "PARTITION")
     @PostMapping("/{clusterName}/partitions/reassign")
     public Map<String, Object> reassignPartitions(
             @PathVariable String clusterName,
@@ -727,6 +752,8 @@ public class KafkaController {
      * <p>请求体：{ electionType: PREFERRED|UNCLEAN, partitions: [{"topic":"t1","partition":0}] }
      * （PREFERRED 且不传 partitions 时作用于全集群；UNCLEAN 必须指定分区）
      */
+    @RequirePermission(PermCodes.PARTITION_MANAGE)
+    @Audit(action = "LEADER_ELECTION", resourceType = "PARTITION")
     @PostMapping("/{clusterName}/partitions/elect-leaders")
     public Map<String, Object> electLeaders(
             @PathVariable String clusterName,

@@ -1,6 +1,9 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
+import cn.com.cintel.kafkamonitor.security.Audit;
+import cn.com.cintel.kafkamonitor.security.PermCodes;
+import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -89,6 +92,8 @@ public class KafkaClusterController {
     /**
      * 创建新集群
      */
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
+    @Audit(action = "CLUSTER_CREATE", resourceType = "CLUSTER")
     @PostMapping
     public ResponseEntity<Map<String, Object>> createCluster(@RequestBody KafkaCluster cluster) {
         try {
@@ -114,6 +119,8 @@ public class KafkaClusterController {
     /**
      * 更新集群
      */
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
+    @Audit(action = "CLUSTER_UPDATE", resourceType = "CLUSTER")
     @PutMapping("/{id}")
     public ResponseEntity<Map<String, Object>> updateCluster(
             @PathVariable Long id,
@@ -141,6 +148,8 @@ public class KafkaClusterController {
     /**
      * 删除集群
      */
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
+    @Audit(action = "CLUSTER_DELETE", resourceType = "CLUSTER")
     @DeleteMapping("/{id}")
     public ResponseEntity<Map<String, Object>> deleteCluster(@PathVariable Long id) {
         try {
@@ -165,6 +174,8 @@ public class KafkaClusterController {
     /**
      * 启用/禁用集群
      */
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
+    @Audit(action = "CLUSTER_TOGGLE", resourceType = "CLUSTER")
     @PatchMapping("/{id}/toggle")
     public ResponseEntity<Map<String, Object>> toggleClusterStatus(
             @PathVariable Long id,

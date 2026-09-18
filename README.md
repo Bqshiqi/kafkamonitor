@@ -29,6 +29,9 @@
 10. **集群配置** — 可视化添加/编辑/启用/禁用集群，支持 PLAINTEXT/SSL/SASL/Kerberos
 11. **Connect监控** — Kafka Connect 连接器管理，支持一个集群关联多个 Connect 实例，查看/创建/删除/暂停/恢复/重启 Connector 与 Task
 
+### 安全与审计
+12. **用户 / 角色 / 审计** — RBAC 多角色权限（内置 `ADMIN`/`OPERATOR`/`VIEWER` + 自定义角色与细粒度权限点，服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝）；操作审计日志（登录事件与关键写操作，支持条件过滤与 CSV 导出，默认保留 180 天）；登录失败锁定（5 次 / 15 分钟）、修改密码、管理员重置后强制改密
+
 **数据导出**：消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（各页「导出」下拉菜单）
 
 ### 系统
@@ -90,6 +93,9 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/producer` | 消息生产 |
 | `/page/monitor` | 监控图表 |
 | `/page/connect` | Connect监控 |
+| `/page/users` | 用户管理（系统管理，需 `user:manage`） |
+| `/page/roles` | 角色权限（系统管理，需 `role:manage`） |
+| `/page/audit` | 审计日志（系统管理，需 `audit:view`） |
 | `/page/cluster-config` | 集群管理（仅从门户「集群管理」进入，无侧边栏） |
 
 ## 前端架构
@@ -111,7 +117,10 @@ templates/
 │   ├── producer.html    ← 消息生产
 │   ├── monitor.html     ← 监控图表
 │   ├── cluster-config.html ← 集群配置
-│   └── connect.html     ← Connect监控
+│   ├── connect.html     ← Connect监控
+│   ├── users.html       ← 用户管理（系统管理）
+│   ├── roles.html       ← 角色权限（系统管理）
+│   └── audit.html       ← 审计日志（系统管理）
 ├── index.html           ← 精简重定向
 ├── login.html           ← 登录页
 └── static/

@@ -19,9 +19,15 @@ function isClusterConfigPage() {
     return window.location.pathname.indexOf('/page/cluster-config') === 0;
 }
 
+/** 是否为系统管理页（用户/角色/审计，不需要先选集群） */
+function isSystemPage() {
+    var p = window.location.pathname;
+    return p.indexOf('/page/users') === 0 || p.indexOf('/page/roles') === 0 || p.indexOf('/page/audit') === 0;
+}
+
 /** 当前页是否必须先选定集群 */
 function requiresCluster() {
-    return !isPortalPage() && !isClusterConfigPage();
+    return !isPortalPage() && !isClusterConfigPage() && !isSystemPage();
 }
 
 function getStoredCluster() {
@@ -141,6 +147,12 @@ async function initPage() {
         loadBrokerHealth();
     } else if (path.includes('/page/rebalance')) {
         loadRebalance();
+    } else if (path.includes('/page/users')) {
+        loadUsers();
+    } else if (path.includes('/page/roles')) {
+        loadRoles();
+    } else if (path.includes('/page/audit')) {
+        loadAuditLogs(0);
     } else {
         console.warn('initPage 未匹配到页面加载逻辑, path =', path);
     }
@@ -1560,6 +1572,12 @@ function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     return fetch(url, { ...options, signal: controller.signal })
+        .then(function (res) {
+            if (res.status === 403) {
+                try { showToast('无权限执行该操作', 'error'); } catch (e) { /* ignore */ }
+            }
+            return res;
+        })
         .finally(() => clearTimeout(timeoutId));
 }
 
@@ -1573,6 +1591,12 @@ function escapeHtml(str) {
 function truncateString(str, maxLength) {
     if (!str) return '-';
     return str.length > maxLength ? str.substring(0, maxLength) + '...' : str;
+}
+
+/** 后端时间字符串（yyyy-MM-ddTHH:mm:ss[.SSS]）格式化为 "yyyy-MM-dd HH:mm:ss" */
+function fmtTime(t) {
+    if (!t) return '-';
+    return String(t).replace('T', ' ').substring(0, 19);
 }
 
 // 发送消息
@@ -1712,26 +1736,93 @@ async function logout() {
     window.location.href = '/login';
 }
 
-// 加载当前用户信息
+// ==================== 权限感知 ====================
+let USER_AUTH = { username: null, nickname: null, roles: [], permissions: [] };
+
+/** 当前用户是否拥有某权限 */
+function can(perm) {
+    return (USER_AUTH.permissions || []).indexOf(perm) >= 0;
+}
+
+/** 是否拥有任一权限 */
+function canAny(perms) {
+    return (perms || []).some(can);
+}
+
+/** 根据权限显隐界面元素（[data-perm]）。服务端仍会强制校验。 */
+function applyPermissionUI() {
+    var section = document.getElementById('navSystemSection');
+    if (section) {
+        section.style.display = canAny(['user:manage', 'role:manage', 'audit:view']) ? '' : 'none';
+    }
+    document.querySelectorAll('[data-perm]').forEach(function (el) {
+        el.style.display = can(el.getAttribute('data-perm')) ? '' : 'none';
+    });
+}
+
+// 加载当前用户信息（含角色与权限）
 async function loadCurrentUser() {
     try {
         const response = await fetch('/api/auth/user');
         const data = await response.json();
         if (data.success && data.data) {
+            USER_AUTH = data.data;
             const name = data.data.nickname || data.data.username;
             const el = document.getElementById('currentUserDisplay');
             if (el) el.textContent = name;
             const portalEl = document.getElementById('portalUser');
             if (portalEl) portalEl.textContent = name;
+            applyPermissionUI();
         }
     } catch (e) {
         // ignore
     }
 }
 
+// ==================== 修改密码 ====================
+function openChangePasswordModal() {
+    var modalEl = document.getElementById('changePasswordModal');
+    if (!modalEl) return;
+    document.getElementById('cpOld').value = '';
+    document.getElementById('cpNew').value = '';
+    document.getElementById('cpConfirm').value = '';
+    new bootstrap.Modal(modalEl).show();
+}
+
+async function submitChangePassword() {
+    var oldP = document.getElementById('cpOld').value;
+    var newP = document.getElementById('cpNew').value;
+    var confirmP = document.getElementById('cpConfirm').value;
+    if (!oldP || !newP) { showToast('请填写原密码和新密码', 'error'); return; }
+    if (newP !== confirmP) { showToast('两次输入的新密码不一致', 'error'); return; }
+    try {
+        var res = await fetch('/api/auth/change-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ oldPassword: oldP, newPassword: newP })
+        });
+        var data = await res.json();
+        if (data.success) {
+            var inst = bootstrap.Modal.getInstance(document.getElementById('changePasswordModal'));
+            if (inst) inst.hide();
+            showToast('密码修改成功', 'success');
+        } else {
+            showToast(data.error || '修改失败', 'error');
+        }
+    } catch (e) {
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
 // 加载当前用户信息（所有页面通用）
 document.addEventListener('DOMContentLoaded', function() {
     loadCurrentUser();
+    if (new URLSearchParams(window.location.search).get('changePassword') === '1') {
+        setTimeout(function() {
+            if (typeof openChangePasswordModal === 'function') openChangePasswordModal();
+            showToast('首次登录或密码已重置，请修改密码', 'info');
+        }, 500);
+    }
 });
 
 // ==================== 集群配置管理 ====================

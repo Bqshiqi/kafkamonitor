@@ -3,6 +3,9 @@ package cn.com.cintel.kafkamonitor.controller;
 import cn.com.cintel.kafkamonitor.dto.ConnectorInfo;
 import cn.com.cintel.kafkamonitor.dto.ConnectorPluginInfo;
 import cn.com.cintel.kafkamonitor.entity.ConnectCluster;
+import cn.com.cintel.kafkamonitor.security.Audit;
+import cn.com.cintel.kafkamonitor.security.PermCodes;
+import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.ConnectClusterService;
 import cn.com.cintel.kafkamonitor.service.KafkaConnectService;
 import org.springframework.http.ResponseEntity;
@@ -50,6 +53,8 @@ public class KafkaConnectController {
     }
 
     /** 创建 Connect 实例 */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECT_CLUSTER_CREATE", resourceType = "CONNECT")
     @PostMapping("/kafka/{clusterName}/connect-clusters")
     public ResponseEntity<Map<String, Object>> createConnectCluster(
             @PathVariable String clusterName,
@@ -74,6 +79,8 @@ public class KafkaConnectController {
     }
 
     /** 更新 Connect 实例 */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECT_CLUSTER_UPDATE", resourceType = "CONNECT")
     @PutMapping("/connect-clusters/{id}")
     public ResponseEntity<Map<String, Object>> updateConnectCluster(
             @PathVariable Long id,
@@ -97,6 +104,8 @@ public class KafkaConnectController {
     }
 
     /** 删除 Connect 实例 */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECT_CLUSTER_DELETE", resourceType = "CONNECT")
     @DeleteMapping("/connect-clusters/{id}")
     public ResponseEntity<Map<String, Object>> deleteConnectCluster(@PathVariable Long id) {
         Map<String, Object> response = new HashMap<>();
@@ -163,6 +172,8 @@ public class KafkaConnectController {
     }
 
     /** 创建 Connector */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_CREATE", resourceType = "CONNECTOR")
     @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors")
     public Map<String, Object> createConnector(
             @PathVariable String clusterName,
@@ -182,6 +193,8 @@ public class KafkaConnectController {
     }
 
     /** 更新 Connector 配置（完整覆盖式） */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_UPDATE", resourceType = "CONNECTOR")
     @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/config")
     public Map<String, Object> updateConnectorConfig(
             @PathVariable String clusterName,
@@ -202,6 +215,8 @@ public class KafkaConnectController {
     }
 
     /** 删除 Connector */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_DELETE", resourceType = "CONNECTOR")
     @DeleteMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}")
     public Map<String, Object> deleteConnector(
             @PathVariable String clusterName,
@@ -220,6 +235,8 @@ public class KafkaConnectController {
     }
 
     /** 暂停 Connector */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_PAUSE", resourceType = "CONNECTOR")
     @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/pause")
     public Map<String, Object> pauseConnector(
             @PathVariable String clusterName,
@@ -238,6 +255,8 @@ public class KafkaConnectController {
     }
 
     /** 恢复 Connector */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_RESUME", resourceType = "CONNECTOR")
     @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/resume")
     public Map<String, Object> resumeConnector(
             @PathVariable String clusterName,
@@ -256,6 +275,8 @@ public class KafkaConnectController {
     }
 
     /** 重启 Connector */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_RESTART", resourceType = "CONNECTOR")
     @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/restart")
     public Map<String, Object> restartConnector(
             @PathVariable String clusterName,
@@ -274,6 +295,8 @@ public class KafkaConnectController {
     }
 
     /** 重启 Connector 内的 Task */
+    @RequirePermission(PermCodes.CONNECT_MANAGE)
+    @Audit(action = "CONNECTOR_TASK_RESTART", resourceType = "CONNECTOR")
     @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/tasks/{taskId}/restart")
     public Map<String, Object> restartTask(
             @PathVariable String clusterName,

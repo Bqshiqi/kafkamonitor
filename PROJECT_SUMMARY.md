@@ -53,6 +53,13 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **Broker/分区级健康**：`getClusterHealth` 经 AdminClient `describeTopics` 实时计算总分区、副本不足分区、离线分区、ISR 比例、控制器、Leader 分布，并每 5 分钟落库时序
 - **消费者组重平衡监控**：`/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），支持查看单个组重平衡趋势与成员/分区分配明细
 
+### 安全与审计 ✨
+- **RBAC 角色权限**：用户可分配多个角色，权限取并集；内置 `ADMIN`（全部）/`OPERATOR`（监控 + 运维）/`VIEWER`（只读），支持自定义角色与细粒度权限点（14 个，含 集群/Topic/消费者组/分区/消息/Connect/告警/系统）；服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝
+- **登录安全**：连续 5 次失败锁定 15 分钟（DB 持久化）、记录最近登录时间/IP、修改密码、管理员重置后强制改密
+- **操作审计**：`@Audit` + AOP 记录关键写操作与登录事件（用户 / 集群 / 资源 / 结果 / IP / 参数摘要脱敏），支持条件查询与 CSV 导出，默认保留 180 天
+- **系统管理页面**：用户管理 `/page/users`、角色权限 `/page/roles`、审计日志 `/page/audit`（侧边栏「系统管理」分组按权限显示）
+- Flyway 迁移 `V14`（`sys_role` / `sys_permission` / `sys_role_permission` / `sys_user_role` + 用户安全字段）、`V15`（`audit_log`）
+
 ### 消息浏览
 - Topic 下拉框选择（从 MySQL 读取）
 - 可配置消费数量和超时时间

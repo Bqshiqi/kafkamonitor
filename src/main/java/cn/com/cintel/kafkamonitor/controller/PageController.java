@@ -1,5 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.security.PermCodes;
+import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 
@@ -104,5 +106,26 @@ public class PageController {
     @GetMapping("/page/rebalance")
     public String rebalancePage() {
         return "pages/rebalance";
+    }
+
+    /** 系统管理：用户管理（需 user:manage） */
+    @GetMapping("/page/users")
+    @RequirePermission(PermCodes.USER_MANAGE)
+    public String usersPage() {
+        return "pages/users";
+    }
+
+    /** 系统管理：角色权限（需 role:manage） */
+    @GetMapping("/page/roles")
+    @RequirePermission(PermCodes.ROLE_MANAGE)
+    public String rolesPage() {
+        return "pages/roles";
+    }
+
+    /** 系统管理：审计日志（需 audit:view） */
+    @GetMapping("/page/audit")
+    @RequirePermission(PermCodes.AUDIT_VIEW)
+    public String auditPage() {
+        return "pages/audit";
     }
 }

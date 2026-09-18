@@ -6,6 +6,9 @@ import cn.com.cintel.kafkamonitor.entity.AlertRule;
 import cn.com.cintel.kafkamonitor.repository.AlertEventRepository;
 import cn.com.cintel.kafkamonitor.repository.AlertNotificationConfigRepository;
 import cn.com.cintel.kafkamonitor.repository.AlertRuleRepository;
+import cn.com.cintel.kafkamonitor.security.Audit;
+import cn.com.cintel.kafkamonitor.security.PermCodes;
+import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.NotificationService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -44,6 +47,8 @@ public class AlertController {
         return ok("rules", rules);
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_RULE_CREATE", resourceType = "ALERT")
     @PostMapping("/rules")
     public ResponseEntity<Map<String, Object>> createRule(@RequestBody AlertRule rule) {
         try {
@@ -54,6 +59,8 @@ public class AlertController {
         }
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_RULE_UPDATE", resourceType = "ALERT")
     @PutMapping("/rules/{id}")
     public ResponseEntity<Map<String, Object>> updateRule(@PathVariable Long id, @RequestBody AlertRule rule) {
         try {
@@ -65,6 +72,8 @@ public class AlertController {
         }
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_RULE_DELETE", resourceType = "ALERT")
     @DeleteMapping("/rules/{id}")
     public ResponseEntity<Map<String, Object>> deleteRule(@PathVariable Long id) {
         ruleRepository.deleteById(id);
@@ -78,6 +87,8 @@ public class AlertController {
         return ok("channels", configRepository.findAll());
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_CHANNEL_CREATE", resourceType = "ALERT")
     @PostMapping("/notifications")
     public ResponseEntity<Map<String, Object>> createNotification(@RequestBody AlertNotificationConfig cfg) {
         try {
@@ -88,6 +99,8 @@ public class AlertController {
         }
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_CHANNEL_UPDATE", resourceType = "ALERT")
     @PutMapping("/notifications/{id}")
     public ResponseEntity<Map<String, Object>> updateNotification(@PathVariable Long id, @RequestBody AlertNotificationConfig cfg) {
         try {
@@ -99,12 +112,15 @@ public class AlertController {
         }
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_CHANNEL_DELETE", resourceType = "ALERT")
     @DeleteMapping("/notifications/{id}")
     public ResponseEntity<Map<String, Object>> deleteNotification(@PathVariable Long id) {
         configRepository.deleteById(id);
         return ok("message", "渠道已删除");
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
     @PostMapping("/test/{configId}")
     public ResponseEntity<Map<String, Object>> testNotification(@PathVariable Long configId) {
         Optional<AlertNotificationConfig> cfg = configRepository.findById(configId);
@@ -150,6 +166,8 @@ public class AlertController {
         }
     }
 
+    @RequirePermission(PermCodes.ALERT_HANDLE)
+    @Audit(action = "ALERT_RESOLVE", resourceType = "ALERT")
     @PostMapping("/events/{id}/resolve")
     public ResponseEntity<Map<String, Object>> resolveEvent(@PathVariable Long id) {
         Optional<AlertEvent> opt = eventRepository.findById(id);
@@ -161,6 +179,8 @@ public class AlertController {
         return ok("message", "事件已恢复");
     }
 
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_EVENT_CLEANUP", resourceType = "ALERT")
     @DeleteMapping("/events")
     public ResponseEntity<Map<String, Object>> cleanupEvents() {
         eventRepository.deleteResolvedBefore(java.time.LocalDateTime.now().minusDays(7));
@@ -170,6 +190,7 @@ public class AlertController {
     // ==================== 系统内通知（已读） ====================
 
     /** 单条标记已读 */
+    @RequirePermission(PermCodes.ALERT_HANDLE)
     @PostMapping("/events/{id}/read")
     public ResponseEntity<Map<String, Object>> readEvent(@PathVariable Long id) {
         Optional<AlertEvent> opt = eventRepository.findById(id);
@@ -181,6 +202,7 @@ public class AlertController {
     }
 
     /** 一键已读：不传 cluster 时标记全部未读事件，传 cluster 时仅标记该集群 */
+    @RequirePermission(PermCodes.ALERT_HANDLE)
     @PostMapping("/events/read-all")
     public ResponseEntity<Map<String, Object>> readAllEvents(@RequestParam(required = false) String cluster) {
         int count;

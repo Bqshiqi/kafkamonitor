@@ -17,7 +17,10 @@ kafkamonitor/
 │   │   │   │   └── WebSocketConfig.java             # WebSocket STOMP 配置
 │   │   │   │
 │   │   │   ├── controller/                            # 控制器
-│   │   │   │   ├── AuthController.java               # 认证（登录/注销）
+│   │   │   │   ├── AuthController.java               # 认证（登录/锁定/改密/当前用户）
+│   │   │   │   ├── UserController.java               # 用户管理（RBAC）
+│   │   │   │   ├── RoleController.java               # 角色与权限管理（RBAC）
+│   │   │   │   ├── AuditLogController.java           # 审计日志查询/导出
 │   │   │   │   ├── KafkaClusterController.java       # 集群CRUD
 │   │   │   │   ├── KafkaController.java              # Kafka REST API
 │   │   │   │   ├── KafkaConnectController.java       # Kafka Connect REST API
@@ -39,7 +42,12 @@ kafkamonitor/
 │   │   │   │   ├── ConnectCluster.java               # Connect 实例实体
 │   │   │   │   ├── MetricsSnapshot.java              # 指标快照实体
 │   │   │   │   ├── TopicRecord.java                  # Topic实体
-│   │   │   │   └── User.java                         # 用户实体
+│   │   │   │   ├── User.java                         # 用户实体（含登录安全字段）
+│   │   │   │   ├── Role.java                         # 角色实体
+│   │   │   │   ├── Permission.java                   # 权限实体
+│   │   │   │   ├── RolePermission.java               # 角色-权限关联
+│   │   │   │   ├── UserRole.java                     # 用户-角色关联
+│   │   │   │   └── AuditLog.java                     # 审计日志实体
 │   │   │   │
 │   │   │   ├── repository/                            # JPA仓库
 │   │   │   │   ├── BrokerNodeRepository.java
@@ -47,17 +55,31 @@ kafkamonitor/
 │   │   │   │   ├── KafkaClusterRepository.java
 │   │   │   │   ├── MetricsSnapshotRepository.java    # 指标快照仓库
 │   │   │   │   ├── TopicRecordRepository.java
-│   │   │   │   └── UserRepository.java
+│   │   │   │   ├── UserRepository.java
+│   │   │   │   ├── RoleRepository.java               # 角色
+│   │   │   │   ├── PermissionRepository.java         # 权限
+│   │   │   │   ├── RolePermissionRepository.java     # 角色-权限
+│   │   │   │   ├── UserRoleRepository.java           # 用户-角色
+│   │   │   │   └── AuditLogRepository.java           # 审计日志
 │   │   │   │
-│   │   │   └── service/                               # 服务层
-│   │   │       ├── KafkaAdminService.java            # AdminClient管理+超时
-│   │   │       ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组/性能指标/运维操作(位点重置·截断·重分配·选举·删除组)
-│   │   │       ├── KafkaClusterService.java          # 集群CRUD业务
-│   │   │       ├── KafkaConnectService.java          # Kafka Connect REST API 代理
-│   │   │       ├── ConnectClusterService.java        # Connect 实例管理（一对多）
-│   │   │       ├── KafkaMessageService.java          # 消息收发
-│   │   │       ├── MetricsCollectorService.java      # 定时指标采集
-│   │   │       └── MonitorWebSocketService.java      # 监控数据实时推送(15s)
+│   │   │   ├── service/                               # 服务层
+│   │   │   │   ├── KafkaAdminService.java            # AdminClient管理+超时
+│   │   │   │   ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组/性能指标/运维操作(位点重置·截断·重分配·选举·删除组)
+│   │   │   │   ├── KafkaClusterService.java          # 集群CRUD业务
+│   │   │   │   ├── KafkaConnectService.java          # Kafka Connect REST API 代理
+│   │   │   │   ├── ConnectClusterService.java        # Connect 实例管理（一对多）
+│   │   │   │   ├── KafkaMessageService.java          # 消息收发
+│   │   │   │   ├── MetricsCollectorService.java      # 定时指标采集
+│   │   │   │   └── MonitorWebSocketService.java      # 监控数据实时推送(15s)
+│   │   │   │
+│   │   │   └── security/                              # 权限与审计（RBAC）
+│   │   │       ├── PermCodes.java                    # 权限编码常量
+│   │   │       ├── RequirePermission.java            # 权限注解
+│   │   │       ├── PermissionService.java            # 用户→角色→权限解析
+│   │   │       ├── PermissionInterceptor.java        # 权限拦截器（写接口默认拒绝）
+│   │   │       ├── Audit.java                        # 审计注解
+│   │   │       ├── AuditService.java                 # 审计写入 + 过期清理
+│   │   │       └── AuditAspect.java                  # 审计切面
 │   │   │
 │   │   └── resources/
 │   │       ├── db/migration/                          # Flyway迁移脚本
@@ -69,7 +91,13 @@ kafkamonitor/
 │   │       │   ├── V6__Create_metrics_snapshot_table.sql
 │   │       │   ├── V7__Add_connect_url_to_cluster.sql
 │   │       │   ├── V8__Create_connect_cluster_table.sql
-│   │       │   └── V9__Relax_connect_name_unique_constraint.sql
+│   │       │   ├── V9__Relax_connect_name_unique_constraint.sql
+│   │       │   ├── V10__Create_alert_rule_table.sql
+│   │       │   ├── V11__Create_alert_notification_config_table.sql
+│   │       │   ├── V12__Create_alert_event_table.sql
+│   │       │   ├── V13__Add_alert_event_read_flag.sql
+│   │       │   ├── V14__create_rbac_tables.sql        # RBAC 角色/权限 + 用户安全字段
+│   │       │   └── V15__create_audit_log_table.sql    # 操作审计日志
 │   │       ├── templates/
 │   │       │   ├── fragments/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
@@ -88,7 +116,10 @@ kafkamonitor/
 │   │       │   │   ├── rebalance.html                # 消费者组重平衡
 │   │       │   │   ├── alerts.html                   # 告警与通知
 │   │       │   │   ├── cluster-config.html           # 集群配置（经门户进入）
-│   │       │   │   └── connect.html                  # Connect监控
+│   │       │   │   ├── connect.html                  # Connect监控
+│   │       │   │   ├── users.html                    # 用户管理（系统管理）
+│   │       │   │   ├── roles.html                    # 角色权限（系统管理）
+│   │       │   │   └── audit.html                    # 审计日志（系统管理）
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
 │   │       ├── static/                               # 静态资源（全部本地引入，无外网依赖）
@@ -106,7 +137,8 @@ kafkamonitor/
 │   │
 │   └── test/
 │       └── java/cn/com/cintel/kafkamonitor/
-│           └── KafkamonitorApplicationTests.java
+│           ├── KafkamonitorApplicationTests.java
+│           └── TemplateRenderSmokeTest.java          # 页面模板渲染冒烟测试
 │
 ├── pom.xml
 ├── README.md / STRUCTURE.md / PROJECT_SUMMARY.md
@@ -129,6 +161,8 @@ kafkamonitor/
 | `KafkaMessageService` | 消息消费/生产 |
 | `MetricsCollectorService` | 每30秒采集指标快照到 MySQL（Lag、在线状态、Topic/消费者组速率、性能指标等） |
 | `MetricsSnapshotRepository` | 指标时序数据查询、去重、过期清理 |
+| `PermissionService` / `PermissionInterceptor` | RBAC 权限解析（用户→角色→权限）与写接口强制鉴权（未标注的写请求默认拒绝） |
+| `AuditService` / `AuditAspect` | 审计日志写入（含 IP/UA/脱敏）、过期清理与 `@Audit` 切面 |
 
 ### 前端
 
@@ -136,8 +170,8 @@ kafkamonitor/
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
-| `pages/*.html` | 14 个功能页面（监控侧边栏 12 个 + 门户与集群配置页），通过 `th:replace` 注入到布局模板 |
-| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
+| `pages/*.html` | 17 个功能页面（监控侧边栏 12 个 + 系统管理 3 个 + 门户与集群配置页），通过 `th:replace` 注入到布局模板 |
+| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
 | `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
 ### 数据库迁移脚本

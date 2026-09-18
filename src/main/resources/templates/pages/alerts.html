@@ -435,7 +435,6 @@
 
       function condText(op) { return { GT: '>', GTE: '≥', LT: '<', LTE: '≤', EQ: '=' }[op] || op; }
       function severityBadge(s) { return s === 'CRITICAL' ? 'badge-danger' : (s === 'WARNING' ? 'badge-warning' : 'badge-info'); }
-      function fmtTime(t) { return t ? t.replace('T', ' ').substring(0, 19) : '-'; }
     </script>
 </th:block>
 </html>
