@@ -13,7 +13,7 @@
 
     <!-- 告警规则 -->
     <div class="card mb-4">
-        <div class="card-header"><h5><i class="bi bi-sliders me-2"></i>告警规则</h5></div>
+        <div class="card-header"><h5><i class="bi bi-sliders me-2"></i>告警规则 <span class="text-muted" id="rulesScopeHint" style="font-size:12px;font-weight:400;"></span></h5></div>
         <div class="card-body p-0">
             <div class="table-container">
                 <table class="table">
@@ -116,13 +116,22 @@
       async function loadAlerts() {
         try {
           const [r, c, e] = await Promise.all([
-            fetchWithTimeout('/api/alerts/rules').then(r => r.json()),
+            fetchWithTimeout('/api/alerts/rules' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => r.json()),
             fetchWithTimeout('/api/alerts/notifications').then(r => r.json()),
             fetchWithTimeout('/api/alerts/events' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => r.json())
           ]);
-          if (r.success) renderRules(r.rules || []);
+          // 规则与事件一致：仅显示当前集群（当前集群专属规则 + 适用于全部集群的规则）
+          if (r.success) {
+            const allRules = r.rules || [];
+            const scopedRules = currentCluster
+              ? allRules.filter(ru => ru.clusterScope === 'ALL' || ru.clusterScope === currentCluster)
+              : allRules;
+            renderRules(scopedRules);
+            const rhint = document.getElementById('rulesScopeHint');
+            if (rhint) rhint.textContent = currentCluster ? '（仅显示：' + currentCluster + '）' : '';
+          }
           if (c.success) renderChannels(c.channels || []);
-          // 事件按侧边栏所选集群过滤，使集群切换在告警中心生效（规则/渠道为全局配置，不受影响）
+          // 事件按侧边栏所选集群过滤，使集群切换在告警中心生效（渠道为全局配置，不受影响）
           if (e.success) {
             const all = e.events || [];
             const scoped = currentCluster ? all.filter(ev => ev.clusterName === currentCluster) : all;

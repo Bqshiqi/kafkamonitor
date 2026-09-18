@@ -158,7 +158,7 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | 连接失败 | bootstrap-servers 地址、网络连通性、防火墙 |
 | 认证失败 | 用户名密码、JAAS 配置格式、Kafka 服务端配置 |
 | SSL 证书 | 证书路径、密码、是否过期 |
-| 权限不足 | Describe/Create 集群权限、Read/Write Topic 权限 |
+| 权限不足 | 集群 Describe/Alter 权限、Topic Read/Write/Delete 权限、AlterConfigs/DescribeConfigs、DeleteRecords（截断消息）、Alter（副本重分配/Leader 选举）、Read/Write Offset（消费位点重置/删除消费者组） |
 
 ## AdminClient 超时配置（内置默认值）
 

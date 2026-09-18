@@ -51,7 +51,7 @@ kafkamonitor/
 │   │   │   │
 │   │   │   └── service/                               # 服务层
 │   │   │       ├── KafkaAdminService.java            # AdminClient管理+超时
-│   │   │       ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组/性能指标
+│   │   │       ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组/性能指标/运维操作(位点重置·截断·重分配·选举·删除组)
 │   │   │       ├── KafkaClusterService.java          # 集群CRUD业务
 │   │   │       ├── KafkaConnectService.java          # Kafka Connect REST API 代理
 │   │   │       ├── ConnectClusterService.java        # Connect 实例管理（一对多）
@@ -76,14 +76,18 @@ kafkamonitor/
 │   │       │   │   └── sidebar.html                  # 侧边栏片段（支持activePage高亮）
 │   │       │   ├── pages/
 │   │       │   │   ├── clusters.html                 # 集群选择门户（登录后首屏）
-│   │       │   │   ├── topics.html                   # Topic管理
-│   │       │   │   ├── consumers.html                # 消费者组
+│   │       │   │   ├── overview.html                 # 集群总览（页签：总览/节点）
+│   │       │   │   ├── topics.html                   # Topic管理（含分区运维）
+│   │       │   │   ├── consumers.html                # 消费者组（含位点重置/删除）
 │   │       │   │   ├── producers.html                # 生产者监控
 │   │       │   │   ├── performance.html              # 性能监控
 │   │       │   │   ├── messages.html                 # 消息浏览
 │   │       │   │   ├── producer.html                 # 消息生产
 │   │       │   │   ├── monitor.html                  # 监控图表
-│   │       │   │   ├── cluster-config.html           # 集群配置
+│   │       │   │   ├── broker-health.html            # Broker/分区级健康
+│   │       │   │   ├── rebalance.html                # 消费者组重平衡
+│   │       │   │   ├── alerts.html                   # 告警与通知
+│   │       │   │   ├── cluster-config.html           # 集群配置（经门户进入）
 │   │       │   │   └── connect.html                  # Connect监控
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
@@ -120,7 +124,7 @@ kafkamonitor/
 | 文件 | 职责 |
 |------|------|
 | `KafkaAdminService` | AdminClient 缓存管理，构建 Properties，超时配置 |
-| `KafkaClusterManager` | 集群节点/Topic/消费者组/性能指标核心逻辑 |
+| `KafkaClusterManager` | 集群节点/Topic/消费者组/性能指标核心逻辑，以及运维操作（消费位点重置、按位点截断消息、副本重分配、Leader 选举、删除消费者组） |
 | `KafkaClusterService` | 集群配置 CRUD |
 | `KafkaMessageService` | 消息消费/生产 |
 | `MetricsCollectorService` | 每30秒采集指标快照到 MySQL（Lag、在线状态、Topic/消费者组速率、性能指标等） |
@@ -132,8 +136,8 @@ kafkamonitor/
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
-| `pages/*.html` | 10 个功能页面，通过 `th:replace` 注入到布局模板 |
-| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、拓扑图 SVG 渲染逻辑 |
+| `pages/*.html` | 14 个功能页面（监控侧边栏 12 个 + 门户与集群配置页），通过 `th:replace` 注入到布局模板 |
+| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
 | `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
 ### 数据库迁移脚本

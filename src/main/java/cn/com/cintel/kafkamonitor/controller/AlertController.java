@@ -36,8 +36,12 @@ public class AlertController {
     // ==================== 规则 ====================
 
     @GetMapping("/rules")
-    public ResponseEntity<Map<String, Object>> listRules() {
-        return ok("rules", ruleRepository.findAll());
+    public ResponseEntity<Map<String, Object>> listRules(@RequestParam(required = false) String cluster) {
+        // 与告警事件一致：传入 cluster 时只返回该集群专属规则 + 适用于全部集群（ALL）的规则
+        List<AlertRule> rules = (cluster != null && !cluster.isBlank())
+                ? ruleRepository.findByClusterScopeIn(List.of(cluster, "ALL"))
+                : ruleRepository.findAll();
+        return ok("rules", rules);
     }
 
     @PostMapping("/rules")
