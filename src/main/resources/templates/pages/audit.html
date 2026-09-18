@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='审计日志', activePage='audit', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-journal-text me-2"></i>审计日志</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="exportAudit()"><i class="bi bi-download me-1"></i>导出 CSV</button>
+            <button class="btn btn-outline-secondary" onclick="loadAuditLogs(0)"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2"><label class="form-label">用户</label><input type="text" class="form-control form-control-sm" id="afUser" placeholder="用户名"></div>
+                <div class="col-md-2"><label class="form-label">动作</label><select class="form-select form-select-sm" id="afAction"><option value="">全部</option></select></div>
+                <div class="col-md-2"><label class="form-label">集群</label><select class="form-select form-select-sm" id="afCluster"><option value="">全部</option></select></div>
+                <div class="col-md-2"><label class="form-label">结果</label><select class="form-select form-select-sm" id="afResult"><option value="">全部</option><option value="SUCCESS">成功</option><option value="FAIL">失败</option></select></div>
+                <div class="col-md-2"><label class="form-label">起始日期</label><input type="date" class="form-control form-control-sm" id="afFrom"></div>
+                <div class="col-md-2"><label class="form-label">结束日期</label><input type="date" class="form-control form-control-sm" id="afTo"></div>
+                <div class="col-12 mt-2">
+                    <button class="btn btn-primary btn-sm" onclick="loadAuditLogs(0)"><i class="bi bi-search me-1"></i>查询</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="resetAuditFilters()"><i class="bi bi-x-circle me-1"></i>重置</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="table-container">
+        <table class="table">
+            <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>资源</th><th>集群</th><th>结果</th><th>详情</th><th>IP</th></tr></thead>
+            <tbody id="auditBody"></tbody>
+        </table>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mt-3">
+        <div class="text-muted" style="font-size:13px;" id="auditInfo">-</div>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary btn-sm" id="auditPrev" onclick="auditGo(-1)"><i class="bi bi-chevron-left"></i> 上一页</button>
+            <button class="btn btn-outline-secondary btn-sm" id="auditNext" onclick="auditGo(1)">下一页 <i class="bi bi-chevron-right"></i></button>
+        </div>
+    </div>
+
+    <script>
+      let auditPage = 0;
+      const auditSize = 30;
+      let auditTotal = 0;
+      let auditMetaLoaded = false;
+
+      function auditFilters() {
+        return {
+          username: document.getElementById('afUser').value.trim(),
+          action: document.getElementById('afAction').value,
+          cluster: document.getElementById('afCluster').value,
+          result: document.getElementById('afResult').value,
+          from: document.getElementById('afFrom').value,
+          to: document.getElementById('afTo').value
+        };
+      }
+
+      function auditQuery(page) {
+        const f = auditFilters();
+        const params = new URLSearchParams();
+        if (f.username) params.set('username', f.username);
+        if (f.action) params.set('action', f.action);
+        if (f.cluster) params.set('cluster', f.cluster);
+        if (f.result) params.set('result', f.result);
+        if (f.from) params.set('from', f.from);
+        if (f.to) params.set('to', f.to);
+        params.set('page', page);
+        params.set('size', auditSize);
+        return params.toString();
+      }
+
+      async function loadAuditMeta() {
+        if (auditMetaLoaded) return;
+        try {
+          const res = await fetchWithTimeout('/api/audit-logs/meta');
+          const data = await res.json();
+          if (data.success) {
+            const actSel = document.getElementById('afAction');
+            (data.actions || []).forEach(function (a) {
+              const o = document.createElement('option'); o.value = a; o.textContent = a; actSel.appendChild(o);
+            });
+            const clSel = document.getElementById('afCluster');
+            (data.clusters || []).forEach(function (c) {
+              const o = document.createElement('option'); o.value = c; o.textContent = c; clSel.appendChild(o);
+            });
+            auditMetaLoaded = true;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      async function loadAuditLogs(page) {
+        await loadAuditMeta();
+        auditPage = Math.max(0, page || 0);
+        try {
+          const res = await fetchWithTimeout('/api/audit-logs?' + auditQuery(auditPage));
+          const data = await res.json();
+          if (data.success) {
+            auditTotal = data.total || 0;
+            renderAudit(data.data || []);
+            const from = auditTotal === 0 ? 0 : auditPage * auditSize + 1;
+            const to = Math.min(auditTotal, (auditPage + 1) * auditSize);
+            document.getElementById('auditInfo').textContent = '共 ' + auditTotal + ' 条，当前 ' + from + '-' + to;
+            document.getElementById('auditPrev').disabled = auditPage <= 0;
+            document.getElementById('auditNext').disabled = to >= auditTotal;
+          } else showToast('查询失败: ' + (data.error || ''), 'error');
+        } catch (e) { showToast('查询失败: ' + e.message, 'error'); }
+      }
+
+      function auditGo(delta) {
+        const next = auditPage + delta;
+        if (next < 0) return;
+        if (delta > 0 && (auditPage + 1) * auditSize >= auditTotal) return;
+        loadAuditLogs(next);
+      }
+
+      function renderAudit(list) {
+        const body = document.getElementById('auditBody');
+        if (!body) return;
+        if (!list.length) { body.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">暂无记录</td></tr>'; return; }
+        body.innerHTML = list.map(function (a) {
+          const ok = a.result === 'SUCCESS';
+          const res = ok ? '<span class="badge badge-success">成功</span>' : '<span class="badge badge-danger" title="' + escapeHtml(a.errorMsg || '') + '">失败</span>';
+          const resource = [a.resourceType, a.resourceKey].filter(Boolean).map(escapeHtml).join(': ') || '-';
+          const detail = a.detail ? '<span class="message-value" style="max-width:320px;" title="' + escapeHtml(a.detail) + '">' + escapeHtml(a.detail) + '</span>' : '-';
+          return '<tr>' +
+            '<td style="white-space:nowrap;">' + fmtTime(a.createdAt) + '</td>' +
+            '<td>' + escapeHtml(a.username || '-') + '</td>' +
+            '<td><code>' + escapeHtml(a.action) + '</code></td>' +
+            '<td>' + resource + '</td>' +
+            '<td>' + escapeHtml(a.clusterName || '-') + '</td>' +
+            '<td>' + res + '</td>' +
+            '<td>' + detail + '</td>' +
+            '<td>' + escapeHtml(a.clientIp || '-') + '</td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function resetAuditFilters() {
+        document.getElementById('afUser').value = '';
+        document.getElementById('afAction').value = '';
+        document.getElementById('afCluster').value = '';
+        document.getElementById('afResult').value = '';
+        document.getElementById('afFrom').value = '';
+        document.getElementById('afTo').value = '';
+        loadAuditLogs(0);
+      }
+
+      function exportAudit() {
+        const f = auditFilters();
+        const params = new URLSearchParams();
+        if (f.username) params.set('username', f.username);
+        if (f.action) params.set('action', f.action);
+        if (f.cluster) params.set('cluster', f.cluster);
+        if (f.result) params.set('result', f.result);
+        if (f.from) params.set('from', f.from);
+        if (f.to) params.set('to', f.to);
+        window.location.href = '/api/audit-logs/export?' + params.toString();
+      }
+    </script>
+</th:block>
+</html>

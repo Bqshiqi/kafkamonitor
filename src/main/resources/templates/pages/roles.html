@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='角色权限', activePage='roles', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-shield-lock me-2"></i>角色权限</h2>
+        <div class="section-actions">
+            <button class="btn btn-primary" onclick="openRoleModal()"><i class="bi bi-plus-lg me-1"></i>新建角色</button>
+            <button class="btn btn-outline-secondary" onclick="loadRoles()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </div>
+
+    <div class="table-container">
+        <table class="table">
+            <thead><tr><th>角色</th><th>编码</th><th>类型</th><th>权限</th><th>用户数</th><th>说明</th><th>操作</th></tr></thead>
+            <tbody id="rolesBody"></tbody>
+        </table>
+    </div>
+
+    <!-- 角色模态框 -->
+    <div class="modal fade" id="roleModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title" id="roleModalTitle"><i class="bi bi-shield-plus me-2"></i>新建角色</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" id="roleId">
+                <div class="row">
+                    <div class="col-md-6 mb-3"><label class="form-label">角色编码 <span class="text-danger">*</span></label><input type="text" class="form-control" id="roleCode" placeholder="如 AUDITOR（大写字母/下划线）"></div>
+                    <div class="col-md-6 mb-3"><label class="form-label">角色名称 <span class="text-danger">*</span></label><input type="text" class="form-control" id="roleName" placeholder="如 审计员"></div>
+                    <div class="col-12 mb-3"><label class="form-label">说明</label><input type="text" class="form-control" id="roleDesc" placeholder="可选"></div>
+                    <div class="col-12">
+                        <label class="form-label">权限点</label>
+                        <div id="permMatrix" class="border rounded p-3" style="max-height:340px;overflow:auto;"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="roleSaveBtn" onclick="saveRole()"><i class="bi bi-check-lg me-1"></i>保存</button>
+            </div>
+        </div></div>
+    </div>
+
+    <script>
+      let allPermissionsCache = [];
+
+      async function loadRoles() {
+        try {
+          const [r, p] = await Promise.all([
+            fetchWithTimeout('/api/roles').then(x => x.json()),
+            fetchWithTimeout('/api/roles/permissions').then(x => x.json())
+          ]);
+          if (p.success) allPermissionsCache = p.data || [];
+          if (r.success) renderRoles(r.data || []);
+          else showToast('加载失败: ' + (r.error || ''), 'error');
+        } catch (e) { showToast('加载失败: ' + e.message, 'error'); }
+      }
+
+      function renderRoles(roles) {
+        const body = document.getElementById('rolesBody');
+        if (!body) return;
+        if (!roles.length) { body.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">暂无角色</td></tr>'; return; }
+        body.innerHTML = roles.map(function (r) {
+          const perms = (r.permissions || []);
+          const permHtml = perms.length
+            ? perms.slice(0, 6).map(function (c) { return '<code style="font-size:11px;">' + escapeHtml(c) + '</code>'; }).join(' ') +
+              (perms.length > 6 ? ' <span class="text-muted" style="font-size:11px;">等 ' + perms.length + ' 项</span>' : '')
+            : '<span class="text-muted" style="font-size:12px;">无</span>';
+          const editBtn = r.builtin
+            ? '<button class="btn-info-action" onclick="openRoleModal(' + r.id + ', true)" title="查看"><i class="bi bi-eye"></i></button>'
+            : '<button class="btn-info-action" onclick="openRoleModal(' + r.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+              '<button class="btn-danger-action" onclick="deleteRole(' + r.id + ')" title="删除"><i class="bi bi-trash"></i></button>';
+          return '<tr>' +
+            '<td><strong>' + escapeHtml(r.roleName) + '</strong></td>' +
+            '<td><code>' + escapeHtml(r.roleCode) + '</code></td>' +
+            '<td>' + (r.builtin ? '<span class="badge badge-primary">内置</span>' : '<span class="badge badge-secondary">自定义</span>') + '</td>' +
+            '<td style="max-width:360px;">' + permHtml + '</td>' +
+            '<td>' + (r.userCount || 0) + '</td>' +
+            '<td>' + escapeHtml(r.description || '-') + '</td>' +
+            '<td><div class="action-buttons">' + editBtn + '</div></td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function renderPermMatrix(selectedCodes, readOnly) {
+        const box = document.getElementById('permMatrix');
+        if (!allPermissionsCache.length) { box.innerHTML = '<span class="text-muted" style="font-size:12px;">暂无权限点</span>'; return; }
+        const groups = {};
+        allPermissionsCache.forEach(function (p) {
+          (groups[p.permGroup] = groups[p.permGroup] || []).push(p);
+        });
+        box.innerHTML = Object.keys(groups).map(function (g) {
+          const items = groups[g].map(function (p) {
+            const checked = selectedCodes.indexOf(p.permCode) >= 0 ? ' checked' : '';
+            const dis = readOnly ? ' disabled' : '';
+            return '<div class="form-check form-check-inline" style="min-width:220px;">' +
+              '<input class="form-check-input" type="checkbox" value="' + escapeHtml(p.permCode) + '" id="perm_' + p.id + '"' + checked + dis + '>' +
+              '<label class="form-check-label" for="perm_' + p.id + '">' + escapeHtml(p.permName) + ' <code style="font-size:11px;">' + escapeHtml(p.permCode) + '</code></label>' +
+              '</div>';
+          }).join('');
+          return '<div class="mb-2"><div class="text-muted mb-1" style="font-size:12px;font-weight:600;">' + escapeHtml(g) + '</div>' + items + '</div>';
+        }).join('');
+      }
+
+      function selectedPermCodes() {
+        return Array.prototype.slice.call(document.querySelectorAll('#permMatrix input:checked'))
+          .map(function (el) { return el.value; });
+      }
+
+      function openRoleModal(id, readOnly) {
+        const isEdit = !!id;
+        document.getElementById('roleId').value = id || '';
+        document.getElementById('roleCode').disabled = isEdit;
+        document.getElementById('roleSaveBtn').style.display = readOnly ? 'none' : '';
+        document.getElementById('roleModalTitle').innerHTML = readOnly
+          ? '<i class="bi bi-eye me-2"></i>查看角色（内置）'
+          : (isEdit ? '<i class="bi bi-pencil me-2"></i>编辑角色' : '<i class="bi bi-shield-plus me-2"></i>新建角色');
+
+        if (isEdit) {
+          fetchWithTimeout('/api/roles').then(x => x.json()).then(function (d) {
+            const r = (d.data || []).find(function (x) { return x.id === id; });
+            if (!r) return;
+            document.getElementById('roleCode').value = r.roleCode || '';
+            document.getElementById('roleName').value = r.roleName || '';
+            document.getElementById('roleDesc').value = r.description || '';
+            document.getElementById('roleName').disabled = !!r.builtin;
+            document.getElementById('roleDesc').disabled = !!r.builtin;
+            renderPermMatrix(r.permissions || [], readOnly || !!r.builtin);
+          });
+        } else {
+          document.getElementById('roleCode').value = '';
+          document.getElementById('roleName').value = '';
+          document.getElementById('roleDesc').value = '';
+          document.getElementById('roleName').disabled = false;
+          document.getElementById('roleDesc').disabled = false;
+          renderPermMatrix([], false);
+        }
+        new bootstrap.Modal(document.getElementById('roleModal')).show();
+      }
+
+      async function saveRole() {
+        const id = document.getElementById('roleId').value;
+        const permCodes = selectedPermCodes();
+        const permIds = allPermissionsCache.filter(function (p) { return permCodes.indexOf(p.permCode) >= 0; })
+          .map(function (p) { return p.id; });
+        const payload = {
+          roleCode: document.getElementById('roleCode').value.trim(),
+          roleName: document.getElementById('roleName').value.trim(),
+          description: document.getElementById('roleDesc').value.trim(),
+          permIds: permIds
+        };
+        if (!payload.roleName) { showToast('请输入角色名称', 'error'); return; }
+        if (!id && !payload.roleCode) { showToast('请输入角色编码', 'error'); return; }
+        try {
+          const res = await fetch('/api/roles' + (id ? '/' + id : ''), {
+            method: id ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (data.success) {
+            bootstrap.Modal.getInstance(document.getElementById('roleModal')).hide();
+            showToast(id ? '角色已更新' : '角色已创建', 'success');
+            loadRoles();
+          } else showToast('保存失败: ' + (data.error || ''), 'error');
+        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+      }
+
+      async function deleteRole(id) {
+        if (!confirm('确认删除该角色？')) return;
+        try {
+          const res = await fetch('/api/roles/' + id, { method: 'DELETE' });
+          const data = await res.json();
+          if (data.success) { showToast('已删除', 'success'); loadRoles(); }
+          else showToast('删除失败: ' + (data.error || ''), 'error');
+        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+      }
+    </script>
+</th:block>
+</html>
