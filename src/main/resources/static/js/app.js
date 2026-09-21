@@ -147,6 +147,8 @@ async function initPage() {
         loadBrokerHealth();
     } else if (path.includes('/page/rebalance')) {
         loadRebalance();
+    } else if (path.includes('/page/inspection-report')) {
+        initInspectionPage();
     } else if (path.includes('/page/users')) {
         loadUsers();
     } else if (path.includes('/page/roles')) {

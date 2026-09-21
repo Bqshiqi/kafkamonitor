@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='巡检报告', activePage='inspection-report', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-clipboard2-check me-2"></i>巡检报告</h2>
+        <div class="section-actions d-flex align-items-center gap-2">
+            <span class="text-muted" id="insClusterLabel"></span>
+            <button class="btn btn-outline-secondary" onclick="openInspectionConfig()">
+                <i class="bi bi-sliders me-1"></i>巡检配置
+            </button>
+            <button class="btn btn-primary" id="insRunBtn" onclick="loadInspectionReport()">
+                <i class="bi bi-play-circle me-1"></i>立即巡检
+            </button>
+        </div>
+    </div>
+
+    <!-- 空状态 -->
+    <div class="card" id="insEmpty">
+        <div class="empty-state">
+            <i class="bi bi-clipboard2-pulse"></i>
+            <h5>尚未执行巡检</h5>
+            <p>点击右上角「立即巡检」，对当前集群的可用性与性能进行一次健康体检</p>
+        </div>
+    </div>
+
+    <!-- 巡检结果 -->
+    <div id="insResult" style="display:none;">
+        <div class="stats-grid">
+            <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-clipboard2-pulse"></i></div><div class="stat-info"><h6>健康总分</h6><h3 id="insScore">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon info"><i class="bi bi-award"></i></div><div class="stat-info"><h6>评级</h6><h3 id="insGrade">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon success"><i class="bi bi-check-circle"></i></div><div class="stat-info"><h6>通过</h6><h3 id="insPassed">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>警告</h6><h3 id="insWarn">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-x-octagon"></i></div><div class="stat-info"><h6>失败</h6><h3 id="insFailed">-</h3></div></div>
+        </div>
+
+        <div class="row g-4 mt-1">
+            <div class="col-lg-4">
+                <div class="card chart-card"><div class="card-body">
+                    <h6 class="card-title"><i class="bi bi-speedometer2 me-1"></i>健康总分</h6>
+                    <div style="height:230px"><canvas id="insScoreChart"></canvas></div>
+                    <div class="text-center mt-2" id="insMeta"></div>
+                </div></div>
+            </div>
+            <div class="col-lg-8">
+                <div class="card chart-card"><div class="card-body">
+                    <h6 class="card-title"><i class="bi bi-list-check me-1"></i>维度得分</h6>
+                    <div id="insDimensions"><div class="text-muted">暂无数据</div></div>
+                </div></div>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-body">
+                <h6 class="card-title"><i class="bi bi-exclamation-diamond me-1"></i>风险与建议</h6>
+                <div id="insRisks"></div>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-body">
+                <h6 class="card-title"><i class="bi bi-card-list me-1"></i>巡检明细</h6>
+                <div id="insDetails"><div class="text-muted">暂无数据</div></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 历史报告 -->
+    <div class="card mt-4">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                <h6 class="card-title mb-0"><i class="bi bi-clock-history me-1"></i>历史报告</h6>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="text-muted" style="font-size:12px;">按天筛选</span>
+                    <input type="date" class="form-control form-control-sm" id="insHistoryDate" style="width:160px;" onchange="loadInspectionHistory()">
+                    <button class="btn btn-sm btn-outline-secondary" onclick="clearInsHistoryDate()">全部</button>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="loadInspectionHistory()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+                </div>
+            </div>
+            <div id="insHistorySummary" class="text-muted mb-2" style="font-size:12px;"></div>
+            <div class="table-container">
+                <table class="table">
+                    <thead><tr>
+                        <th>巡检时间</th><th>评分</th><th>评级</th><th>通过</th><th>警告</th><th>失败</th><th>方式</th><th style="width:190px;">操作</th>
+                    </tr></thead>
+                    <tbody id="insHistoryBody"><tr><td colspan="8" class="text-muted">加载中...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 巡检配置弹窗 -->
+    <div class="modal fade" id="insConfigModal" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-sliders me-2"></i>巡检配置</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <h6 class="mb-3"><i class="bi bi-clock me-1"></i>定时巡检</h6>
+                    <div class="row g-3 align-items-end mb-2">
+                        <div class="col-auto">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="insSchedEnabled">
+                                <label class="form-check-label" for="insSchedEnabled">开启定时巡检（默认关闭）</label>
+                            </div>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label mb-1" style="font-size:12px;">cron 表达式（秒 分 时 日 月 周）</label>
+                            <input type="text" class="form-control form-control-sm" id="insSchedCron" placeholder="0 0 8 * * ?">
+                            <div class="form-text">示例：0 0 8 * * ? 每天 08:00；0 0/30 * * * ? 每 30 分钟；0 0 8 * * MON 每周一 08:00</div>
+                        </div>
+                        <div class="col-auto">
+                            <span class="text-muted" id="insRetentionLabel" style="font-size:12px;"></span>
+                        </div>
+                    </div>
+                    <div class="alert alert-info py-2 mb-0" style="font-size:12px;">
+                        <i class="bi bi-info-circle me-1"></i>定时巡检会对当前所有「已启用」的集群分别生成报告；开关与 cron 保存后即时生效。
+                    </div>
+
+                    <hr class="my-4">
+
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="mb-0"><i class="bi bi-list-check me-1"></i>巡检项配置</h6>
+                        <span class="text-muted" style="font-size:12px;">权重为系统固定值，不可修改；「系统判定」型巡检项无需配置数值阈值</span>
+                    </div>
+                    <div class="table-container" style="max-height:420px;overflow:auto;">
+                        <table class="table">
+                            <thead><tr>
+                                <th style="white-space:nowrap;">维度</th>
+                                <th style="min-width:180px;">巡检项</th>
+                                <th>启用</th>
+                                <th>严重级别</th>
+                                <th>判定方向</th>
+                                <th style="width:100px;">通过阈值</th>
+                                <th style="width:100px;">警告阈值</th>
+                                <th style="white-space:nowrap;">超阈值判失败</th>
+                                <th style="min-width:180px;">阈值说明</th>
+                            </tr></thead>
+                            <tbody id="insConfigBody"><tr><td colspan="9" class="text-muted">加载中...</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-primary" id="insConfigSaveBtn" onclick="saveInspectionConfig()">
+                        <i class="bi bi-check-lg me-1"></i>保存
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+      let insScoreChart = null;
+
+      const INS_SEV_RANK = { '严重': 0, '警告': 1, '提示': 2 };
+
+      function insStatusBadge(status) {
+        if (status === 'PASS') return '<span class="badge badge-success">通过</span>';
+        if (status === 'WARN') return '<span class="badge badge-warning">警告</span>';
+        if (status === 'FAIL') return '<span class="badge badge-danger">失败</span>';
+        return '<span class="badge badge-secondary">采集失败</span>';
+      }
+
+      function insSevBadge(sev) {
+        if (sev === '严重') return '<span class="badge badge-danger">严重</span>';
+        if (sev === '警告') return '<span class="badge badge-warning">警告</span>';
+        return '<span class="badge badge-info">提示</span>';
+      }
+
+      function insGradeColor(grade) {
+        if (grade === 'EXCELLENT') return '#10b981';
+        if (grade === 'GOOD') return '#3b82f6';
+        if (grade === 'WARN') return '#f59e0b';
+        return '#ef4444';
+      }
+
+      function insScoreBadgeClass(score) {
+        if (score >= 90) return 'badge-success';
+        if (score >= 75) return 'badge-info';
+        if (score >= 60) return 'badge-warning';
+        return 'badge-danger';
+      }
+
+      function insText(id, value, danger) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = value;
+        el.style.color = danger ? '#dc2626' : '';
+      }
+
+      async function loadInspectionReport() {
+        const btn = document.getElementById('insRunBtn');
+        const label = document.getElementById('insClusterLabel');
+        if (label) label.textContent = '当前集群：' + (currentCluster || '-');
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>巡检中...';
+        }
+        try {
+          const res = await fetchWithTimeout(
+            '/api/inspection/run?cluster=' + encodeURIComponent(currentCluster),
+            { method: 'POST' }, 60000);
+          const data = await res.json();
+          if (!data.success || !data.data) {
+            showToast('巡检失败：' + (data.error || '未知错误'), 'error');
+            return;
+          }
+          renderInspectionReport(data.data);
+          showToast('巡检完成，健康总分 ' + data.data.score, 'success');
+          loadInspectionHistory();
+        } catch (e) {
+          showToast('巡检请求失败：' + e.message, 'error');
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-play-circle me-1"></i>立即巡检';
+          }
+        }
+      }
+
+      function renderInspectionReport(r) {
+        const empty = document.getElementById('insEmpty');
+        const box = document.getElementById('insResult');
+        if (empty) empty.style.display = 'none';
+        if (box) box.style.display = 'block';
+
+        insText('insScore', r.score, r.score < 60);
+        insText('insGrade', r.gradeName, r.grade === 'DANGER');
+        insText('insPassed', r.passedCount);
+        insText('insWarn', r.warnCount, r.warnCount > 0);
+        insText('insFailed', r.failedCount, r.failedCount > 0);
+
+        const meta = document.getElementById('insMeta');
+        if (meta) {
+          let html = '<span class="text-muted" style="font-size:12px;">巡检项 ' + r.totalItems + ' 项，耗时 ' + r.durationMs + ' ms</span>';
+          if (r.collectFailedCount > 0) {
+            html += '<div class="text-muted mt-1" style="font-size:12px;">采集失败 ' + r.collectFailedCount + ' 项（不计入总分）</div>';
+          }
+          if (r.capped) {
+            html += '<div class="mt-1" style="font-size:12px;color:#dc2626;"><i class="bi bi-shield-exclamation me-1"></i>存在严重级失败项，总分已封顶</div>';
+          }
+          if (r.endTime) {
+            html += '<div class="text-muted mt-1" style="font-size:12px;">巡检时间：' + escapeHtml(fmtTime(r.endTime)) + '</div>';
+          }
+          meta.innerHTML = html;
+        }
+
+        renderInsScoreChart(r);
+        renderInsDimensions(r);
+        renderInsRisks(r);
+        renderInsDetails(r);
+      }
+
+      function renderInsScoreChart(r) {
+        const canvas = document.getElementById('insScoreChart');
+        if (!canvas) return;
+        const color = insGradeColor(r.grade);
+        if (insScoreChart) insScoreChart.destroy();
+        insScoreChart = new Chart(canvas.getContext('2d'), {
+          type: 'doughnut',
+          data: {
+            labels: ['得分', '失分'],
+            datasets: [{
+              data: [r.score, Math.max(0, 100 - r.score)],
+              backgroundColor: [color, 'rgba(0,0,0,0.06)'],
+              borderWidth: 0
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '72%',
+            plugins: { legend: { display: false }, tooltip: { enabled: false } }
+          }
+        });
+      }
+
+      function renderInsDimensions(r) {
+        const box = document.getElementById('insDimensions');
+        if (!box) return;
+        const dims = r.dimensions || [];
+        if (!dims.length) { box.innerHTML = '<div class="text-muted">暂无数据</div>'; return; }
+        box.innerHTML = dims.map(function (d) {
+          const color = insGradeColor(d.grade);
+          const cf = d.collectFailedCount > 0
+            ? '<span class="text-muted ms-2" style="font-size:12px;">采集失败 ' + d.collectFailedCount + '</span>' : '';
+          return '<div class="mb-3">' +
+            '<div class="d-flex justify-content-between align-items-center mb-1">' +
+              '<div><strong>' + escapeHtml(d.name) + '</strong>' +
+                '<span class="text-muted ms-2" style="font-size:12px;">权重 ' + d.weight + '% · 通过 ' + d.passedCount +
+                ' / 警告 ' + d.warnCount + ' / 失败 ' + d.failedCount + '</span>' + cf + '</div>' +
+              '<span class="badge ' + insScoreBadgeClass(d.score) + '">' + d.score + ' 分</span>' +
+            '</div>' +
+            '<div style="height:8px;background:rgba(0,0,0,0.06);border-radius:4px;overflow:hidden;">' +
+              '<div style="height:100%;width:' + Math.max(0, Math.min(100, d.score)) + '%;background:' + color + ';"></div>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+      }
+
+      function insCollectRisks(r) {
+        const risks = [];
+        (r.dimensions || []).forEach(function (d) {
+          (d.items || []).forEach(function (i) {
+            if (i.status === 'FAIL' || i.status === 'WARN') risks.push(i);
+          });
+        });
+        risks.sort(function (a, b) {
+          const ra = INS_SEV_RANK[a.severity] === undefined ? 9 : INS_SEV_RANK[a.severity];
+          const rb = INS_SEV_RANK[b.severity] === undefined ? 9 : INS_SEV_RANK[b.severity];
+          if (ra !== rb) return ra - rb;
+          return (a.status === 'FAIL' ? 0 : 1) - (b.status === 'FAIL' ? 0 : 1);
+        });
+        return risks;
+      }
+
+      function renderInsRisks(r) {
+        const box = document.getElementById('insRisks');
+        if (!box) return;
+        const risks = insCollectRisks(r);
+        if (!risks.length) {
+          box.innerHTML = '<div class="text-success"><i class="bi bi-check-circle me-1"></i>未发现风险项，集群状态良好</div>';
+          return;
+        }
+        box.innerHTML = risks.map(function (i) {
+          const cls = i.status === 'FAIL' ? 'alert-danger' : 'alert-warning';
+          const sug = (i.suggestion && i.suggestion !== '-')
+            ? '<div class="mt-1" style="font-size:12px;"><i class="bi bi-lightbulb me-1"></i>' + escapeHtml(String(i.suggestion)) + '</div>'
+            : '';
+          return '<div class="alert ' + cls + ' py-2 mb-2">' +
+            '<div class="d-flex align-items-center gap-2 flex-wrap">' +
+              insStatusBadge(i.status) + insSevBadge(i.severity) +
+              '<strong>' + escapeHtml(i.itemName) + '</strong>' +
+              '<span class="text-muted" style="font-size:12px;">' + escapeHtml(dimNameOf(r, i.category)) + '</span>' +
+              '<span class="ms-1">' + escapeHtml(i.message == null ? '' : String(i.message)) + '</span>' +
+            '</div>' + sug +
+          '</div>';
+        }).join('');
+      }
+
+      function dimNameOf(r, code) {
+        const d = (r.dimensions || []).filter(function (x) { return x.code === code; })[0];
+        return d ? d.name : code;
+      }
+
+      function renderInsDetails(r) {
+        const box = document.getElementById('insDetails');
+        if (!box) return;
+        const dims = r.dimensions || [];
+        if (!dims.length) { box.innerHTML = '<div class="text-muted">暂无数据</div>'; return; }
+        box.innerHTML = dims.map(function (d) {
+          const rows = (d.items || []).map(function (i) {
+            return '<tr>' +
+              '<td style="white-space:nowrap;">' + insStatusBadge(i.status) + '</td>' +
+              '<td>' + escapeHtml(i.itemName) + '</td>' +
+              '<td>' + (i.metricValue == null ? '-' : escapeHtml(String(i.metricValue))) + '</td>' +
+              '<td class="text-muted" style="font-size:12px;">' + (i.threshold == null ? '-' : escapeHtml(String(i.threshold))) + '</td>' +
+              '<td>' + insSevBadge(i.severity) + '</td>' +
+              '<td class="text-muted" style="font-size:12px;">' + escapeHtml(i.message == null ? '-' : String(i.message)) + '</td>' +
+              '<td class="text-muted" style="font-size:12px;">' + escapeHtml(i.suggestion == null ? '-' : String(i.suggestion)) + '</td>' +
+            '</tr>';
+          }).join('');
+          return '<div class="mb-4">' +
+            '<div class="d-flex justify-content-between align-items-center mb-2">' +
+              '<strong><i class="bi bi-folder2-open me-1"></i>' + escapeHtml(d.name) + '</strong>' +
+              '<span class="badge ' + insScoreBadgeClass(d.score) + '">' + d.score + ' 分 · 权重 ' + d.weight + '%</span>' +
+            '</div>' +
+            '<div class="table-container">' +
+              '<table class="table"><thead><tr>' +
+                '<th>状态</th><th>巡检项</th><th>实测值</th><th>判定阈值</th><th>级别</th><th>结论</th><th>建议</th>' +
+              '</tr></thead><tbody>' + rows + '</tbody></table>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+      }
+
+      // ==================== 历史报告 ====================
+
+      function insToday() {
+        const d = new Date();
+        const p = function (n) { return (n < 10 ? '0' : '') + n; };
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+      }
+
+      function insTriggerText(t) {
+        return t === 'SCHEDULE' ? '定时' : '手动';
+      }
+
+      function clearInsHistoryDate() {
+        const el = document.getElementById('insHistoryDate');
+        if (el) el.value = '';
+        loadInspectionHistory();
+      }
+
+      async function initInspectionPage() {
+        const label = document.getElementById('insClusterLabel');
+        if (label) label.textContent = '当前集群：' + (currentCluster || '-');
+        const dateEl = document.getElementById('insHistoryDate');
+        if (dateEl && !dateEl.value) dateEl.value = insToday();
+        await loadInspectionHistory();
+      }
+
+      async function loadInspectionHistory() {
+        const body = document.getElementById('insHistoryBody');
+        const summary = document.getElementById('insHistorySummary');
+        const dateEl = document.getElementById('insHistoryDate');
+        const date = dateEl ? dateEl.value : '';
+        if (body) body.innerHTML = '<tr><td colspan="8" class="text-muted">加载中...</td></tr>';
+        try {
+          const url = date
+            ? ('/api/inspection/reports/daily-summary?cluster=' + encodeURIComponent(currentCluster) + '&date=' + date)
+            : ('/api/inspection/reports?cluster=' + encodeURIComponent(currentCluster) + '&page=0&size=100');
+          const resp = await fetchWithTimeout(url, {}, 20000);
+          const data = await resp.json();
+          if (!data.success || !data.data) {
+            if (body) body.innerHTML = '<tr><td colspan="8" class="text-danger">加载失败：' + escapeHtml(data.error || '') + '</td></tr>';
+            return;
+          }
+          const list = date ? (data.data.reports || []) : (data.data.content || []);
+          if (summary) {
+            summary.textContent = date
+              ? (data.data.date + ' 共 ' + data.data.count + ' 次巡检')
+              : ('共 ' + (data.data.total || 0) + ' 条报告');
+          }
+          if (!list.length) {
+            if (body) body.innerHTML = '<tr><td colspan="8" class="text-muted">暂无巡检报告</td></tr>';
+            return;
+          }
+          if (body) body.innerHTML = list.map(function (r) {
+            return '<tr>' +
+              '<td style="white-space:nowrap;">' + escapeHtml(fmtTime(r.createdAt)) + '</td>' +
+              '<td><span class="badge ' + insScoreBadgeClass(r.score) + '">' + r.score + '</span></td>' +
+              '<td>' + escapeHtml(r.gradeName || '-') + '</td>' +
+              '<td>' + r.passedCount + '</td>' +
+              '<td>' + (r.warnCount > 0 ? '<span class="text-warning">' + r.warnCount + '</span>' : r.warnCount) + '</td>' +
+              '<td>' + (r.failedCount > 0 ? '<span class="text-danger">' + r.failedCount + '</span>' : r.failedCount) + '</td>' +
+              '<td>' + insTriggerText(r.triggerType) + '</td>' +
+              '<td style="white-space:nowrap;">' +
+                '<button class="btn btn-sm btn-outline-primary me-1" onclick="viewInspectionReport(' + r.id + ')"><i class="bi bi-eye"></i> 查看</button>' +
+                '<button class="btn btn-sm btn-outline-secondary me-1" title="导出PDF" onclick="exportInspectionReport(' + r.id + ')"><i class="bi bi-download"></i></button>' +
+                '<button class="btn btn-sm btn-outline-danger" title="删除" onclick="deleteInspectionReport(' + r.id + ')"><i class="bi bi-trash"></i></button>' +
+              '</td>' +
+            '</tr>';
+          }).join('');
+        } catch (e) {
+          if (body) body.innerHTML = '<tr><td colspan="8" class="text-danger">加载失败：' + escapeHtml(e.message) + '</td></tr>';
+        }
+      }
+
+      async function viewInspectionReport(id) {
+        try {
+          const resp = await fetchWithTimeout('/api/inspection/reports/' + id, {}, 20000);
+          const data = await resp.json();
+          if (!data.success || !data.data) {
+            showToast('读取报告失败：' + (data.error || ''), 'error');
+            return;
+          }
+          renderInspectionReport(data.data);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch (e) {
+          showToast('读取报告失败：' + e.message, 'error');
+        }
+      }
+
+      function exportInspectionReport(id) {
+        window.location.href = '/api/inspection/reports/' + id + '/export';
+      }
+
+      async function deleteInspectionReport(id) {
+        if (!confirm('确认删除该巡检报告？删除后不可恢复。')) return;
+        try {
+          const resp = await fetchWithTimeout('/api/inspection/reports/' + id, { method: 'DELETE' }, 20000);
+          const data = await resp.json();
+          if (!data.success) {
+            showToast('删除失败：' + (data.error || ''), 'error');
+            return;
+          }
+          showToast('报告已删除', 'success');
+          loadInspectionHistory();
+        } catch (e) {
+          showToast('删除失败：' + e.message, 'error');
+        }
+      }
+
+      // ==================== 巡检配置 ====================
+
+      let insConfigCache = [];
+
+      async function openInspectionConfig() {
+        try {
+          const results = await Promise.all([
+            fetchWithTimeout('/api/inspection/config', {}, 20000),
+            fetchWithTimeout('/api/inspection/schedule', {}, 20000)
+          ]);
+          const cfgData = await results[0].json();
+          const schData = await results[1].json();
+          if (!cfgData.success) {
+            showToast('加载巡检项配置失败：' + (cfgData.error || ''), 'error');
+            return;
+          }
+          insConfigCache = cfgData.data || [];
+          renderInsConfigTable(insConfigCache);
+
+          const sch = (schData.success && schData.data) ? schData.data : {};
+          const en = document.getElementById('insSchedEnabled');
+          const cr = document.getElementById('insSchedCron');
+          if (en) en.checked = !!sch.enabled;
+          if (cr) cr.value = sch.cron || '';
+          const ret = document.getElementById('insRetentionLabel');
+          if (ret) ret.textContent = '报告保留 ' + (sch.retentionDays || 30) + ' 天（自动清理）';
+          if (schData.success && sch.cronValid === false) {
+            showToast('当前 cron 表达式无效，请修正后再开启定时巡检', 'error');
+          }
+
+          const modalEl = document.getElementById('insConfigModal');
+          const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+          modal.show();
+        } catch (e) {
+          showToast('加载巡检配置失败：' + e.message, 'error');
+        }
+      }
+
+      function renderInsConfigTable(list) {
+        const body = document.getElementById('insConfigBody');
+        if (!body) return;
+        if (!list || !list.length) {
+          body.innerHTML = '<tr><td colspan="9" class="text-muted">暂无配置</td></tr>';
+          return;
+        }
+        const dirOptions = [
+          { value: 'upper', text: '越小越好' },
+          { value: 'lower', text: '越大越好' },
+          { value: 'none', text: '系统判定' }
+        ];
+        body.innerHTML = list.map(function (c, idx) {
+          const t = c.threshold || {};
+          const none = (t.dir === 'none');
+          const dirOpts = dirOptions.map(function (o) {
+            return '<option value="' + o.value + '"' + (t.dir === o.value ? ' selected' : '') + '>' + o.text + '</option>';
+          }).join('');
+          const sevOpts = ['严重', '警告', '提示'].map(function (s) {
+            return '<option value="' + s + '"' + (c.severity === s ? ' selected' : '') + '>' + s + '</option>';
+          }).join('');
+          const num = function (v) { return (v === null || v === undefined) ? '' : v; };
+          return '<tr data-idx="' + idx + '">' +
+            '<td style="white-space:nowrap;">' + escapeHtml(c.categoryName || '') + '</td>' +
+            '<td>' + escapeHtml(c.itemName || '') +
+              '<div class="text-muted" style="font-size:11px;">' + escapeHtml(c.itemCode || '') + '</div></td>' +
+            '<td><input type="checkbox" class="form-check-input ins-cfg-enabled"' + (c.enabled ? ' checked' : '') + '></td>' +
+            '<td><select class="form-select form-select-sm ins-cfg-severity">' + sevOpts + '</select></td>' +
+            '<td><select class="form-select form-select-sm ins-cfg-dir" onchange="insToggleDir(this)">' + dirOpts + '</select></td>' +
+            '<td><input type="number" step="any" class="form-control form-control-sm ins-cfg-pass" value="' + num(t.pass) + '"' + (none ? ' disabled' : '') + '></td>' +
+            '<td><input type="number" step="any" class="form-control form-control-sm ins-cfg-warn" value="' + num(t.warn) + '"' + (none ? ' disabled' : '') + '></td>' +
+            '<td class="text-center"><input type="checkbox" class="form-check-input ins-cfg-fail"' + (t.failEnabled ? ' checked' : '') + (none ? ' disabled' : '') + '></td>' +
+            '<td class="text-muted" style="font-size:11px;">' + escapeHtml(c.thresholdText || '') + '</td>' +
+          '</tr>';
+        }).join('');
+      }
+
+      function insToggleDir(sel) {
+        const tr = sel.closest('tr');
+        const none = sel.value === 'none';
+        ['ins-cfg-pass', 'ins-cfg-warn', 'ins-cfg-fail'].forEach(function (cls) {
+          const el = tr.querySelector('.' + cls);
+          if (el) el.disabled = none;
+        });
+      }
+
+      async function saveInspectionConfig() {
+        const rows = document.querySelectorAll('#insConfigBody tr');
+        const updates = [];
+        rows.forEach(function (tr) {
+          const idx = parseInt(tr.getAttribute('data-idx'), 10);
+          const base = insConfigCache[idx];
+          if (!base) return;
+          const dirEl = tr.querySelector('.ins-cfg-dir');
+          const passEl = tr.querySelector('.ins-cfg-pass');
+          const warnEl = tr.querySelector('.ins-cfg-warn');
+          const dir = dirEl ? dirEl.value : 'none';
+          const none = dir === 'none';
+          updates.push({
+            itemCode: base.itemCode,
+            enabled: tr.querySelector('.ins-cfg-enabled').checked,
+            severity: tr.querySelector('.ins-cfg-severity').value,
+            threshold: {
+              dir: dir,
+              pass: (none || !passEl || passEl.value === '') ? null : Number(passEl.value),
+              warn: (none || !warnEl || warnEl.value === '') ? null : Number(warnEl.value),
+              failEnabled: tr.querySelector('.ins-cfg-fail').checked
+            }
+          });
+        });
+
+        const btn = document.getElementById('insConfigSaveBtn');
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中...';
+        }
+        try {
+          const cfgRes = await fetchWithTimeout('/api/inspection/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updates)
+          }, 30000);
+          const cfgData = await cfgRes.json();
+          if (!cfgData.success) {
+            showToast('保存巡检项配置失败：' + (cfgData.error || ''), 'error');
+            return;
+          }
+
+          const cronEl = document.getElementById('insSchedCron');
+          const cron = cronEl ? cronEl.value.trim() : '';
+          const schedRes = await fetchWithTimeout('/api/inspection/schedule', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              enabled: document.getElementById('insSchedEnabled').checked,
+              cron: cron
+            })
+          }, 20000);
+          const schedData = await schedRes.json();
+          if (!schedData.success) {
+            showToast('保存定时配置失败：' + (schedData.error || ''), 'error');
+            return;
+          }
+
+          showToast('巡检配置已保存', 'success');
+          const modalEl = document.getElementById('insConfigModal');
+          const modal = bootstrap.Modal.getInstance(modalEl);
+          if (modal) modal.hide();
+        } catch (e) {
+          showToast('保存失败：' + e.message, 'error');
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>保存';
+          }
+        }
+      }
+    </script>
+</th:block>
+</html>

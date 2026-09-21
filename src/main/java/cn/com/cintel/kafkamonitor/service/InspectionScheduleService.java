@@ -1,0 +1,145 @@
+package cn.com.cintel.kafkamonitor.service;
+
+import cn.com.cintel.kafkamonitor.entity.InspectionReport;
+import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
+import cn.com.cintel.kafkamonitor.repository.InspectionItemRepository;
+import cn.com.cintel.kafkamonitor.repository.InspectionReportRepository;
+import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.support.CronExpression;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 定时巡检与报告保留期清理。
+ *
+ * <p>定时巡检默认关闭，开关与 cron 存于 {@code inspection_setting}，可在页面直接编辑。
+ * 由于 Spring 的 {@code @Scheduled(cron)} 无法在运行期变更，这里采用「轮询 + cron 边界匹配」：
+ * 每 30 秒检查一次，若 cron 的下一次触发时间已到达则执行巡检。
+ */
+@Service
+@EnableScheduling
+public class InspectionScheduleService {
+
+    private static final Logger log = LoggerFactory.getLogger(InspectionScheduleService.class);
+
+    /** 轮询间隔（秒），需小于 cron 的最小粒度（1 分钟） */
+    private static final int POLL_SECONDS = 30;
+
+    private final InspectionConfigService configService;
+    private final InspectionService inspectionService;
+    private final KafkaClusterRepository clusterRepository;
+    private final InspectionReportRepository reportRepository;
+    private final InspectionItemRepository itemRepository;
+
+    /** 报告保留天数 */
+    @Value("${inspection.retention-days:30}")
+    private int retentionDays;
+
+    /** 最近一次已处理的 cron 触发点 */
+    private volatile LocalDateTime lastTrigger;
+    /** 上次使用的 cron（变更时重置基线） */
+    private volatile String lastCron;
+
+    public InspectionScheduleService(InspectionConfigService configService,
+                                     InspectionService inspectionService,
+                                     KafkaClusterRepository clusterRepository,
+                                     InspectionReportRepository reportRepository,
+                                     InspectionItemRepository itemRepository) {
+        this.configService = configService;
+        this.inspectionService = inspectionService;
+        this.clusterRepository = clusterRepository;
+        this.reportRepository = reportRepository;
+        this.itemRepository = itemRepository;
+    }
+
+    // ==================================================================
+    // 定时巡检
+    // ==================================================================
+
+    @Scheduled(fixedDelay = POLL_SECONDS * 1000L, initialDelay = 30_000L)
+    public void tick() {
+        try {
+            if (!configService.isScheduleEnabled()) {
+                lastTrigger = null;
+                lastCron = null;
+                return;
+            }
+            String cron = configService.getScheduleCron();
+            if (!InspectionConfigService.isValidCron(cron)) {
+                log.warn("定时巡检 cron 表达式无效，跳过: {}", cron);
+                return;
+            }
+            LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
+
+            if (lastCron == null || !lastCron.equals(cron) || lastTrigger == null) {
+                // 首次启用 / cron 变更：建立基线，避免立即补跑历史时间点
+                lastCron = cron;
+                lastTrigger = now.minusSeconds(POLL_SECONDS);
+                return;
+            }
+
+            CronExpression expr = CronExpression.parse(cron);
+            LocalDateTime next = expr.next(lastTrigger);
+            if (next != null && !next.isAfter(now)) {
+                lastTrigger = next;
+                runScheduledInspection();
+            }
+        } catch (Exception e) {
+            log.warn("定时巡检调度异常: {}", e.getMessage());
+        }
+    }
+
+    /** 对全部启用集群执行巡检并归档 */
+    private void runScheduledInspection() {
+        List<KafkaCluster> clusters;
+        try {
+            clusters = clusterRepository.findByEnabledTrue();
+        } catch (Exception e) {
+            log.warn("定时巡检读取集群失败: {}", e.getMessage());
+            return;
+        }
+        for (KafkaCluster cluster : clusters) {
+            try {
+                inspectionService.runInspection(cluster.getClusterName(), "SCHEDULE", "REALTIME", "SYSTEM");
+                log.info("定时巡检完成: {}", cluster.getClusterName());
+            } catch (Exception e) {
+                log.warn("定时巡检失败 {}: {}", cluster.getClusterName(), e.getMessage());
+            }
+        }
+    }
+
+    // ==================================================================
+    // 报告保留期清理（默认保留 30 天）
+    // ==================================================================
+
+    @Scheduled(cron = "0 30 3 * * ?")
+    @Transactional
+    public void cleanupExpiredReports() {
+        int days = Math.max(retentionDays, 1);
+        try {
+            LocalDateTime before = LocalDate.now().minusDays(days).atStartOfDay();
+            List<InspectionReport> expired = reportRepository.findByCreatedAtBefore(before);
+            if (expired.isEmpty()) return;
+            List<Long> ids = expired.stream().map(InspectionReport::getId).toList();
+            itemRepository.deleteByReportIdIn(ids);
+            reportRepository.deleteAllById(ids);
+            log.info("巡检报告清理完成，删除 {} 条（保留 {} 天）", ids.size(), days);
+        } catch (Exception e) {
+            log.warn("巡检报告清理失败: {}", e.getMessage());
+        }
+    }
+
+    /** 保留天数（供接口展示） */
+    public int getRetentionDays() {
+        return Math.max(retentionDays, 1);
+    }
+}

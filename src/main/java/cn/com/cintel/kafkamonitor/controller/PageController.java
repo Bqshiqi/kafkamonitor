@@ -108,6 +108,13 @@ public class PageController {
         return "pages/rebalance";
     }
 
+    /** 巡检报告页（需 inspection:view） */
+    @GetMapping("/page/inspection-report")
+    @RequirePermission(PermCodes.INSPECTION_VIEW)
+    public String inspectionReportPage() {
+        return "pages/inspection-report";
+    }
+
     /** 系统管理：用户管理（需 user:manage） */
     @GetMapping("/page/users")
     @RequirePermission(PermCodes.USER_MANAGE)

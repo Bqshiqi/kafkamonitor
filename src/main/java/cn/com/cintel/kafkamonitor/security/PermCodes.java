@@ -24,6 +24,11 @@ public final class PermCodes {
     public static final String ALERT_MANAGE = "alert:manage";
     public static final String ALERT_HANDLE = "alert:handle";
 
+    public static final String INSPECTION_VIEW = "inspection:view";
+    public static final String INSPECTION_RUN = "inspection:run";
+    public static final String INSPECTION_EXPORT = "inspection:export";
+    public static final String INSPECTION_CONFIG = "inspection:config";
+
     public static final String USER_MANAGE = "user:manage";
     public static final String ROLE_MANAGE = "role:manage";
     public static final String AUDIT_VIEW = "audit:view";
