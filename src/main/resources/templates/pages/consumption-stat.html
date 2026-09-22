@@ -12,6 +12,19 @@
         </div>
     </div>
 
+    <style>
+        /* 明细表首列横向滚动时吸附 */
+        #csTable .cs-sticky-col {
+            position: sticky;
+            left: 0;
+            z-index: 2;
+            background: var(--surface, #fff);
+            box-shadow: 1px 0 0 var(--border, #e9ecef);
+        }
+        #csTable thead .cs-sticky-col, #csTable tfoot .cs-sticky-col { z-index: 3; }
+        #csGroupMenu .dropdown-item:active { background: transparent; color: inherit; }
+    </style>
+
     <!-- 未配置统计范围 -->
     <div class="card" id="csUnconfigured" style="display:none;">
         <div class="empty-state">
@@ -27,39 +40,45 @@
     <div id="csContent" style="display:none;">
         <!-- 筛选区 -->
         <div class="card mb-3">
-            <div class="card-body">
-                <div class="row g-3 align-items-end">
-                    <div class="col-auto">
+            <div class="card-body py-3">
+                <div class="d-flex flex-wrap align-items-end gap-3">
+                    <div>
                         <label class="form-label mb-1" style="font-size:12px;">统计类型</label>
-                        <div class="btn-group" role="group">
+                        <div class="btn-group btn-group-sm" role="group">
                             <input type="radio" class="btn-check" name="csType" id="csTypeConsume" checked onchange="switchCsType('CONSUME')">
-                            <label class="btn btn-sm btn-outline-primary" for="csTypeConsume">消费量</label>
+                            <label class="btn btn-outline-primary" for="csTypeConsume">消费量</label>
                             <input type="radio" class="btn-check" name="csType" id="csTypeProduce" onchange="switchCsType('PRODUCE')">
-                            <label class="btn btn-sm btn-outline-primary" for="csTypeProduce">生产量</label>
+                            <label class="btn btn-outline-primary" for="csTypeProduce">生产量</label>
                         </div>
                     </div>
-                    <div class="col-auto">
+                    <div>
                         <label class="form-label mb-1" style="font-size:12px;">粒度</label>
-                        <div class="btn-group" role="group">
+                        <div class="btn-group btn-group-sm" role="group">
                             <input type="radio" class="btn-check" name="csGran" id="csGranHour" checked onchange="switchCsGranularity('HOUR')">
-                            <label class="btn btn-sm btn-outline-secondary" for="csGranHour">小时</label>
+                            <label class="btn btn-outline-secondary" for="csGranHour">小时</label>
                             <input type="radio" class="btn-check" name="csGran" id="csGranDay" onchange="switchCsGranularity('DAY')">
-                            <label class="btn btn-sm btn-outline-secondary" for="csGranDay">天</label>
+                            <label class="btn btn-outline-secondary" for="csGranDay">天</label>
                         </div>
                     </div>
-                    <div class="col-auto">
+                    <div style="min-width:150px;">
                         <label class="form-label mb-1" style="font-size:12px;">时间范围</label>
-                        <select class="form-select form-select-sm" id="csRange" style="width:150px;" onchange="queryConsumptionStat()"></select>
+                        <select class="form-select form-select-sm" id="csRange" onchange="queryConsumptionStat()"></select>
                     </div>
-                    <div class="col-md-3">
+                    <div style="min-width:200px;flex:1 1 200px;">
                         <label class="form-label mb-1" style="font-size:12px;">Topic</label>
                         <select class="form-select form-select-sm" id="csTopic" onchange="onCsTopicChange()"></select>
                     </div>
-                    <div class="col-md-3" id="csGroupWrap">
-                        <label class="form-label mb-1" style="font-size:12px;">消费者组（不选=全部）</label>
-                        <select multiple class="form-select form-select-sm" id="csGroups" size="2" onchange="queryConsumptionStat()"></select>
+                    <div id="csGroupWrap" style="min-width:190px;flex:0 1 190px;">
+                        <label class="form-label mb-1" style="font-size:12px;">消费者组</label>
+                        <div class="dropdown w-100">
+                            <button class="btn btn-sm btn-outline-secondary dropdown-toggle w-100 text-start" type="button"
+                                    id="csGroupBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside">全部</button>
+                            <div class="dropdown-menu p-2" style="min-width:260px;max-height:300px;overflow:auto;" id="csGroupMenu">
+                                <div class="text-muted px-2 py-1" style="font-size:12px;">无数据</div>
+                            </div>
+                        </div>
                     </div>
-                    <div class="col-auto">
+                    <div class="ms-auto">
                         <button class="btn btn-sm btn-primary" onclick="queryConsumptionStat()">
                             <i class="bi bi-search me-1"></i>查询
                         </button>
@@ -76,24 +95,23 @@
             <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-arrow-up-right"></i></div><div class="stat-info"><h6>峰值时段</h6><h3 id="csPeak" style="font-size:15px;">-</h3></div></div>
         </div>
 
-        <div class="row g-4">
-            <div class="col-lg-7">
-                <div class="card chart-card"><div class="card-body">
-                    <h6 class="card-title"><i class="bi bi-table me-1"></i>统计明细</h6>
-                    <div class="table-container" style="max-height:460px;overflow:auto;">
-                        <table class="table" id="csTable">
-                            <thead id="csTableHead"></thead>
-                            <tbody id="csTableBody"><tr><td class="text-muted">暂无数据</td></tr></tbody>
-                            <tfoot id="csTableFoot"></tfoot>
-                        </table>
-                    </div>
-                </div></div>
+        <div class="card chart-card mb-4">
+            <div class="card-body">
+                <h6 class="card-title"><i class="bi bi-graph-up me-1"></i>趋势</h6>
+                <div style="height:300px"><canvas id="csChart"></canvas></div>
             </div>
-            <div class="col-lg-5">
-                <div class="card chart-card"><div class="card-body">
-                    <h6 class="card-title"><i class="bi bi-graph-up me-1"></i>趋势</h6>
-                    <div style="height:400px"><canvas id="csChart"></canvas></div>
-                </div></div>
+        </div>
+
+        <div class="card chart-card">
+            <div class="card-body">
+                <h6 class="card-title"><i class="bi bi-table me-1"></i>统计明细</h6>
+                <div class="table-container" style="max-height:460px;overflow:auto;">
+                    <table class="table" id="csTable">
+                        <thead id="csTableHead"></thead>
+                        <tbody id="csTableBody"><tr><td class="text-muted">暂无数据</td></tr></tbody>
+                        <tfoot id="csTableFoot"></tfoot>
+                    </table>
+                </div>
             </div>
         </div>
 
@@ -164,6 +182,8 @@
       let csCandidates = [];
       let csState = { type: 'CONSUME', granularity: 'HOUR', range: 24, topic: '' };
       let csLastBuckets = [];
+      let csLastGroups = [];
+      let csGroupSet = new Set();
 
       // ==================== 初始化 ====================
 
@@ -269,9 +289,25 @@
       }
 
       function csSelectedGroups() {
-        const sel = document.getElementById('csGroups');
-        if (!sel) return [];
-        return Array.from(sel.selectedOptions || []).map(function (o) { return o.value; });
+        return Array.from(csGroupSet);
+      }
+
+      function csToggleGroup(el, name) {
+        if (el.checked) csGroupSet.add(name); else csGroupSet.delete(name);
+        updateCsGroupBtn();
+        queryConsumptionStat();
+      }
+
+      function csGroupSelectAll(on) {
+        csGroupSet = on ? new Set(csLastGroups) : new Set();
+        renderCsGroupOptions(csLastGroups);
+        queryConsumptionStat();
+      }
+
+      function updateCsGroupBtn() {
+        const btn = document.getElementById('csGroupBtn');
+        if (!btn) return;
+        btn.textContent = csGroupSet.size ? ('已选 ' + csGroupSet.size + ' 个') : '全部';
       }
 
       // ==================== 查询与渲染 ====================
@@ -318,20 +354,36 @@
             : '无数据';
         }
 
-        renderCsGroupOptions(r.groups || []);
+        csLastGroups = r.groups || [];
+        renderCsGroupOptions(csLastGroups);
         renderCsTable(r);
         renderCsChart(r);
       }
 
       function renderCsGroupOptions(groups) {
-        const sel = document.getElementById('csGroups');
-        if (!sel) return;
-        const selected = new Set(csSelectedGroups());
-        sel.innerHTML = groups.length
-          ? groups.map(function (g) {
-              return '<option value="' + escapeHtml(g) + '"' + (selected.has(g) ? ' selected' : '') + '>' + escapeHtml(g) + '</option>';
-            }).join('')
-          : '<option value="" disabled>无数据</option>';
+        const menu = document.getElementById('csGroupMenu');
+        if (!menu) return;
+        const list = groups || [];
+        const available = new Set(list);
+        Array.from(csGroupSet).forEach(function (g) { if (!available.has(g)) csGroupSet.delete(g); });
+
+        if (!list.length) {
+          menu.innerHTML = '<div class="text-muted px-2 py-1" style="font-size:12px;">无数据</div>';
+        } else {
+          menu.innerHTML = '<div class="d-flex justify-content-between align-items-center px-2 pb-1 mb-1 border-bottom">'
+            + '<span class="text-muted" style="font-size:12px;">共 ' + list.length + ' 个</span>'
+            + '<span><a href="javascript:void(0)" onclick="csGroupSelectAll(true)" style="font-size:12px;">全选</a>'
+            + ' <a href="javascript:void(0)" onclick="csGroupSelectAll(false)" style="font-size:12px;">清空</a></span>'
+            + '</div>'
+            + list.map(function (g) {
+                return '<label class="dropdown-item d-flex align-items-center gap-2" style="font-size:13px;">'
+                  + '<input class="form-check-input mt-0 flex-shrink-0" type="checkbox"'
+                  + (csGroupSet.has(g) ? ' checked' : '')
+                  + ' onchange="csToggleGroup(this, \'' + escapeHtml(g).replace(/'/g, "\\'") + '\')">'
+                  + '<span class="text-truncate">' + escapeHtml(g) + '</span></label>';
+              }).join('');
+        }
+        updateCsGroupBtn();
       }
 
       function renderCsTable(r) {
@@ -351,7 +403,7 @@
           return;
         }
 
-        head.innerHTML = '<tr><th style="white-space:nowrap;">' + firstCol + '</th>'
+        head.innerHTML = '<tr><th class="cs-sticky-col" style="white-space:nowrap;">' + firstCol + '</th>'
           + buckets.map(function (b) { return '<th style="white-space:nowrap;text-align:right;">' + escapeHtml(b) + '</th>'; }).join('')
           + '<th style="white-space:nowrap;text-align:right;">合计</th></tr>';
 
@@ -359,11 +411,11 @@
           const tds = (s.values || []).map(function (v) {
             return '<td style="text-align:right;">' + (v === null || v === undefined ? '<span class="text-muted">-</span>' : formatNumber(v)) + '</td>';
           }).join('');
-          return '<tr><td style="white-space:nowrap;"><span class="topic-name">' + escapeHtml(s.name) + '</span></td>'
+          return '<tr><td class="cs-sticky-col" style="white-space:nowrap;"><span class="topic-name">' + escapeHtml(s.name) + '</span></td>'
             + tds + '<td style="text-align:right;font-weight:600;">' + formatNumber(s.total || 0) + '</td></tr>';
         }).join('');
 
-        foot.innerHTML = '<tr><th style="white-space:nowrap;">合计</th>'
+        foot.innerHTML = '<tr><th class="cs-sticky-col" style="white-space:nowrap;">合计</th>'
           + (r.totals || []).map(function (v) {
               return '<th style="text-align:right;">' + formatNumber(v || 0) + '</th>';
             }).join('')
