@@ -23,7 +23,7 @@ class TemplateRenderSmokeTest {
             "pages/producers", "pages/performance", "pages/messages", "pages/producer",
             "pages/monitor", "pages/cluster-config", "pages/connect", "pages/overview",
             "pages/alerts", "pages/broker-health", "pages/rebalance",
-            "pages/inspection-report",
+            "pages/inspection-report", "pages/consumption-stat",
             "pages/users", "pages/roles", "pages/audit"
     };
 

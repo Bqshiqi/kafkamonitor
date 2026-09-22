@@ -22,6 +22,7 @@
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'performance' ? 'active' : ''}" href="/page/performance" data-tooltip="性能监控"><i class="bi bi-speedometer2"></i><span>性能监控</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'monitor' ? 'active' : ''}" href="/page/monitor" data-tooltip="监控图表"><i class="bi bi-bar-chart-line"></i><span>监控图表</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'connect' ? 'active' : ''}" href="/page/connect" data-tooltip="Connect监控"><i class="bi bi-plug"></i><span>Connect监控</span></a></li>
+                <li class="nav-item" data-perm="consumption:view" style="display:none;"><a class="nav-link" th:classappend="${activePage == 'consumption-stat' ? 'active' : ''}" href="/page/consumption-stat" data-tooltip="消费量统计"><i class="bi bi-graph-up-arrow"></i><span>消费量统计</span></a></li>
             </ul>
             <div class="sidebar-divider"></div>
             <div class="nav-section">

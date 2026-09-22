@@ -29,6 +29,9 @@ public final class PermCodes {
     public static final String INSPECTION_EXPORT = "inspection:export";
     public static final String INSPECTION_CONFIG = "inspection:config";
 
+    public static final String CONSUMPTION_VIEW = "consumption:view";
+    public static final String CONSUMPTION_CONFIG = "consumption:config";
+
     public static final String USER_MANAGE = "user:manage";
     public static final String ROLE_MANAGE = "role:manage";
     public static final String AUDIT_VIEW = "audit:view";

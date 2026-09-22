@@ -149,6 +149,8 @@ async function initPage() {
         loadRebalance();
     } else if (path.includes('/page/inspection-report')) {
         initInspectionPage();
+    } else if (path.includes('/page/consumption-stat')) {
+        initConsumptionStatPage();
     } else if (path.includes('/page/users')) {
         loadUsers();
     } else if (path.includes('/page/roles')) {

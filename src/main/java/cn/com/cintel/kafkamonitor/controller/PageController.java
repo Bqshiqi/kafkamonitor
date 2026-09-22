@@ -115,6 +115,13 @@ public class PageController {
         return "pages/inspection-report";
     }
 
+    /** 消费量统计页（需 consumption:view） */
+    @GetMapping("/page/consumption-stat")
+    @RequirePermission(PermCodes.CONSUMPTION_VIEW)
+    public String consumptionStatPage() {
+        return "pages/consumption-stat";
+    }
+
     /** 系统管理：用户管理（需 user:manage） */
     @GetMapping("/page/users")
     @RequirePermission(PermCodes.USER_MANAGE)

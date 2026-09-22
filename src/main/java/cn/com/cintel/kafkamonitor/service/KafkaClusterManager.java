@@ -1713,15 +1713,29 @@ public class KafkaClusterManager {
                 log.debug("批量查询消费者组描述失败: {}", e.getMessage());
             }
 
-            // 2. 查询各组的提交位点（AdminClient 仅提供按组查询接口）
+            // 2. 批量查询各组的提交位点（单次调用，AdminClient 按 coordinator 批量发送，替代逐组 N 次请求）
             Map<String, Map<TopicPartition, OffsetAndMetadata>> groupOffsets = new HashMap<>();
-            for (String groupId : groupIds) {
-                try {
-                    groupOffsets.put(groupId, adminClient.listConsumerGroupOffsets(groupId)
-                            .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS));
-                } catch (Exception e) {
-                    log.debug("查询消费者组 {} offset 失败: {}", groupId, e.getMessage());
+            try {
+                Map<String, ListConsumerGroupOffsetsSpec> offsetSpecs = new LinkedHashMap<>();
+                for (String groupId : groupIds) {
+                    // 不指定 topicPartitions 表示查询该组全部已提交分区（与原逐组行为一致）
+                    offsetSpecs.put(groupId, new ListConsumerGroupOffsetsSpec());
                 }
+                ListConsumerGroupOffsetsResult batchResult = adminClient.listConsumerGroupOffsets(offsetSpecs);
+                for (String groupId : groupIds) {
+                    try {
+                        Map<TopicPartition, OffsetAndMetadata> offsets =
+                                batchResult.partitionsToOffsetAndMetadata(groupId).get(10, TimeUnit.SECONDS);
+                        if (offsets != null) {
+                            groupOffsets.put(groupId, offsets);
+                        }
+                    } catch (Exception e) {
+                        // 单个组失败不影响其他组
+                        log.debug("查询消费者组 {} offset 失败: {}", groupId, e.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("批量查询消费者组 offset 失败: {}", e.getMessage());
             }
 
             // 3. 批量查询所有涉及分区的最新位点
@@ -1928,6 +1942,47 @@ public class KafkaClusterManager {
     }
 
     /**
+     * 批量获取指定 Topic 各分区 log end offset 之和（1 次 describeTopics + 1 次 listOffsets）。
+     * <p>相比 {@link #getTopicEndOffsets(String)} 会遍历全部 Topic，本方法只针对传入的 Topic 拉取，
+     * 适合"只统计白名单 Topic"的场景。
+     *
+     * @return Map&lt;topicName, 所有分区 end offset 之和&gt;
+     */
+    public Map<String, Long> getTopicEndOffsetsForTopics(String clusterName, Collection<String> topicNames) {
+        Map<String, Long> result = new HashMap<>();
+        if (topicNames == null || topicNames.isEmpty()) {
+            return result;
+        }
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        try {
+            Map<String, KafkaFuture<TopicDescription>> futures =
+                    adminClient.describeTopics(topicNames).topicNameValues();
+            Map<TopicPartition, OffsetSpec> specs = new HashMap<>();
+            for (Map.Entry<String, KafkaFuture<TopicDescription>> e : futures.entrySet()) {
+                try {
+                    TopicDescription td = e.getValue().get(10, TimeUnit.SECONDS);
+                    for (TopicPartitionInfo p : td.partitions()) {
+                        specs.put(new TopicPartition(e.getKey(), p.partition()), OffsetSpec.latest());
+                    }
+                } catch (Exception ignored) {
+                    // 该 Topic 不存在或查询失败：跳过，不影响其他 Topic
+                }
+            }
+            if (specs.isEmpty()) {
+                return result;
+            }
+            Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> info =
+                    adminClient.listOffsets(specs).all().get(10, TimeUnit.SECONDS);
+            for (Map.Entry<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> e : info.entrySet()) {
+                result.merge(e.getKey().topic(), e.getValue().offset(), Long::sum);
+            }
+        } catch (Exception e) {
+            log.debug("批量获取指定 Topic end offsets 失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    /**
      * 获取每个消费者组的 committed offset 总和（用于计算消费消息速率）
      * @return Map<groupId, 所有分区 committed offset 之和>
      */
@@ -1936,12 +1991,21 @@ public class KafkaClusterManager {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
         try {
             List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
+            if (groups.isEmpty()) {
+                return result;
+            }
+            // 批量查询提交位点（单次调用，按 coordinator 批量发送，替代逐组 N 次请求）
+            Map<String, ListConsumerGroupOffsetsSpec> offsetSpecs = new LinkedHashMap<>();
+            for (ConsumerGroupInfo g : groups) {
+                offsetSpecs.put(g.getGroupId(), new ListConsumerGroupOffsetsSpec());
+            }
+            ListConsumerGroupOffsetsResult batchResult = adminClient.listConsumerGroupOffsets(offsetSpecs);
             for (ConsumerGroupInfo g : groups) {
                 String groupId = g.getGroupId();
                 try {
                     Map<TopicPartition, OffsetAndMetadata> offsets =
-                            adminClient.listConsumerGroupOffsets(groupId)
-                                    .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
+                            batchResult.partitionsToOffsetAndMetadata(groupId).get(10, TimeUnit.SECONDS);
+                    if (offsets == null) continue;
                     long total = offsets.values().stream()
                             .mapToLong(OffsetAndMetadata::offset).sum();
                     result.put(groupId, total);

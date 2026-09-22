@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='消费量统计', activePage='consumption-stat', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-graph-up-arrow me-2"></i>消费量统计</h2>
+        <div class="section-actions d-flex align-items-center gap-2">
+            <span class="text-muted" id="csClusterLabel"></span>
+            <button class="btn btn-outline-secondary" onclick="openConsumptionConfig()">
+                <i class="bi bi-sliders me-1"></i>统计配置
+            </button>
+        </div>
+    </div>
+
+    <!-- 未配置统计范围 -->
+    <div class="card" id="csUnconfigured" style="display:none;">
+        <div class="empty-state">
+            <i class="bi bi-sliders"></i>
+            <h5>尚未配置统计范围</h5>
+            <p>当前集群默认不统计任何 Topic。请先点击「统计配置」勾选需要统计的 Topic，从下一次采集开始生效</p>
+            <button class="btn btn-primary mt-3" onclick="openConsumptionConfig()">
+                <i class="bi bi-sliders me-1"></i>去配置
+            </button>
+        </div>
+    </div>
+
+    <div id="csContent" style="display:none;">
+        <!-- 筛选区 -->
+        <div class="card mb-3">
+            <div class="card-body">
+                <div class="row g-3 align-items-end">
+                    <div class="col-auto">
+                        <label class="form-label mb-1" style="font-size:12px;">统计类型</label>
+                        <div class="btn-group" role="group">
+                            <input type="radio" class="btn-check" name="csType" id="csTypeConsume" checked onchange="switchCsType('CONSUME')">
+                            <label class="btn btn-sm btn-outline-primary" for="csTypeConsume">消费量</label>
+                            <input type="radio" class="btn-check" name="csType" id="csTypeProduce" onchange="switchCsType('PRODUCE')">
+                            <label class="btn btn-sm btn-outline-primary" for="csTypeProduce">生产量</label>
+                        </div>
+                    </div>
+                    <div class="col-auto">
+                        <label class="form-label mb-1" style="font-size:12px;">粒度</label>
+                        <div class="btn-group" role="group">
+                            <input type="radio" class="btn-check" name="csGran" id="csGranHour" checked onchange="switchCsGranularity('HOUR')">
+                            <label class="btn btn-sm btn-outline-secondary" for="csGranHour">小时</label>
+                            <input type="radio" class="btn-check" name="csGran" id="csGranDay" onchange="switchCsGranularity('DAY')">
+                            <label class="btn btn-sm btn-outline-secondary" for="csGranDay">天</label>
+                        </div>
+                    </div>
+                    <div class="col-auto">
+                        <label class="form-label mb-1" style="font-size:12px;">时间范围</label>
+                        <select class="form-select form-select-sm" id="csRange" style="width:150px;" onchange="queryConsumptionStat()"></select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label mb-1" style="font-size:12px;">Topic</label>
+                        <select class="form-select form-select-sm" id="csTopic" onchange="onCsTopicChange()"></select>
+                    </div>
+                    <div class="col-md-3" id="csGroupWrap">
+                        <label class="form-label mb-1" style="font-size:12px;">消费者组（不选=全部）</label>
+                        <select multiple class="form-select form-select-sm" id="csGroups" size="2" onchange="queryConsumptionStat()"></select>
+                    </div>
+                    <div class="col-auto">
+                        <button class="btn btn-sm btn-primary" onclick="queryConsumptionStat()">
+                            <i class="bi bi-search me-1"></i>查询
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 汇总 -->
+        <div class="stats-grid mb-3">
+            <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-bar-chart-line"></i></div><div class="stat-info"><h6>区间合计（条）</h6><h3 id="csTotal">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon info"><i class="bi bi-people"></i></div><div class="stat-info"><h6 id="csSeriesLabel">消费者组数</h6><h3 id="csSeriesCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon success"><i class="bi bi-clock-history"></i></div><div class="stat-info"><h6>时间桶</h6><h3 id="csBucketCount">-</h3></div></div>
+            <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-arrow-up-right"></i></div><div class="stat-info"><h6>峰值时段</h6><h3 id="csPeak" style="font-size:15px;">-</h3></div></div>
+        </div>
+
+        <div class="row g-4">
+            <div class="col-lg-7">
+                <div class="card chart-card"><div class="card-body">
+                    <h6 class="card-title"><i class="bi bi-table me-1"></i>统计明细</h6>
+                    <div class="table-container" style="max-height:460px;overflow:auto;">
+                        <table class="table" id="csTable">
+                            <thead id="csTableHead"></thead>
+                            <tbody id="csTableBody"><tr><td class="text-muted">暂无数据</td></tr></tbody>
+                            <tfoot id="csTableFoot"></tfoot>
+                        </table>
+                    </div>
+                </div></div>
+            </div>
+            <div class="col-lg-5">
+                <div class="card chart-card"><div class="card-body">
+                    <h6 class="card-title"><i class="bi bi-graph-up me-1"></i>趋势</h6>
+                    <div style="height:400px"><canvas id="csChart"></canvas></div>
+                </div></div>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-body">
+                <h6 class="card-title"><i class="bi bi-info-circle me-1"></i>口径说明</h6>
+                <ul class="mb-0 text-muted" style="font-size:12px;">
+                    <li>数据由消费者组 <b>committed offset 增量</b> 推算，代表位点前进量，<b>不等于业务处理次数</b>（重复消费不增加计数）。</li>
+                    <li>采集周期为 5 分钟，时间边界存在 ≤5 分钟归属误差；「-」表示该时段无采集数据（非 0）。</li>
+                    <li>生产量为 Topic 的 log end offset 增量，<b>无法归因到具体生产者</b>；「活跃生产者数」仅为辅助参考。</li>
+                    <li>小时与天均保留 7 天，天粒度由小时数据实时汇总。</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- 统计配置弹窗 -->
+    <div class="modal fade" id="csConfigModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-sliders me-2"></i>统计范围配置</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="radio" name="csMode" id="csModeSpecified" value="SPECIFIED" checked onchange="toggleCsConfigMode()">
+                            <label class="form-check-label" for="csModeSpecified">指定 Topic</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="radio" name="csMode" id="csModeAll" value="ALL" onchange="toggleCsConfigMode()">
+                            <label class="form-check-label" for="csModeAll">全部 Topic</label>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-info py-2" style="font-size:12px;">
+                        <i class="bi bi-info-circle me-1"></i>变更从<b>下一次采集</b>开始生效，历史数据不补（Kafka 无法回溯）。
+                        「全部 Topic」会显著增加采集与存储开销，请谨慎选择。
+                    </div>
+
+                    <div id="csTopicPicker">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                            <input type="text" class="form-control form-control-sm" id="csTopicSearch"
+                                   placeholder="搜索 Topic" style="max-width:240px;" oninput="renderCsTopicPicker()">
+                            <button class="btn btn-sm btn-outline-secondary" onclick="csSelectAllTopics(true)">全选</button>
+                            <button class="btn btn-sm btn-outline-secondary" onclick="csSelectAllTopics(false)">全不选</button>
+                            <span class="text-muted ms-auto" style="font-size:12px;" id="csPickedCount"></span>
+                        </div>
+                        <div class="border rounded p-2" style="max-height:320px;overflow:auto;" id="csTopicList">
+                            <span class="text-muted">加载中...</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-primary" id="csConfigSaveBtn" onclick="saveConsumptionConfig()">
+                        <i class="bi bi-check-lg me-1"></i>保存
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+      let csChart = null;
+      let csStatTopics = [];
+      let csCandidates = [];
+      let csState = { type: 'CONSUME', granularity: 'HOUR', range: 24, topic: '' };
+      let csLastBuckets = [];
+
+      // ==================== 初始化 ====================
+
+      async function initConsumptionStatPage() {
+        const label = document.getElementById('csClusterLabel');
+        if (label) label.textContent = '当前集群：' + (currentCluster || '-');
+        renderCsRangeOptions();
+        const cfg = await loadConsumptionConfig();
+        if (!cfg) return;
+        const configured = (cfg.mode === 'ALL') || (cfg.topics && cfg.topics.length > 0);
+        if (!configured) {
+          showCsUnconfigured();
+          return;
+        }
+        await refreshConsumptionTopics();
+        if (!csStatTopics.length) {
+          showCsUnconfigured('已配置统计范围，但当前集群暂无可用的 Topic');
+          return;
+        }
+        showCsContent(true);
+        const sel = document.getElementById('csTopic');
+        if (sel) {
+          sel.value = csStatTopics[0];
+          csState.topic = csStatTopics[0];
+        }
+        await queryConsumptionStat();
+      }
+
+      function showCsUnconfigured(msg) {
+        showCsContent(false);
+        const box = document.getElementById('csUnconfigured');
+        if (!box) return;
+        if (msg) {
+          const p = box.querySelector('p');
+          if (p) p.textContent = msg;
+        }
+        box.style.display = 'block';
+      }
+
+      function showCsContent(on) {
+        const box = document.getElementById('csContent');
+        const empty = document.getElementById('csUnconfigured');
+        if (box) box.style.display = on ? 'block' : 'none';
+        if (empty && on) empty.style.display = 'none';
+      }
+
+      async function refreshConsumptionTopics() {
+        try {
+          const res = await fetchWithTimeout('/api/consumption/topics?cluster=' + encodeURIComponent(currentCluster), {}, 20000);
+          const data = await res.json();
+          if (!data.success || !data.data) return;
+          csCandidates = data.data.candidates || [];
+          csStatTopics = data.data.statTopics || [];
+          const sel = document.getElementById('csTopic');
+          if (sel) {
+            sel.innerHTML = csStatTopics.length
+              ? csStatTopics.map(function (t) { return '<option value="' + escapeHtml(t) + '">' + escapeHtml(t) + '</option>'; }).join('')
+              : '<option value="">（无可统计 Topic）</option>';
+          }
+        } catch (e) {
+          showToast('加载 Topic 列表失败：' + e.message, 'error');
+        }
+      }
+
+      // ==================== 筛选交互 ====================
+
+      function switchCsType(type) {
+        csState.type = type;
+        const wrap = document.getElementById('csGroupWrap');
+        if (wrap) wrap.style.display = (type === 'CONSUME') ? '' : 'none';
+        const lbl = document.getElementById('csSeriesLabel');
+        if (lbl) lbl.textContent = (type === 'CONSUME') ? '消费者组数' : '序列数';
+        queryConsumptionStat();
+      }
+
+      function switchCsGranularity(gran) {
+        csState.granularity = gran;
+        csState.range = (gran === 'DAY') ? 7 : 24;
+        renderCsRangeOptions();
+        queryConsumptionStat();
+      }
+
+      function renderCsRangeOptions() {
+        const sel = document.getElementById('csRange');
+        if (!sel) return;
+        const isDay = csState.granularity === 'DAY';
+        const opts = isDay
+          ? [{ v: 3, t: '最近 3 天' }, { v: 7, t: '最近 7 天' }]
+          : [{ v: 24, t: '最近 24 小时' }, { v: 48, t: '最近 48 小时' }, { v: 168, t: '最近 7 天' }];
+        sel.innerHTML = opts.map(function (o) {
+          return '<option value="' + o.v + '"' + (o.v === csState.range ? ' selected' : '') + '>' + o.t + '</option>';
+        }).join('');
+        if (!opts.some(function (o) { return o.v === csState.range; })) {
+          csState.range = opts[0].v;
+          sel.value = String(opts[0].v);
+        }
+      }
+
+      function onCsTopicChange() {
+        const sel = document.getElementById('csTopic');
+        csState.topic = sel ? sel.value : '';
+        queryConsumptionStat();
+      }
+
+      function csSelectedGroups() {
+        const sel = document.getElementById('csGroups');
+        if (!sel) return [];
+        return Array.from(sel.selectedOptions || []).map(function (o) { return o.value; });
+      }
+
+      // ==================== 查询与渲染 ====================
+
+      async function queryConsumptionStat() {
+        if (!csState.topic) return;
+        let url = '/api/consumption/stat?cluster=' + encodeURIComponent(currentCluster)
+          + '&topic=' + encodeURIComponent(csState.topic)
+          + '&type=' + encodeURIComponent(csState.type)
+          + '&granularity=' + encodeURIComponent(csState.granularity)
+          + '&range=' + csState.range;
+        csSelectedGroups().forEach(function (g) { url += '&group=' + encodeURIComponent(g); });
+        try {
+          const res = await fetchWithTimeout(url, {}, 30000);
+          const data = await res.json();
+          if (!data.success || !data.data) {
+            showToast('查询失败：' + (data.error || ''), 'error');
+            return;
+          }
+          renderConsumptionResult(data.data);
+        } catch (e) {
+          showToast('查询失败：' + e.message, 'error');
+        }
+      }
+
+      function renderConsumptionResult(r) {
+        csLastBuckets = r.buckets || [];
+        const series = r.series || [];
+
+        document.getElementById('csTotal').textContent = formatNumber(r.grandTotal || 0);
+        document.getElementById('csSeriesCount').textContent = (csState.type === 'CONSUME') ? series.length : '-';
+        document.getElementById('csBucketCount').textContent = csLastBuckets.length;
+
+        // 峰值时段
+        let peakIdx = -1;
+        let peakVal = -1;
+        (r.totals || []).forEach(function (v, i) {
+          if (v !== null && v !== undefined && v > peakVal) { peakVal = v; peakIdx = i; }
+        });
+        const peakEl = document.getElementById('csPeak');
+        if (peakEl) {
+          peakEl.textContent = (peakIdx >= 0 && peakVal > 0)
+            ? (formatNumber(peakVal) + ' @ ' + csLastBuckets[peakIdx])
+            : '无数据';
+        }
+
+        renderCsGroupOptions(r.groups || []);
+        renderCsTable(r);
+        renderCsChart(r);
+      }
+
+      function renderCsGroupOptions(groups) {
+        const sel = document.getElementById('csGroups');
+        if (!sel) return;
+        const selected = new Set(csSelectedGroups());
+        sel.innerHTML = groups.length
+          ? groups.map(function (g) {
+              return '<option value="' + escapeHtml(g) + '"' + (selected.has(g) ? ' selected' : '') + '>' + escapeHtml(g) + '</option>';
+            }).join('')
+          : '<option value="" disabled>无数据</option>';
+      }
+
+      function renderCsTable(r) {
+        const head = document.getElementById('csTableHead');
+        const body = document.getElementById('csTableBody');
+        const foot = document.getElementById('csTableFoot');
+        if (!head || !body || !foot) return;
+
+        const buckets = r.buckets || [];
+        const series = r.series || [];
+        const firstCol = (csState.type === 'CONSUME') ? '消费者组' : '序列';
+
+        if (!series.length || !buckets.length) {
+          head.innerHTML = '';
+          foot.innerHTML = '';
+          body.innerHTML = '<tr><td class="text-muted">暂无数据（可能尚未开始采集，或该时段无记录）</td></tr>';
+          return;
+        }
+
+        head.innerHTML = '<tr><th style="white-space:nowrap;">' + firstCol + '</th>'
+          + buckets.map(function (b) { return '<th style="white-space:nowrap;text-align:right;">' + escapeHtml(b) + '</th>'; }).join('')
+          + '<th style="white-space:nowrap;text-align:right;">合计</th></tr>';
+
+        body.innerHTML = series.map(function (s) {
+          const tds = (s.values || []).map(function (v) {
+            return '<td style="text-align:right;">' + (v === null || v === undefined ? '<span class="text-muted">-</span>' : formatNumber(v)) + '</td>';
+          }).join('');
+          return '<tr><td style="white-space:nowrap;"><span class="topic-name">' + escapeHtml(s.name) + '</span></td>'
+            + tds + '<td style="text-align:right;font-weight:600;">' + formatNumber(s.total || 0) + '</td></tr>';
+        }).join('');
+
+        foot.innerHTML = '<tr><th style="white-space:nowrap;">合计</th>'
+          + (r.totals || []).map(function (v) {
+              return '<th style="text-align:right;">' + formatNumber(v || 0) + '</th>';
+            }).join('')
+          + '<th style="text-align:right;">' + formatNumber(r.grandTotal || 0) + '</th></tr>';
+      }
+
+      function renderCsChart(r) {
+        const canvas = document.getElementById('csChart');
+        if (!canvas) return;
+        if (csChart) { csChart.destroy(); csChart = null; }
+        const series = r.series || [];
+        if (!series.length) return;
+
+        const palette = ['#667eea', '#10b981', '#f59e0b', '#ef4444', '#3b82f6', '#8b5cf6', '#14b8a6', '#f97316'];
+        const datasets = series.slice(0, 12).map(function (s, i) {
+          const color = palette[i % palette.length];
+          return {
+            label: s.name,
+            data: s.values,
+            borderColor: color,
+            backgroundColor: color,
+            borderWidth: 2,
+            tension: 0.25,
+            spanGaps: false,
+            pointRadius: 2
+          };
+        });
+        csChart = new Chart(canvas.getContext('2d'), {
+          type: 'line',
+          data: { labels: r.buckets || [], datasets: datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+          }
+        });
+      }
+
+      // ==================== 统计配置 ====================
+
+      async function loadConsumptionConfig() {
+        try {
+          const res = await fetchWithTimeout('/api/consumption/config?cluster=' + encodeURIComponent(currentCluster), {}, 20000);
+          const data = await res.json();
+          if (!data.success) {
+            showToast('加载统计配置失败：' + (data.error || ''), 'error');
+            return null;
+          }
+          return data.data;
+        } catch (e) {
+          showToast('加载统计配置失败：' + e.message, 'error');
+          return null;
+        }
+      }
+
+      async function openConsumptionConfig() {
+        if (!csCandidates.length) {
+          await refreshConsumptionTopics();
+        }
+        const cfg = await loadConsumptionConfig();
+        if (!cfg) return;
+        const isAll = cfg.mode === 'ALL';
+        document.getElementById('csModeAll').checked = isAll;
+        document.getElementById('csModeSpecified').checked = !isAll;
+        csConfigSelected = new Set(cfg.topics || []);
+        renderCsTopicPicker();
+        toggleCsConfigMode();
+        const modalEl = document.getElementById('csConfigModal');
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+
+      let csConfigSelected = new Set();
+
+      function toggleCsConfigMode() {
+        const isAll = document.getElementById('csModeAll').checked;
+        const picker = document.getElementById('csTopicPicker');
+        if (picker) picker.style.display = isAll ? 'none' : '';
+        updateCsPickedCount();
+      }
+
+      function renderCsTopicPicker() {
+        const box = document.getElementById('csTopicList');
+        if (!box) return;
+        const kw = (document.getElementById('csTopicSearch') || {}).value || '';
+        const list = csCandidates.filter(function (t) {
+          return !kw || t.toLowerCase().indexOf(kw.toLowerCase()) >= 0;
+        });
+        if (!list.length) {
+          box.innerHTML = '<span class="text-muted">' + (csCandidates.length ? '无匹配 Topic' : '暂无可选 Topic（请先刷新集群 Topic 列表）') + '</span>';
+          updateCsPickedCount();
+          return;
+        }
+        box.innerHTML = list.map(function (t) {
+          const checked = csConfigSelected.has(t) ? ' checked' : '';
+          const id = 'csTopicChk_' + Math.abs(hashCode(t));
+          return '<div class="form-check">'
+            + '<input class="form-check-input" type="checkbox" id="' + id + '"' + checked
+            + ' onchange="toggleCsTopic(this, \'' + escapeHtml(t).replace(/'/g, "\\'") + '\')">'
+            + '<label class="form-check-label" for="' + id + '" style="font-size:13px;">' + escapeHtml(t) + '</label>'
+            + '</div>';
+        }).join('');
+        updateCsPickedCount();
+      }
+
+      function toggleCsTopic(el, name) {
+        if (el.checked) csConfigSelected.add(name); else csConfigSelected.delete(name);
+        updateCsPickedCount();
+      }
+
+      function csSelectAllTopics(on) {
+        const kw = (document.getElementById('csTopicSearch') || {}).value || '';
+        csCandidates.filter(function (t) {
+          return !kw || t.toLowerCase().indexOf(kw.toLowerCase()) >= 0;
+        }).forEach(function (t) {
+          if (on) csConfigSelected.add(t); else csConfigSelected.delete(t);
+        });
+        renderCsTopicPicker();
+      }
+
+      function updateCsPickedCount() {
+        const el = document.getElementById('csPickedCount');
+        if (el) el.textContent = '已选 ' + csConfigSelected.size + ' 个 Topic';
+      }
+
+      function hashCode(s) {
+        let h = 0;
+        for (let i = 0; i < s.length; i++) { h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
+        return h;
+      }
+
+      async function saveConsumptionConfig() {
+        const isAll = document.getElementById('csModeAll').checked;
+        const body = {
+          clusterName: currentCluster,
+          mode: isAll ? 'ALL' : 'SPECIFIED',
+          topics: isAll ? [] : Array.from(csConfigSelected)
+        };
+        if (!isAll && !body.topics.length) {
+          showToast('请至少选择一个 Topic，或选择「全部 Topic」', 'error');
+          return;
+        }
+        const btn = document.getElementById('csConfigSaveBtn');
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中...';
+        }
+        try {
+          const res = await fetchWithTimeout('/api/consumption/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          }, 30000);
+          const data = await res.json();
+          if (!data.success) {
+            showToast('保存失败：' + (data.error || ''), 'error');
+            return;
+          }
+          showToast('统计范围已保存，从下一次采集开始生效', 'success');
+          const modalEl = document.getElementById('csConfigModal');
+          const m = bootstrap.Modal.getInstance(modalEl);
+          if (m) m.hide();
+          await initConsumptionStatPage();
+        } catch (e) {
+          showToast('保存失败：' + e.message, 'error');
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>保存';
+          }
+        }
+      }
+    </script>
+</th:block>
+</html>

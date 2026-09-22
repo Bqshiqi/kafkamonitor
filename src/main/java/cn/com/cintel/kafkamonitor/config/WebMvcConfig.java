@@ -27,7 +27,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
         // 2) 权限校验：仅覆盖数据接口与系统管理页面（避免影响静态资源与 WebSocket）
         registry.addInterceptor(permissionInterceptor)
-                .addPathPatterns("/api/**", "/page/users", "/page/roles", "/page/audit", "/page/inspection-report")
+                .addPathPatterns("/api/**", "/page/users", "/page/roles", "/page/audit",
+                        "/page/inspection-report", "/page/consumption-stat")
                 .excludePathPatterns("/api/auth/**")
                 .order(2);
     }
