@@ -93,13 +93,28 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 行内展开详情：Task 列表 + 错误 trace + 完整配置
 - 创建 / 删除 / 暂停 / 恢复 / 重启 Connector 与 Task
 
+### 巡检报告
+- 一键巡检 / 定时巡检（默认关闭），生成带评分、结论、建议的「体检报告」
+- 4 维度 23 项巡检（集群 / Broker / Topic / 消费者组），加权评分 + 严重项封顶；单项失败标记「采集失败」不阻断整体
+- 报告详情：评分环形图 + 维度得分卡片 + 风险项与建议列表 + 指标明细表
+- 报告落库保留 30 天，历史列表 + 按天汇总，导出 PDF（OpenPDF 含中文）
+- 巡检项阈值 / 开关页面可配；定时 cron 页面直接编辑（含格式校验）
+- 权限：`inspection:view` / `:run` / `:export` / `:config`
+
+### 消费 / 生产量统计
+- 按小时 / 天统计「集群 × Topic × 消费者组」消费量 与「集群 × Topic」生产量（基于位点增量推算）
+- 统计范围白名单（按集群配置 Topic，默认不统计），支持「全部 Topic」快捷模式；页面弹窗配置
+- 消费量页签（行=组 / 列=时间点 汇总表 + 趋势图）、生产量页签（单 Topic 趋势 + 活跃生产者数量）
+- 独立 5 分钟采集任务累加落库（仅小时表，天由小时 SUM），保留 7 天自动清理
+- 权限：`consumption:view` / `:config`
+
 ### 用户认证
 - 登录/注销（BCrypt 加密），Session JDBC 存储
 
 ### 界面交互
 - **侧边栏可折叠**：折叠后仅显示图标，鼠标悬停显示名称
 - 多集群下拉切换
-- **多页面架构**：Thymeleaf 布局 + 片段，10 个独立页面
+- **多页面架构**：Thymeleaf 布局 + 片段，19 个独立页面
 
 ## 技术架构
 
@@ -118,7 +133,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ```
 fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
     ├── fragments/sidebar.html (Thymeleaf 片段, activePage 高亮)
-    └── pages/*.html (10个页面, th:replace 注入内容)
+    └── pages/*.html (19个页面, th:replace 注入内容)
 ```
 
 ## API 设计
@@ -144,6 +159,10 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 - `/api/connect/{connectName}/connectors` — Kafka Connect 连接器管理（CRUD + pause/resume/restart）
 - `/api/kafka/{clusterName}/connect-clusters` — Connect 实例管理（一个集群多个实例）
 - `/api/auth/login` / `user` / `logout` — 认证
+- `/api/inspection/run` / `reports` / `reports/{id}` / `reports/{id}/export` / `config` / `schedule` — 巡检报告（手动/历史/PDF/配置/定时）
+- `/api/consumption/stat` / `config` / `topics` — 消费/生产量统计（查询/范围配置/候选Topic）
+
+> 全部接口返回统一格式 `{ success, data, error }`；写接口由 `@RequirePermission` 强制鉴权。
 
 ## 数据库表
 
@@ -155,6 +174,13 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 | `broker_node` | 节点缓存 |
 | `topic_record` | Topic 缓存 |
 | `metrics_snapshot` | 指标快照（时序数据） |
+| `inspection_report` / `inspection_item` | 巡检报告与项明细（V16） |
+| `inspection_item_config` / `inspection_setting` | 巡检项配置与设置（V17） |
+| `consumer_stat_topic` | 消费/生产统计范围白名单（V19） |
+| `consumer_offset_baseline` / `consumer_hourly_stat` | 消费位点基线 / 消费量小时统计（V19） |
+| `topic_offset_baseline` / `produce_hourly_stat` | 生产位点基线 / 生产量小时统计（V19） |
+
+> ⚠️ Flyway 当前未自动生效，新表与种子数据需手动执行 `database_init.sql` 创建。
 
 ## 核心设计亮点
 

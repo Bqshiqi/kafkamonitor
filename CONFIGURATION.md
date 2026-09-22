@@ -106,6 +106,17 @@ spring.flyway.enabled=true
 spring.flyway.baseline-on-migrate=true
 spring.flyway.locations=classpath:db/migration
 
+# ⚠️ 当前项目 Flyway 并未实际生效（缺少 spring-boot-flyway 依赖），以上自动建表不会执行；
+# 新表与种子数据请改用项目根目录的 database_init.sql 手动执行。
+
+# 巡检报告：保留天数 / 定时巡检（默认关闭）
+inspection.retention-days=30
+inspection.schedule.enabled=false
+inspection.schedule.cron=0 0 8 * * ?
+
+# 消费/生产量统计：保留天数
+consumption.retention-days=7
+
 # Session JDBC
 spring.session.store-type=jdbc
 server.servlet.session.timeout=30m

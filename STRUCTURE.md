@@ -25,6 +25,8 @@ kafkamonitor/
 │   │   │   │   ├── KafkaController.java              # Kafka REST API
 │   │   │   │   ├── KafkaConnectController.java       # Kafka Connect REST API
 │   │   │   │   ├── ExportController.java             # 数据导出(CSV/JSON)
+│   │   │   │   ├── InspectionController.java         # 巡检报告接口
+│   │   │   │   ├── ConsumptionStatController.java    # 消费/生产量统计接口
 │   │   │   │   └── PageController.java               # 页面路由
 │   │   │   │
 │   │   │   ├── dto/                                   # 数据传输对象
@@ -34,7 +36,14 @@ kafkamonitor/
 │   │   │   │   ├── TopicInfo.java                    # Topic DTO
 │   │   │   │   ├── ConnectorInfo.java                # Kafka Connect 连接器DTO
 │   │   │   │   ├── ConnectorPluginInfo.java          # Connect 插件DTO
-│   │   │   │   └── TaskInfo.java                     # Connect 任务DTO
+│   │   │   │   ├── TaskInfo.java                     # Connect 任务DTO
+│   │   │   │   ├── InspectionReportResult.java      # 巡检报告结果 DTO
+│   │   │   │   ├── InspectionReportSummary.java      # 巡检报告摘要 DTO
+│   │   │   │   ├── InspectionItemConfigView.java     # 巡检项配置 DTO
+│   │   │   │   ├── InspectionScheduleConfig.java      # 定时巡检配置 DTO
+│   │   │   │   ├── ConsumptionStatConfigView.java    # 消费统计范围配置 DTO
+│   │   │   │   ├── ConsumptionStatResult.java        # 消费/生产统计结果 DTO
+│   │   │   │   └── ConsumptionStatSeries.java        # 统计序列（单组/单Topic）DTO
 │   │   │   │
 │   │   │   ├── entity/                                # JPA实体
 │   │   │   │   ├── BrokerNode.java                   # 节点实体
@@ -47,7 +56,16 @@ kafkamonitor/
 │   │   │   │   ├── Permission.java                   # 权限实体
 │   │   │   │   ├── RolePermission.java               # 角色-权限关联
 │   │   │   │   ├── UserRole.java                     # 用户-角色关联
-│   │   │   │   └── AuditLog.java                     # 审计日志实体
+│   │   │   │   ├── AuditLog.java                     # 审计日志实体
+│   │   │   │   ├── InspectionReport.java             # 巡检报告实体
+│   │   │   │   ├── InspectionItem.java               # 巡检报告项明细实体
+│   │   │   │   ├── InspectionItemConfig.java         # 巡检项配置实体
+│   │   │   │   ├── InspectionSetting.java            # 巡检设置实体
+│   │   │   │   ├── ConsumerStatTopic.java            # 统计范围白名单实体
+│   │   │   │   ├── ConsumerOffsetBaseline.java       # 消费位点基线实体
+│   │   │   │   ├── ConsumerHourlyStat.java           # 消费量小时统计实体
+│   │   │   │   ├── TopicOffsetBaseline.java          # 生产位点基线实体
+│   │   │   │   └── ProduceHourlyStat.java            # 生产量小时统计实体
 │   │   │   │
 │   │   │   ├── repository/                            # JPA仓库
 │   │   │   │   ├── BrokerNodeRepository.java
@@ -60,7 +78,16 @@ kafkamonitor/
 │   │   │   │   ├── PermissionRepository.java         # 权限
 │   │   │   │   ├── RolePermissionRepository.java     # 角色-权限
 │   │   │   │   ├── UserRoleRepository.java           # 用户-角色
-│   │   │   │   └── AuditLogRepository.java           # 审计日志
+│   │   │   │   ├── AuditLogRepository.java           # 审计日志
+│   │   │   │   ├── InspectionReportRepository.java    # 巡检报告
+│   │   │   │   ├── InspectionItemRepository.java      # 巡检项明细
+│   │   │   │   ├── InspectionItemConfigRepository.java # 巡检项配置
+│   │   │   │   ├── InspectionSettingRepository.java   # 巡检设置
+│   │   │   │   ├── ConsumerStatTopicRepository.java   # 统计白名单
+│   │   │   │   ├── ConsumerOffsetBaselineRepository.java # 消费位点基线
+│   │   │   │   ├── ConsumerHourlyStatRepository.java  # 消费量小时统计
+│   │   │   │   ├── TopicOffsetBaselineRepository.java # 生产位点基线
+│   │   │   │   └── ProduceHourlyStatRepository.java   # 生产量小时统计
 │   │   │   │
 │   │   │   ├── service/                               # 服务层
 │   │   │   │   ├── KafkaAdminService.java            # AdminClient管理+超时
@@ -70,7 +97,13 @@ kafkamonitor/
 │   │   │   │   ├── ConnectClusterService.java        # Connect 实例管理（一对多）
 │   │   │   │   ├── KafkaMessageService.java          # 消息收发
 │   │   │   │   ├── MetricsCollectorService.java      # 定时指标采集
-│   │   │   │   └── MonitorWebSocketService.java      # 监控数据实时推送(15s)
+│   │   │   │   ├── MonitorWebSocketService.java      # 监控数据实时推送(15s)
+│   │   │   │   ├── InspectionService.java            # 巡检核心（4维度23项+加权评分+严重项封顶）
+│   │   │   │   ├── InspectionConfigService.java      # 巡检项阈值/开关配置
+│   │   │   │   ├── InspectionScheduleService.java    # 定时巡检+30天清理
+│   │   │   │   ├── InspectionPdfService.java         # OpenPDF 报告生成（含中文）
+│   │   │   │   ├── ConsumptionStatService.java       # 消费/生产统计配置+查询聚合
+│   │   │   │   └── ConsumptionStatCollectorService.java # 5分钟采集+7天清理
 │   │   │   │
 │   │   │   └── security/                              # 权限与审计（RBAC）
 │   │   │       ├── PermCodes.java                    # 权限编码常量
@@ -97,7 +130,12 @@ kafkamonitor/
 │   │       │   ├── V12__Create_alert_event_table.sql
 │   │       │   ├── V13__Add_alert_event_read_flag.sql
 │   │       │   ├── V14__create_rbac_tables.sql        # RBAC 角色/权限 + 用户安全字段
-│   │       │   └── V15__create_audit_log_table.sql    # 操作审计日志
+│   │       │   ├── V15__create_audit_log_table.sql    # 操作审计日志
+│   │       │   ├── V16__create_inspection_report_tables.sql # 巡检报告/项明细
+│   │       │   ├── V17__create_inspection_config_tables.sql  # 巡检项配置/设置
+│   │       │   ├── V18__add_inspection_permissions.sql      # 巡检权限种子
+│   │       │   ├── V19__create_consumption_stat_tables.sql   # 消费/生产统计5表
+│   │       │   └── V20__add_consumption_permissions.sql      # 消费量统计权限种子
 │   │       ├── templates/
 │   │       │   ├── fragments/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
@@ -119,7 +157,9 @@ kafkamonitor/
 │   │       │   │   ├── connect.html                  # Connect监控
 │   │       │   │   ├── users.html                    # 用户管理（系统管理）
 │   │       │   │   ├── roles.html                    # 角色权限（系统管理）
-│   │       │   │   └── audit.html                    # 审计日志（系统管理）
+│   │       │   │   ├── audit.html                    # 审计日志（系统管理）
+│   │       │   │   ├── inspection-report.html        # 巡检报告（评分/明细/历史/PDF/配置）
+│   │       │   │   └── consumption-stat.html         # 消费/生产量统计（页签/表格/趋势图/配置）
 │   │       │   ├── index.html                        # 精简重定向页
 │   │       │   └── login.html                        # 登录页
 │   │       ├── static/                               # 静态资源（全部本地引入，无外网依赖）
@@ -163,6 +203,8 @@ kafkamonitor/
 | `MetricsSnapshotRepository` | 指标时序数据查询、去重、过期清理 |
 | `PermissionService` / `PermissionInterceptor` | RBAC 权限解析（用户→角色→权限）与写接口强制鉴权（未标注的写请求默认拒绝） |
 | `AuditService` / `AuditAspect` | 审计日志写入（含 IP/UA/脱敏）、过期清理与 `@Audit` 切面 |
+| `InspectionService` 等 | 巡检核心（4 维度 23 项 + 加权评分 + 严重项封顶）、配置、定时、PDF 生成 |
+| `ConsumptionStatService` / `ConsumptionStatCollectorService` | 消费/生产统计配置与查询聚合、5 分钟采集与 7 天清理 |
 
 ### 前端
 
@@ -170,7 +212,7 @@ kafkamonitor/
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
-| `pages/*.html` | 17 个功能页面（监控侧边栏 12 个 + 系统管理 3 个 + 门户与集群配置页），通过 `th:replace` 注入到布局模板 |
+| `pages/*.html` | 19 个功能页面（监控侧边栏 14 个 + 系统管理 3 个 + 门户与集群配置页），通过 `th:replace` 注入到布局模板 |
 | `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
 | `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
@@ -187,6 +229,19 @@ kafkamonitor/
 | V7 | `kafka_cluster.connect_url` | 新增 Kafka Connect REST 地址字段 |
 | V8 | `connect_cluster` | Connect 实例表（一个集群可关联多个 Connect） |
 | V9 | `connect_cluster` | 调整唯一约束为 `(cluster_name, connect_name)` 组合唯一，跨集群允许重名 |
+| V10 | `alert_rule` | 告警规则 |
+| V11 | `alert_notification_config` | 告警通知渠道配置 |
+| V12 | `alert_event` | 告警事件 |
+| V13 | `alert_event.read_flag` | 告警事件已读标记 |
+| V14 | `sys_role` / `sys_permission` / `sys_role_permission` / `sys_user_role` | RBAC 角色权限 + 用户安全字段 |
+| V15 | `audit_log` | 操作审计日志 |
+| V16 | `inspection_report` / `inspection_item` | 巡检报告与项明细 |
+| V17 | `inspection_item_config` / `inspection_setting` | 巡检项配置与设置 |
+| V18 | 权限种子 | `inspection:view` / `inspection:run` / `inspection:export` / `inspection:config` |
+| V19 | 消费/生产统计 5 表 | `consumer_stat_topic` / `consumer_offset_baseline` / `consumer_hourly_stat` / `topic_offset_baseline` / `produce_hourly_stat` |
+| V20 | 权限种子 | `consumption:view` / `consumption:config` |
+
+> ⚠️ **Flyway 当前未自动生效**：项目缺少 `spring-boot-flyway` 依赖，启动无 Flyway 日志、`flyway_schema_history` 表也不存在。新表与种子数据需手动执行项目根目录的 `database_init.sql` 创建。
 
 ## 页面架构
 

@@ -32,6 +32,22 @@
 ### 安全与审计
 12. **用户 / 角色 / 审计** — RBAC 多角色权限（内置 `ADMIN`/`OPERATOR`/`VIEWER` + 自定义角色与细粒度权限点，服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝）；操作审计日志（登录事件与关键写操作，支持条件过滤与 CSV 导出，默认保留 180 天）；登录失败锁定（5 次 / 15 分钟）、修改密码、管理员重置后强制改密
 
+### 巡检报告
+- **一键巡检 / 定时巡检**（默认关闭）：生成带评分、结论、建议的「体检报告」，用于日常 / 周期巡检与交付汇报
+- **4 维度 23 项巡检**（集群 / Broker / Topic / 消费者组）：加权评分 + 严重项封顶；单项采集失败标记「采集失败」不阻断整体巡检
+- **报告详情**：评分环形图 + 维度得分卡片 + 风险项与建议列表 + 指标明细表（当前值 / 阈值 / 状态）
+- **报告归档**：落库保留 30 天，支持历史列表与按天汇总；**导出 PDF**（OpenPDF，含中文字体）
+- **阈值与定时可配**：巡检项阈值 / 开关页面可配；定时 cron 页面直接编辑（含格式校验）
+- 权限：`inspection:view` / `:run` / `:export` / `:config`（ADMIN 全部；OPERATOR view/run/export；VIEWER 仅 view）
+
+### 消费 / 生产量统计
+- 按 **小时 / 天** 统计「集群 × Topic × 消费者组」消费条数，与「集群 × Topic」生产条数（基于位点增量推算，非业务计数）
+- **统计范围白名单**（按集群配置 Topic，默认不统计任何 Topic），支持「全部 Topic」快捷模式；页面弹窗配置
+- **消费量页签**：行=消费者组 / 列=时间点的汇总表（带合计）+ Chart.js 趋势图；**生产量页签**：单 Topic 生产量趋势，辅助展示「活跃生产者数量」（不能归因到具体生产者）
+- **独立 5 分钟采集任务**周期性累加落库（仅落小时表，天由小时 `SUM`），保留 7 天自动清理
+- 页面标注口径：消费量=offset 前进量，存在 compaction / 位点重置 / 5 分钟归属误差；生产侧无法归因到具体生产者
+- 权限：`consumption:view` / `:config`（ADMIN/OPERATOR 拥有；VIEWER 仅 view）
+
 **数据导出**：消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（各页「导出」下拉菜单）
 
 ### 系统
@@ -65,7 +81,7 @@
 ```sql
 CREATE DATABASE IF NOT EXISTS kafka_monitor DEFAULT CHARSET utf8mb4;
 ```
-编辑 `application.properties` 中的数据库连接信息，Flyway 启动时自动建表。
+编辑 `application.properties` 中的数据库连接信息。**注意：当前版本 Flyway 自动迁移未生效**，请改用项目根目录的 `database_init.sql` 手动建表并写入种子数据（角色 / 权限 / 巡检项默认值等），详见各功能规划文档。
 
 ### 2. 运行
 ```bash
@@ -97,6 +113,8 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/roles` | 角色权限（系统管理，需 `role:manage`） |
 | `/page/audit` | 审计日志（系统管理，需 `audit:view`） |
 | `/page/cluster-config` | 集群管理（仅从门户「集群管理」进入，无侧边栏） |
+| `/page/inspection-report` | 巡检报告（评分 / 明细 / 历史 / PDF / 配置） |
+| `/page/consumption-stat` | 消费 / 生产量统计（页签 / 表格 / 趋势图 / 配置） |
 
 ## 前端架构
 
@@ -121,6 +139,8 @@ templates/
 │   ├── users.html       ← 用户管理（系统管理）
 │   ├── roles.html       ← 角色权限（系统管理）
 │   └── audit.html       ← 审计日志（系统管理）
+│   ├── inspection-report.html ← 巡检报告（评分环形图 / 维度得分 / 风险建议 / 明细 / 历史 / 配置弹窗）
+│   └── consumption-stat.html  ← 消费/生产量统计（页签 / 筛选 / 表格 / 趋势图 / 配置弹窗）
 ├── index.html           ← 精简重定向
 ├── login.html           ← 登录页
 └── static/
@@ -229,6 +249,28 @@ templates/
 | GET | `/api/kafka/{clusterName}/connect/{connectName}/connector-plugins` | 可用插件列表 |
 | GET | `/api/kafka/{clusterName}/connect/{connectName}/test` | 测试 Connect 连接 |
 
+### 巡检报告
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| POST | `/api/inspection/run?cluster=&range=REALTIME` | 立即巡检并归档 | `inspection:run` |
+| GET | `/api/inspection/reports?cluster=&date=&page=&size=` | 历史报告分页列表 | `inspection:view` |
+| GET | `/api/inspection/reports/daily-summary?cluster=&date=` | 当天报告汇总 | `inspection:view` |
+| GET | `/api/inspection/reports/{id}` | 报告详情 | `inspection:view` |
+| GET | `/api/inspection/reports/{id}/export` | 导出 PDF（直接下载） | `inspection:export` |
+| DELETE | `/api/inspection/reports/{id}` | 删除报告 | `inspection:run` |
+| GET | `/api/inspection/config` | 巡检项配置（阈值/开关） | `inspection:view` |
+| PUT | `/api/inspection/config` | 批量更新巡检项配置 | `inspection:config` |
+| GET | `/api/inspection/schedule` | 定时巡检配置（开关/cron/保留期） | `inspection:view` |
+| PUT | `/api/inspection/schedule` | 更新定时巡检配置（cron 校验） | `inspection:config` |
+
+### 消费 / 生产量统计
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| GET | `/api/consumption/stat?cluster=&topic=&type=CONSUME\|PRODUCE&granularity=HOUR\|DAY&range={桶数}&group=` | 统计查询（含汇总合计、序列、活跃生产者均值） | `consumption:view` |
+| GET | `/api/consumption/config?cluster=` | 查询统计范围配置（SPECIFIED / ALL） | `consumption:view` |
+| PUT | `/api/consumption/config` | 覆盖式更新统计范围配置（白名单 / 全部） | `consumption:config` |
+| GET | `/api/consumption/topics?cluster=` | 候选 Topic（candidates）+ 已配置（statTopics） | `consumption:view` |
+
 ### 认证
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -247,6 +289,17 @@ templates/
 | `topic_record` | Topic缓存 | V5 |
 | `metrics_snapshot` | 指标快照 | V6 |
 | `connect_cluster` | Connect 实例 | V8 |
+| `inspection_report` | 巡检报告（评分/结论/建议/明细） | V16 |
+| `inspection_item` | 巡检报告项明细 | V16 |
+| `inspection_item_config` | 巡检项阈值/开关/严重级别配置 | V17 |
+| `inspection_setting` | 巡检设置（定时开关/cron/保留期） | V17 |
+| `consumer_stat_topic` | 消费/生产统计范围白名单 | V19 |
+| `consumer_offset_baseline` | 消费位点基线 | V19 |
+| `consumer_hourly_stat` | 消费量小时统计 | V19 |
+| `topic_offset_baseline` | 生产位点基线 | V19 |
+| `produce_hourly_stat` | 生产量小时统计 | V19 |
+
+> ⚠️ **Flyway 当前未自动生效**：Spring Boot 4 拆分自动配置后项目缺少 `spring-boot-flyway` 依赖，启动无 Flyway 日志、`flyway_schema_history` 表也不存在。新表与种子数据需手动执行项目根目录的 `database_init.sql` 创建（巡检与消费量统计模块均依赖此脚本）。如需恢复 Flyway，需补依赖并设置 `spring.flyway.baseline-version`。
 
 ## 注意事项
 

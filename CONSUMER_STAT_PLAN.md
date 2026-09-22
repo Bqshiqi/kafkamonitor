@@ -1,6 +1,6 @@
 # Kafka Monitor — 消费/生产量统计需求规划
 
-> 状态：需求规划（不包含开发实现）
+> 状态：需求已定稿；**P0 已落地**（批量 OffsetFetch + 统计范围配置 + 5 分钟采集任务 + 页面 + 权限）；P1 待开发
 > 版本：v1.2（需求定稿：保留期 / 默认范围 / 采集频率 / 统计维度 / 生产量口径均已确认）
 > 适用项目：kafkamonitor（Spring Boot + Thymeleaf + Bootstrap 5 + Chart.js）
 
@@ -219,7 +219,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 | updated_at | datetime | 修改时间 |
 | UNIQUE | (cluster_name, topic_name) | |
 
-> **默认无记录 = 不统计任何 Topic**；页面配置后写入。查询候选 Topic 列表来自 `topic_record` 表与实时 `listTopics`。
+> **默认无记录 = 不统计任何 Topic**；页面配置后写入。查询候选 Topic 列表**优先从集群实时拉取**（`listTopics`，并刷新 `topic_record`），失败时回退到 `topic_record`（见 §13 实现记录）。
 
 ### 5.2 `consumer_offset_baseline`（消费位点基线）
 
@@ -285,12 +285,13 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 | 方法 | 路径 | 说明 | 权限 |
 |---|---|---|---|
-| GET | `/stat?cluster=&topic=&type=CONSUME\|PRODUCE&granularity=HOUR\|DAY&from=&to=&group=` | 查询统计结果 | `consumption:view` |
-| GET | `/stat/summary?cluster=&topic=&type=&granularity=&from=&to=` | 汇总（合计、组数、峰值时段/组） | `consumption:view` |
-| GET | `/stat/partitions?cluster=&topic=&group=&from=&to=` | 某组某时段的按分区拆解（P1） | `consumption:view` |
-| GET | `/config?cluster=` | 查询统计范围配置 | `consumption:view` |
-| PUT | `/config` | 更新统计范围配置（白名单 / 全部） | `consumption:config` |
-| GET | `/topics?cluster=` | 候选 Topic 列表（配置页勾选用） | `consumption:view` |
+| GET | `/stat?cluster=&topic=&type=CONSUME\|PRODUCE&granularity=HOUR\|DAY&range={桶数}&group=` | 查询统计结果（含汇总合计、序列、活跃生产者均值） | `consumption:view` |
+| GET | `/config?cluster=` | 查询统计范围配置（SPECIFIED / ALL） | `consumption:view` |
+| PUT | `/config` | 覆盖式更新统计范围配置（白名单 / 全部）；全量替换该集群配置行 | `consumption:config` |
+| GET | `/topics?cluster=` | 候选 Topic 列表（`candidates`=全部候选；`statTopics`=已配置，查询下拉用） | `consumption:view` |
+
+> `range` 为时间桶数量（小时数 / 天数），非起止时间；默认 24 小时 / 7 天，上限 168 小时 / 7 天。
+> 汇总信息（合计、组数、峰值时段等）由 `/stat` 一并返回（`ConsumptionStatResult.grandTotal` / `avgActiveProducers` 等），未单列 `/stat/summary` 接口。
 
 统一返回 `{ success, data }` / `{ success:false, error }`，与现有接口风格一致。
 
@@ -349,11 +350,13 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 ## 10. 分期建议
 
-| 阶段 | 内容 |
-|---|---|
-| **P0（MVP）** | 批量 OffsetFetch 优化 + 统计范围配置（含页面弹窗）+ 消费/生产小时采集落库（5 分钟任务）+ 查询接口 + 页面表格与筛选 |
-| **P1** | 趋势图 + 表格形态切换 + 生产 vs 消费对比图 + 消费侧按分区拆解 |
-| **P2** | 采集周期/保留期页面可配 + "活跃生产者数量"辅助指标 + 消费量突降告警 |
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| **P0（MVP）** | 批量 OffsetFetch 优化 + 统计范围配置（含页面弹窗）+ 消费/生产小时采集落库（5 分钟任务）+ 查询接口 + 页面表格与筛选 + RBAC | ✅ 已完成 |
+| **P1** | 表格形态切换（行/列转置）+ 生产 vs 消费对比图（P0 仅单序列折线）+ 消费侧按分区拆解接口 | ⬜ 待开发 |
+| **P2** | 采集周期/保留期页面可配 + 消费量突降告警 | ⬜ 待开发 |
+
+> P0 落地的具体文件、行为与偏离见 §13。
 
 ---
 
@@ -383,4 +386,57 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 ---
 
-*本文档为需求规划，尚未进入开发阶段。*
+## 13. 实现记录（P0 已落地）
+
+> 需求定稿后已完成 P0 全部内容，以下记录实际落地与对规划的微调。
+
+### 13.1 新增 / 修改文件
+
+**后端**
+- `service/KafkaClusterManager.java`：批量 OffsetFetch（消除 N+1，对应 §4.3 前置优化）
+- `service/ConsumptionStatService.java`：配置读写 + 统计查询聚合（小时/天、维度过滤、缺口用 `null`）
+- `service/ConsumptionStatCollectorService.java`：5 分钟采集任务 + 7 天保留期清理
+- `controller/ConsumptionStatController.java`：`/api/consumption/*` 4 个接口
+- `entity/*`（5 个：`ConsumerStatTopic` / `ConsumerOffsetBaseline` / `ConsumerHourlyStat` / `TopicOffsetBaseline` / `ProduceHourlyStat`）
+- `repository/*`（5 个，含按集群+小时范围查询的派生方法）
+- `dto/*`（`ConsumptionStatConfigView` / `ConsumptionStatResult` / `ConsumptionStatSeries`）
+- `security/PermCodes.java`：新增 `consumption:view` / `consumption:config`
+- `controller/PageController.java`：新增 `/page/consumption-stat` 路由
+- `config/WebMvcConfig.java`：页面纳入权限拦截
+
+**前端**
+- `templates/pages/consumption-stat.html`：统计页面（页签 / 筛选 / 表格 / 趋势图 / 配置弹窗 / 口径说明）
+- `templates/fragments/sidebar.html`：侧边栏入口（按 `consumption:view` 显隐）
+- `static/js/app.js`：`initConsumptionStatPage()` 分发
+
+**数据库**
+- `db/migration/V19__create_consumption_stat_tables.sql` / `V20__add_consumption_permissions.sql`（Flyway 未生效，已同步补入 `database_init.sql` 并在开发库手动执行）
+- `application.properties`：新增 `consumption.retention-days=7`
+
+### 13.2 与规划的差异（实现取舍）
+
+| 项 | 规划 | 实际实现 |
+|---|---|---|
+| 候选 Topic 来源 | 读 `topic_record` | **优先实时 `listTopics`**，失败回退 `topic_record`（该集群 `topic_record` 为空，纯读 DB 会导致配置弹窗无候选） |
+| 生产侧 LEO 拉取 | 复用 `getTopicEndOffsets`（遍历全部 Topic） | 新增 `getTopicEndOffsetsForTopics(cluster, topics)`：**只拉白名单 Topic**，1 次 `describeTopics` + 1 次 `listOffsets`，开销可控 |
+| 活跃生产者 | 辅助指标 | 仅当白名单 **Topic 数 ≤ 20** 时调用 `getTopicProducers`（逐分区查询，开销大）；超限或失败记 **-1（未知）**；查询侧 `avgActiveProducers` 排除 -1 |
+| 采集触发 | 独立 5 分钟 | 独立 `@Scheduled(fixedDelay=5min, initialDelay=2.5min)` 错峰；**Kafka 调用在事务外，落库用 `TransactionTemplate` 短事务** |
+| 范围变更 | 增删改单行 | **覆盖式更新**：`PUT /config` 全量替换该集群配置行（更简洁，避免部分更新残留） |
+| 接口形态 | `/stat` + 可选 `/stat/summary` + `/stat/partitions` | 仅 `/stat`（汇总信息一并返回），未单列 summary/partitions（partitions 留待 P1） |
+| 保留期清理 | 每日清理 | `@Scheduled(cron=0 45 3 * * ?)` 每日 03:45 删除 7 天前数据，并清理已移出白名单 / 已不存在 Topic 的基线 |
+
+### 13.3 关键行为说明
+
+- **首轮只建基线**：新 Topic / 新组首次采集只写基线、不累加（避免把历史累计量误计为当期消费）；从第二轮（约 5 分钟后）开始才有增量数据。
+- **天 = 小时 SUM**：仅落 `consumer_hourly_stat` / `produce_hourly_stat`，天粒度查询实时聚合，不双写。
+- **缺口显示**：某时段无数据（未配置 / 采集失败 / 白名单不含）时，时间桶值为 `null`，前端显示"-"，与"真实为 0"区分。
+- **权限**：`consumption:view` → ADMIN/OPERATOR/VIEWER；`consumption:config` → ADMIN/OPERATOR（与巡检模块一致）。
+
+### 13.4 项目约束与验证
+
+- **Flyway 未生效**：5 张表与权限已通过 `database_init.sql` 手动建/写并核对；如要恢复 Flyway 自动迁移，需补 `spring-boot-flyway` 依赖并设置 `spring.flyway.baseline-version`（当前库无 `flyway_schema_history`，直接启用会因对象已存在报错）。
+- **验证**：`mvnw test` 全绿（3 测试）；采集任务经运行时验证——构造临时消费者组、人为回退基线后两轮采集，消费侧增量 50、生产侧增量 30 均正确累加，临时数据已清理。
+
+---
+
+*需求已定稿并完成 P0 落地（配置 + 5 分钟采集 + 页面 + 权限）；P1 待开发。*
