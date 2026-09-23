@@ -127,6 +127,7 @@ public class MetricsCollectorService {
             // 集群级聚合指标（供告警规则与总览使用）
             saveMetric(clusterName, "consumer_lag_total", "cluster", clusterTotalLag, now);
             saveMetric(clusterName, "rebalance_active", "cluster", anyRebalancing ? 1.0 : 0.0, now);
+            saveMetric(clusterName, "consumer_group_count", "cluster", (double) groups.size(), now);
         } catch (Exception e) {
             log.debug("消费者组 Lag 采集失败: {}", e.getMessage());
         }
@@ -295,6 +296,10 @@ public class MetricsCollectorService {
                 saveMetric(clusterName, "isr_ratio", "cluster", isrRatio, now);
                 saveMetric(clusterName, "controller_id", "cluster",
                         ((Number) health.get("controllerId")).doubleValue(), now);
+                saveMetric(clusterName, "total_replicas", "cluster",
+                        ((Number) health.get("totalReplicas")).doubleValue(), now);
+                saveMetric(clusterName, "in_sync_replicas", "cluster",
+                        ((Number) health.get("inSyncReplicas")).doubleValue(), now);
             } catch (Exception e) {
                 log.debug("采集集群 {} 分区健康指标失败: {}", clusterName, e.getMessage());
             }

@@ -102,19 +102,16 @@ public class OverviewController {
                 .count();
         s.put("rackCount", rackCount);
 
-        try {
-            Map<String, Object> h = clusterManager.getClusterHealth(name);
-            if (Boolean.TRUE.equals(h.get("success"))) {
-                s.put("underReplicatedPartitions", h.get("underReplicatedPartitions"));
-                s.put("offlinePartitions", h.get("offlinePartitions"));
-                s.put("totalPartitions", h.get("totalPartitions"));
-                s.put("controllerId", h.get("controllerId"));
-                s.put("controllerHost", h.get("controllerHost"));
-                s.put("clusterId", h.get("clusterId"));
-                s.put("totalReplicas", h.get("totalReplicas"));
-                s.put("inSyncReplicas", h.get("inSyncReplicas"));
-            }
-        } catch (Exception ignore) { /* 集群不可达时跳过健康指标 */ }
+        // 分区级健康指标改用后台采集的指标快照（每 5 分钟一次），
+        // 避免在请求线程内做 describeTopics 等重操作导致页面卡顿。
+        s.put("underReplicatedPartitions", longMetric(name, "under_replicated_partitions"));
+        s.put("offlinePartitions", longMetric(name, "offline_partitions"));
+        s.put("totalPartitions", longMetric(name, "total_partitions"));
+        s.put("totalReplicas", longMetric(name, "total_replicas"));
+        s.put("inSyncReplicas", longMetric(name, "in_sync_replicas"));
+        s.put("controllerId", intMetric(name, "controller_id"));
+        // 集群 ID 由健康采集缓存，未就绪时为 null（前端自动隐藏该标签）
+        s.put("clusterId", clusterManager.getCachedClusterId(name));
 
         MetricsSnapshot lagSnap = metricsSnapshotRepository
                 .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "consumer_lag_total", "cluster");
@@ -135,12 +132,8 @@ public class OverviewController {
             s.put("connectInstanceCount", 0);
         }
 
-        // 消费者组数量（仅列组，不拉取位点，开销较小）
-        try {
-            s.put("consumerGroupCount", clusterManager.listConsumerGroups(name).size());
-        } catch (Exception ignore) {
-            s.put("consumerGroupCount", null);
-        }
+        // 消费者组数量改用后台采集的指标快照，避免请求线程实时查询
+        s.put("consumerGroupCount", intMetric(name, "consumer_group_count"));
 
         long activeAlerts = alertEventRepository.findByClusterNameAndStatus(name, "FIRING").size();
         s.put("activeAlerts", activeAlerts);
@@ -156,5 +149,29 @@ public class OverviewController {
         }
         s.put("status", status);
         return s;
+    }
+
+    /** 读取某集群最近一次采集的集群级指标（metricKey 固定为 cluster），无数据返回 null */
+    private Double latestClusterMetric(String clusterName, String metricType) {
+        try {
+            MetricsSnapshot snap = metricsSnapshotRepository
+                    .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(
+                            clusterName, metricType, "cluster");
+            return snap != null ? snap.getMetricValue() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 读取集群级指标并转 long（无数据返回 null） */
+    private Long longMetric(String clusterName, String metricType) {
+        Double v = latestClusterMetric(clusterName, metricType);
+        return v != null ? v.longValue() : null;
+    }
+
+    /** 读取集群级指标并转 int（无数据返回 null） */
+    private Integer intMetric(String clusterName, String metricType) {
+        Double v = latestClusterMetric(clusterName, metricType);
+        return v != null ? v.intValue() : null;
     }
 }

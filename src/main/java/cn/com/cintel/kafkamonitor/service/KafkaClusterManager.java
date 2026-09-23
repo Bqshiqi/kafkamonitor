@@ -43,6 +43,12 @@ public class KafkaClusterManager {
     private static final int MAX_TIME_SERIES = 12;
     /** 时序图最多返回的时间点数（超出则按桶降采样，保留峰值特征） */
     private static final int MAX_TIME_POINTS = 360;
+
+    /** 节点探测超时（毫秒）：单次 describeCluster 的上限，避免离线节点导致请求长时间阻塞 */
+    private static final long BROKER_PROBE_TIMEOUT_MS = 3000L;
+
+    /** 集群 ID 缓存（集群 ID 创建后不变，供总览页展示，避免实时查询） */
+    private final Map<String, String> clusterIdCache = new ConcurrentHashMap<>();
     /** 时序数据缓存有效期（毫秒）：指标每分钟才采集一次，短缓存可显著加快重复加载与刷新 */
     private static final long TIME_SERIES_CACHE_MS = 30_000L;
 
@@ -79,17 +85,38 @@ public class KafkaClusterManager {
     }
     
     /**
-     * 获取集群节点列表（含在线状态、控制器标识）
-     * 优先从 MySQL 读取节点信息，结合实时探测更新状态
+     * 获取集群节点列表（含在线状态、控制器标识）。
+     *
+     * <p>性能与健壮性约定（修复「节点重启后页面加载慢 / 恢复后仍显示离线」）：
+     * <ul>
+     *   <li>只发起 1 次带显式超时的 {@code describeCluster}，不再逐 Broker 探测、也不再遍历 Topic
+     *       副本，避免离线节点导致请求阻塞数十秒；</li>
+     *   <li>在线状态直接以集群元数据中的节点集合为准（在册=在线，不在册=离线）；</li>
+     *   <li>探测失败时沿用数据库中的上次状态，绝不把在线节点误判为离线；</li>
+     *   <li>状态计算完成后立即落库，避免后续步骤异常导致状态未更新。</li>
+     * </ul>
      */
     public List<BrokerInfo> getBrokers(String clusterName) throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
-        DescribeClusterResult result = adminClient.describeCluster();
-
-        // 1. 获取集群元数据：控制器 + 节点列表
-        Node controllerNode = result.controller().get();
-        int controllerId = (controllerNode != null) ? controllerNode.id() : -1;
-        Collection<Node> clusterNodes = result.nodes().get();
+        // 1. 一次 describeCluster（带显式超时）；失败则降级为「沿用数据库上次状态」
+        Set<Integer> onlineIds = new LinkedHashSet<>();
+        Map<Integer, Node> onlineNodeMap = new LinkedHashMap<>();
+        int controllerId = -1;
+        boolean probeOk = false;
+        try {
+            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            DescribeClusterResult result = adminClient.describeCluster(
+                    new DescribeClusterOptions().timeoutMs((int) BROKER_PROBE_TIMEOUT_MS));
+            Node controllerNode = result.controller().get(BROKER_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            controllerId = (controllerNode != null) ? controllerNode.id() : -1;
+            Collection<Node> clusterNodes = result.nodes().get(BROKER_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            for (Node node : clusterNodes) {
+                onlineIds.add(node.id());
+                onlineNodeMap.put(node.id(), node);
+            }
+            probeOk = true;
+        } catch (Exception e) {
+            log.warn("集群 {} 节点探测失败，沿用数据库上次状态: {}", clusterName, e.getMessage());
+        }
 
         // 2. 从数据库加载已知节点
         List<BrokerNode> dbNodes = brokerNodeRepository.findByClusterName(clusterName);
@@ -98,62 +125,47 @@ public class KafkaClusterManager {
             dbNodeMap.put(dbn.getBrokerId(), dbn);
         }
 
-        // 3. 从 Kafka 发现新节点（集群元数据 + Topic 副本）
-        Set<Integer> kafkaBrokerIds = discoverBrokerIdsFromKafka(adminClient, clusterNodes);
-
-        // 4. 合并：数据库节点 + Kafka 新发现的节点
+        // 3. 合并节点 ID：数据库已知节点 ∪ 集群在线节点
         Set<Integer> allIds = new LinkedHashSet<>();
         allIds.addAll(dbNodeMap.keySet());
-        allIds.addAll(kafkaBrokerIds);
+        allIds.addAll(onlineIds);
 
-        // 5. 探测在线状态并构建结果
+        // 4. 判定状态并构建结果
         List<BrokerInfo> brokers = new ArrayList<>();
         List<BrokerNode> toSave = new ArrayList<>();
 
         for (Integer brokerId : allIds) {
-            boolean online = checkBrokerOnline(adminClient, brokerId);
             BrokerNode dbNode = dbNodeMap.get(brokerId);
+            Node onlineNode = onlineNodeMap.get(brokerId);
 
-            // 在线且数据库有记录 → 用 Kafka 返回的最新 host/port
-            // 离线 → 保留数据库中的 host/port
-            // 新节点（数据库无记录）→ 用 Kafka 集群元数据中的信息
+            String status;
+            if (probeOk) {
+                status = (onlineNode != null) ? "online" : "offline";
+            } else {
+                // 探测失败：沿用上次状态（离线保持离线，在线不被误伤）
+                status = (dbNode != null && dbNode.getStatus() != null) ? dbNode.getStatus() : "offline";
+            }
+
+            boolean isController = probeOk
+                    ? (brokerId == controllerId)
+                    : (dbNode != null && Boolean.TRUE.equals(dbNode.getIsController()));
+
+            // host/port/rack：在线优先取实时元数据，离线或探测失败保留数据库值
             String host;
             int port;
             String rack;
-
-            if (online && kafkaBrokerIds.contains(brokerId)) {
-                // 在线：从 Kafka 集群元数据取最新的 host/port
-                Node kafkaNode = findNodeById(clusterNodes, brokerId);
-                if (kafkaNode != null) {
-                    host = kafkaNode.host();
-                    port = kafkaNode.port();
-                    rack = kafkaNode.rack();
-                } else if (dbNode != null) {
-                    host = dbNode.getHost();
-                    port = dbNode.getPort();
-                    rack = dbNode.getRack();
-                } else {
-                    host = "unknown";
-                    port = -1;
-                    rack = null;
-                }
+            if (onlineNode != null) {
+                host = onlineNode.host();
+                port = onlineNode.port();
+                rack = onlineNode.rack();
             } else if (dbNode != null) {
-                // 离线且数据库有记录：保留之前的 host/port
                 host = dbNode.getHost();
                 port = dbNode.getPort();
                 rack = dbNode.getRack();
             } else {
-                // 新节点且离线：尝试从 Kafka 集群元数据获取
-                Node kafkaNode = findNodeById(clusterNodes, brokerId);
-                if (kafkaNode != null) {
-                    host = kafkaNode.host();
-                    port = kafkaNode.port();
-                    rack = kafkaNode.rack();
-                } else {
-                    host = "unknown";
-                    port = -1;
-                    rack = null;
-                }
+                host = "unknown";
+                port = -1;
+                rack = null;
             }
 
             brokers.add(BrokerInfo.builder()
@@ -161,69 +173,17 @@ public class KafkaClusterManager {
                     .host(host)
                     .port(port)
                     .rack(rack)
-                    .status(online ? "online" : "offline")
-                    .controller(brokerId == controllerId)
+                    .status(status)
+                    .controller(isController)
                     .build());
 
-            // 构建待保存的记录
-            toSave.add(buildNodeToSave(clusterName, brokerId, host, port, rack,
-                    online ? "online" : "offline", brokerId == controllerId, dbNode));
+            toSave.add(buildNodeToSave(clusterName, brokerId, host, port, rack, status, isController, dbNode));
         }
 
-        // 6. 批量持久化（在线全部更新，离线只更新状态）
+        // 5. 立即持久化状态（不再等到方法末尾，避免中途异常导致状态丢失）
         persistBrokerNodes(clusterName, toSave);
 
         return brokers;
-    }
-
-    /**
-     * 从 Kafka 集群发现所有 Broker ID（集群元数据 + Topic 副本）
-     */
-    private Set<Integer> discoverBrokerIdsFromKafka(
-            AdminClient adminClient, Collection<Node> clusterNodes) {
-        Set<Integer> ids = new LinkedHashSet<>();
-        for (Node node : clusterNodes) {
-            ids.add(node.id());
-        }
-        try {
-
-            // 从 Topic 分区副本中补充
-            List<String> allTopics = new ArrayList<>(adminClient.listTopics(
-                    new ListTopicsOptions().listInternal(true))
-                    .names().get(3, TimeUnit.SECONDS));
-            int limit = Math.min(allTopics.size(), 20);
-            if (limit > 0) {
-                @SuppressWarnings("deprecation")
-                Map<String, KafkaFuture<TopicDescription>> futureMap = adminClient.describeTopics(
-                        allTopics.subList(0, limit)).topicNameValues();
-                for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : futureMap.entrySet()) {
-                    try {
-                        TopicDescription td = entry.getValue().get(3, TimeUnit.SECONDS);
-                        for (TopicPartitionInfo partition : td.partitions()) {
-                            for (Node replica : partition.replicas()) {
-                                ids.add(replica.id());
-                            }
-                        }
-                    } catch (TimeoutException ignored) {
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.warn("从 Kafka 发现 Broker ID 时出错: {}", e.getMessage());
-        }
-        return ids;
-    }
-
-    /**
-     * 从节点集合中查找指定 ID 的节点
-     */
-    private Node findNodeById(Collection<Node> nodes, int brokerId) {
-        for (Node node : nodes) {
-            if (node.id() == brokerId) {
-                return node;
-            }
-        }
-        return null;
     }
 
     /**
@@ -274,25 +234,11 @@ public class KafkaClusterManager {
     }
     
     /**
-     * 检测指定 Broker 是否在线
-     * 通过尝试获取 Broker 配置来判断连通性
+     * 获取缓存的集群 ID（由健康采集 / 健康接口填充；未就绪返回 null，不产生实时请求）。
+     * 供总览页展示，避免每次请求都实时查询集群元数据。
      */
-    private boolean checkBrokerOnline(AdminClient adminClient, int brokerId) {
-        try {
-            ConfigResource resource = new ConfigResource(
-                    ConfigResource.Type.BROKER, String.valueOf(brokerId));
-            DescribeConfigsResult configsResult = adminClient.describeConfigs(
-                    Collections.singleton(resource),
-                    new DescribeConfigsOptions().timeoutMs(3000));
-            configsResult.all().get(3, TimeUnit.SECONDS);
-            return true;
-        } catch (TimeoutException e) {
-            log.debug("Broker {} 连接超时，判定为离线", brokerId);
-            return false;
-        } catch (Exception e) {
-            log.debug("Broker {} 探测失败: {}", brokerId, e.getMessage());
-            return false;
-        }
+    public String getCachedClusterId(String clusterName) {
+        return clusterIdCache.get(clusterName);
     }
 
     // ==================== 监控图表数据 ====================
@@ -356,7 +302,11 @@ public class KafkaClusterManager {
             data.put("controllerId", controller != null ? controller.id() : -1);
             data.put("controllerHost", controller != null ? (controller.host() + ":" + controller.port()) : "unknown");
             try {
-                data.put("clusterId", clusterResult.clusterId().get(10, TimeUnit.SECONDS));
+                String cid = clusterResult.clusterId().get(10, TimeUnit.SECONDS);
+                data.put("clusterId", cid);
+                if (cid != null) {
+                    clusterIdCache.put(clusterName, cid);
+                }
             } catch (Exception ignore) {
                 data.put("clusterId", null);
             }
