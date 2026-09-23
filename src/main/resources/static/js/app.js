@@ -2281,42 +2281,55 @@ async function loadMonitorCharts() {
             return;
         }
         showLoading();
-        // 时序图与概览/Lag 并发请求，避免时序图排队等待较慢的 consumer-lag 接口
-        const tsPromise = fetchTimeSeriesData();
-        const [overviewRes, lagRes] = await Promise.all([
-            fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/overview`),
-            fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/consumer-lag`)
-        ]);
-        const overview = await overviewRes.json();
-        const lagData = await lagRes.json();
+        // 概览 / 消费者 Lag / 时序图并发请求，且各自捕获异常：
+        // 避免某个较慢或失败的接口（如 consumer-lag）导致所有图表都不渲染。
+        const overviewP = fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/overview`)
+            .then(r => r.json())
+            .catch(e => ({ success: false, error: String(e) }));
+        const lagP = fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/consumer-lag`)
+            .then(r => r.json())
+            .catch(e => ({ success: false, error: String(e) }));
+        const tsP = fetchTimeSeriesData().catch(e => { console.warn('加载时序图失败', e); return null; });
 
-        // 更新统计卡片
-        if (overview.success) {
-            const d = overview.data;
-            document.getElementById('statClusterCount').textContent = '1';
-            document.getElementById('statTopicCount').textContent = d.topicCount || 0;
+        const [overview, lagData, tsData] = await Promise.all([overviewP, lagP, tsP]);
+
+        // 概览：统计卡片 + 节点状态分布 + Topic 分区排行
+        if (overview && overview.success) {
+            const d = overview.data || {};
+            const elCluster = document.getElementById('statClusterCount');
+            if (elCluster) elCluster.textContent = '1';
+            const elTopic = document.getElementById('statTopicCount');
+            if (elTopic) elTopic.textContent = d.topicCount || 0;
             const bStatus = d.brokerStatus || {};
-            document.getElementById('statGroupCount').textContent =
-                lagData.success ? lagData.data.length : '-';
-            // 总积压量
+            renderBrokerStatusChart(bStatus.online || 0, bStatus.offline || 0);
+            renderTopicPartitionChart(d.topicPartitions || []);
+        } else {
+            console.warn('加载监控概览失败:', overview && overview.error);
+        }
+
+        // 消费者组：统计卡片 + Lag 柱状图
+        if (lagData && lagData.success) {
+            const groups = lagData.data || [];
+            const elGroup = document.getElementById('statGroupCount');
+            if (elGroup) elGroup.textContent = groups.length;
             let totalLag = 0;
-            if (lagData.success) lagData.data.forEach(g => totalLag += g.totalLag || 0);
+            groups.forEach(g => totalLag += g.totalLag || 0);
             const elLag = document.getElementById('statTotalLag');
             if (elLag) elLag.textContent = totalLag >= 1000000
                 ? (totalLag / 1000000).toFixed(1) + 'M' : totalLag >= 1000
                 ? (totalLag / 1000).toFixed(1) + 'K' : totalLag;
-
-            // 饼图 — 节点状态分布
-            renderBrokerStatusChart(bStatus.online || 0, bStatus.offline || 0);
-            // 柱状图 — Topic 分区排行
-            renderTopicPartitionChart(d.topicPartitions || []);
+            renderConsumerLagChart(groups);
+        } else {
+            console.warn('加载消费者组 Lag 失败:', lagData && lagData.error);
         }
-        // 柱状图 — 消费者组 Lag
-        if (lagData.success) renderConsumerLagChart(lagData.data || []);
-        // 时序图（生产/消费速率）：与上面的请求并发，此处仅等待结果
-        renderTimeSeriesCharts(await tsPromise);
+
+        // 时序图（生产/消费速率）
+        if (tsData) renderTimeSeriesCharts(tsData);
+    } catch (e) {
+        console.warn('加载监控图表失败', e);
+    } finally {
         hideLoading();
-    } catch (e) { hideLoading(); console.warn('加载监控图表失败', e); }
+    }
 }
 
 // 实时推送开关

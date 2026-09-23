@@ -1491,8 +1491,15 @@ public class KafkaClusterManager {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
 
         // 使用 listConsumerGroups() API（虽然标记为deprecated，但是标准用法）
-        ListConsumerGroupsResult result = adminClient.listConsumerGroups();
-        Collection<ConsumerGroupListing> groups = result.all().get();
+        // 显式超时：避免集群/协调器不可达时按默认 15s + 重试长时间阻塞，拖垮页面与定时任务
+        ListConsumerGroupsResult result = adminClient.listConsumerGroups(
+                new ListConsumerGroupsOptions().timeoutMs(5000));
+        Collection<ConsumerGroupListing> groups;
+        try {
+            groups = result.all().get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            throw new ExecutionException("查询消费者组超时", e);
+        }
 
         return groups.stream()
                 .map(group -> ConsumerGroupInfo.builder()
@@ -1511,7 +1518,12 @@ public class KafkaClusterManager {
         
         // 获取组成员
         DescribeConsumerGroupsResult describeResult = adminClient.describeConsumerGroups(Collections.singletonList(groupId));
-        ConsumerGroupDescription groupDesc = describeResult.describedGroups().get(groupId).get();
+        ConsumerGroupDescription groupDesc;
+        try {
+            groupDesc = describeResult.describedGroups().get(groupId).get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            throw new ExecutionException("查询消费者组详情超时: " + groupId, e);
+        }
         
         List<ConsumerGroupInfo.MemberInfo> members = groupDesc.members().stream()
                 .map(member -> ConsumerGroupInfo.MemberInfo.builder()
@@ -1524,17 +1536,26 @@ public class KafkaClusterManager {
                         .build())
                 .collect(Collectors.toList());
         
-        // 获取offset信息
-        Map<TopicPartition, OffsetAndMetadata> offsets = adminClient.listConsumerGroupOffsets(groupId)
-                .partitionsToOffsetAndMetadata().get();
+        // 获取offset信息（显式超时，避免协调器不可达时长时间阻塞）
+        Map<TopicPartition, OffsetAndMetadata> offsets;
+        try {
+            offsets = adminClient.listConsumerGroupOffsets(groupId)
+                    .partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            throw new ExecutionException("查询消费者组位点超时: " + groupId, e);
+        }
         
         // 获取最新的log end offset
         Set<TopicPartition> topicPartitions = offsets.keySet();
         Map<TopicPartition, OffsetSpec> offsetSpecs = topicPartitions.stream()
                 .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest()));
         
-        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> endOffsets = 
-                adminClient.listOffsets(offsetSpecs).all().get();
+        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> endOffsets;
+        try {
+            endOffsets = adminClient.listOffsets(offsetSpecs).all().get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            throw new ExecutionException("查询分区最新位点超时: " + groupId, e);
+        }
         
         List<ConsumerGroupInfo.TopicOffsetInfo> offsetInfos = offsets.entrySet().stream()
                 .map(entry -> {
@@ -1655,7 +1676,7 @@ public class KafkaClusterManager {
                         adminClient.describeConsumerGroups(groupIds).describedGroups();
                 for (Map.Entry<String, KafkaFuture<ConsumerGroupDescription>> e : futures.entrySet()) {
                     try {
-                        descriptions.put(e.getKey(), e.getValue().get(10, TimeUnit.SECONDS));
+                        descriptions.put(e.getKey(), e.getValue().get(5, TimeUnit.SECONDS));
                     } catch (Exception ignored) {
                     }
                 }
@@ -1675,7 +1696,7 @@ public class KafkaClusterManager {
                 for (String groupId : groupIds) {
                     try {
                         Map<TopicPartition, OffsetAndMetadata> offsets =
-                                batchResult.partitionsToOffsetAndMetadata(groupId).get(10, TimeUnit.SECONDS);
+                                batchResult.partitionsToOffsetAndMetadata(groupId).get(5, TimeUnit.SECONDS);
                         if (offsets != null) {
                             groupOffsets.put(groupId, offsets);
                         }
@@ -1703,7 +1724,7 @@ public class KafkaClusterManager {
                 }
                 try {
                     Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> info =
-                            adminClient.listOffsets(offsetSpecs).all().get(10, TimeUnit.SECONDS);
+                            adminClient.listOffsets(offsetSpecs).all().get(5, TimeUnit.SECONDS);
                     for (Map.Entry<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> e : info.entrySet()) {
                         endOffsets.put(e.getKey(), e.getValue().offset());
                     }
