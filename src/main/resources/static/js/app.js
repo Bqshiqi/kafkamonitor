@@ -1073,48 +1073,39 @@ async function loadConsumerGroups() {
                 return;
             }
 
-            for (const group of data.data) {
-                try {
-                    const detailResponse = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(group.groupId)}`);
-                    const detailData = await detailResponse.json();
+            // 成员数已由列表接口一次批量返回，直接渲染全部行（不再逐组请求详情，消除 N+1）
+            data.data.forEach(group => {
+                const memberCount = (group.memberCount != null) ? group.memberCount : 0;
 
-                    if (detailData.success) {
-                        const detail = detailData.data;
-                        const memberCount = detail.members ? detail.members.length : 0;
-
-                        const row = tbody.insertRow();
-                        row.setAttribute('data-group-id', escapeHtml(group.groupId));
-                        row.innerHTML = `
-                            <td><span class="group-id">${escapeHtml(group.groupId)}</span></td>
-                            <td><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></td>
-                            <td>${memberCount}</td>
-                            <td>
-                                <div class="action-buttons">
-                                    <button class="btn-warning-action" onclick="viewGroupStats('${escapeHtml(group.groupId)}')">
-                                        <i class="bi bi-bar-chart"></i> 统计
-                                    </button>
-                                    <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
-                                        <span class="toggle-icon">▶</span> 详情
-                                    </button>
-                                    <button class="btn-info-action" onclick="openResetOffsetModal('${escapeHtml(group.groupId)}')">
-                                        <i class="bi bi-arrow-counterclockwise"></i> 重置位点
-                                    </button>
-                                    <button class="btn-danger-action" onclick="deleteConsumerGroup('${escapeHtml(group.groupId)}')">
-                                        <i class="bi bi-trash"></i> 删除
-                                    </button>
-                                </div>
-                            </td>
-                        `;
-                        // 添加可展开的详情行
-                        const detailRow = tbody.insertRow();
-                        detailRow.className = 'detail-row';
-                        detailRow.id = 'detail-' + escapeHtml(group.groupId).replace(/[^a-zA-Z0-9_-]/g, '_');
-                        detailRow.innerHTML = '<td colspan="4" class="detail-cell"><div class="detail-inner"><div class="text-center py-3 text-muted">加载中...</div></div></td>';
-                    }
-                } catch (detailError) {
-                    console.warn('获取消费者组详情失败:', group.groupId);
-                }
-            }
+                const row = tbody.insertRow();
+                row.setAttribute('data-group-id', escapeHtml(group.groupId));
+                row.innerHTML = `
+                    <td><span class="group-id">${escapeHtml(group.groupId)}</span></td>
+                    <td><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></td>
+                    <td>${memberCount}</td>
+                    <td>
+                        <div class="action-buttons">
+                            <button class="btn-warning-action" onclick="viewGroupStats('${escapeHtml(group.groupId)}')">
+                                <i class="bi bi-bar-chart"></i> 统计
+                            </button>
+                            <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
+                                <span class="toggle-icon">▶</span> 详情
+                            </button>
+                            <button class="btn-info-action" onclick="openResetOffsetModal('${escapeHtml(group.groupId)}')">
+                                <i class="bi bi-arrow-counterclockwise"></i> 重置位点
+                            </button>
+                            <button class="btn-danger-action" onclick="deleteConsumerGroup('${escapeHtml(group.groupId)}')">
+                                <i class="bi bi-trash"></i> 删除
+                            </button>
+                        </div>
+                    </td>
+                `;
+                // 可展开的详情行（点击「详情」时按需加载）
+                const detailRow = tbody.insertRow();
+                detailRow.className = 'detail-row';
+                detailRow.id = 'detail-' + escapeHtml(group.groupId).replace(/[^a-zA-Z0-9_-]/g, '_');
+                detailRow.innerHTML = '<td colspan="4" class="detail-cell"><div class="detail-inner"><div class="text-center py-3 text-muted">展开查看详情</div></div></td>';
+            });
         } else {
             showToast('加载失败: ' + data.error, 'error');
         }
@@ -1901,33 +1892,33 @@ async function loadClusterConfigs() {
     }
 }
 
-// 为集群配置表格加载 Connect 实例徽章
+// 为集群配置表格加载 Connect 实例徽章（并发请求，避免逐个集群串行等待）
 async function loadConnectBadgesForClusters() {
     if (!allClustersCache || allClustersCache.length === 0) return;
-    for (var i = 0; i < allClustersCache.length; i++) {
-        var cluster = allClustersCache[i];
+    await Promise.all(allClustersCache.map(function (cluster) {
         var cellId = 'connect-cell-' + (cluster.clusterName || '').replace(/[^a-zA-Z0-9_-]/g, '_');
         var cell = document.getElementById(cellId);
-        if (!cell) continue;
-        try {
-            var res = await fetchWithTimeout(API_BASE + '/' + encodeURIComponent(cluster.clusterName) + '/connect-clusters');
-            var data = await res.json();
-            var instances = (data.success && data.data) ? data.data : [];
-            var badges = instances.map(function(inst) {
-                var cls = inst.enabled ? 'badge-success' : 'badge-secondary';
-                return '<span class="badge ' + cls + '" title="' + escapeHtml(inst.connectUrl) + '" style="margin-right:3px;font-weight:normal;">' +
-                    escapeHtml(inst.connectName) + '</span>';
-            }).join('');
-            if (badges) {
-                // 若有旧的 connectUrl，保留显示
-                var legacy = cluster.connectUrl ? '<code class="me-1">' + escapeHtml(cluster.connectUrl) + '</code>' : '';
-                cell.innerHTML = legacy + badges;
-            }
-            // 否则保留原 connectUrl 显示（或 -）
-        } catch (e) {
-            console.warn('加载 Connect 实例徽章失败:', cluster.clusterName, e.message);
-        }
-    }
+        if (!cell) return Promise.resolve();
+        return fetchWithTimeout(API_BASE + '/' + encodeURIComponent(cluster.clusterName) + '/connect-clusters')
+            .then(function (res) { return res.json(); })
+            .then(function (data) {
+                var instances = (data.success && data.data) ? data.data : [];
+                var badges = instances.map(function (inst) {
+                    var cls = inst.enabled ? 'badge-success' : 'badge-secondary';
+                    return '<span class="badge ' + cls + '" title="' + escapeHtml(inst.connectUrl) + '" style="margin-right:3px;font-weight:normal;">' +
+                        escapeHtml(inst.connectName) + '</span>';
+                }).join('');
+                if (badges) {
+                    // 若有旧的 connectUrl，保留显示
+                    var legacy = cluster.connectUrl ? '<code class="me-1">' + escapeHtml(cluster.connectUrl) + '</code>' : '';
+                    cell.innerHTML = legacy + badges;
+                }
+                // 否则保留原 connectUrl 显示（或 -）
+            })
+            .catch(function (e) {
+                console.warn('加载 Connect 实例徽章失败:', cluster.clusterName, e && e.message);
+            });
+    }));
 }
 
 // 校验并落地「门户选择的集群」，同步侧边栏当前集群展示

@@ -17,6 +17,8 @@ public class ConsumerGroupInfo {
     private String state; // Empty, PreparingRebalance, CompletingRebalance, Stable, Dead
     private String protocol;
     private String groupType; // CLASSIC, CONSUMER (Kafka 3.9+)
+    /** 组成员数（列表接口一次批量查询填充，避免前端逐组请求详情） */
+    private Integer memberCount;
     private List<MemberInfo> members;
     private List<TopicOffsetInfo> offsets;
     

@@ -13,6 +13,9 @@ public interface ConnectClusterRepository extends JpaRepository<ConnectCluster, 
     /** 按 Kafka 集群名称查询所有 Connect 实例 */
     List<ConnectCluster> findByClusterName(String clusterName);
 
+    /** 统计某 Kafka 集群下的 Connect 实例数 */
+    long countByClusterName(String clusterName);
+
     /** 按 Kafka 集群 + Connect 实例名称查询（唯一） */
     Optional<ConnectCluster> findByClusterNameAndConnectName(String clusterName, String connectName);
 

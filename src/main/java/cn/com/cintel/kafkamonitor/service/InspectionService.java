@@ -426,7 +426,7 @@ public class InspectionService {
             log.debug("巡检获取消费组 Lag 失败: {}", e.getMessage());
         }
         try {
-            ctx.activeAlerts = alertEventRepository.findByClusterNameAndStatus(cluster, "FIRING").size();
+            ctx.activeAlerts = (int) alertEventRepository.countByClusterNameAndStatus(cluster, "FIRING");
         } catch (Exception e) {
             log.debug("巡检获取告警失败: {}", e.getMessage());
             ctx.activeAlerts = -1;

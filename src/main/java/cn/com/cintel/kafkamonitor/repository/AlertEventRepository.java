@@ -22,6 +22,9 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
 
     List<AlertEvent> findByClusterNameAndStatus(String clusterName, String status);
 
+    /** 统计某集群指定状态的告警数（总览/巡检用，避免加载实体列表） */
+    long countByClusterNameAndStatus(String clusterName, String status);
+
     List<AlertEvent> findByClusterNameAndStatusOrderByLastFiredAtDesc(String clusterName, String status);
 
     Optional<AlertEvent> findFirstByRuleIdAndClusterNameAndStatusOrderByLastFiredAtDesc(

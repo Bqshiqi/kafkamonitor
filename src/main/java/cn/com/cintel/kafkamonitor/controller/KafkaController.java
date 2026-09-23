@@ -245,7 +245,8 @@ public class KafkaController {
     public Map<String, Object> listConsumerGroups(@PathVariable String clusterName) {
         Map<String, Object> response = new HashMap<>();
         try {
-            List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroups(clusterName);
+            // 一次批量查询填充成员数，前端无需逐组请求详情（避免 N+1）
+            List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroupsWithMemberCount(clusterName);
             response.put("success", true);
             response.put("data", groups);
         } catch (Exception e) {

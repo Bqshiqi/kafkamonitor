@@ -15,6 +15,9 @@ public interface TopicRecordRepository extends JpaRepository<TopicRecord, Long> 
     /** 获取某集群的所有 Topic */
     List<TopicRecord> findByClusterName(String clusterName);
 
+    /** 统计某集群的 Topic 数量（避免加载全部实体只为取 size） */
+    long countByClusterName(String clusterName);
+
     /** 删除某集群的所有记录 */
     void deleteByClusterName(String clusterName);
 }

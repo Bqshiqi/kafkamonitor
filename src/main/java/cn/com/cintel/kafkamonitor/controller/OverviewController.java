@@ -125,9 +125,9 @@ public class OverviewController {
         s.put("produceRate", produceSnap != null ? produceSnap.getMetricValue() : 0);
         s.put("consumeRate", consumeSnap != null ? consumeSnap.getMetricValue() : 0);
 
-        // Connect 实例数
+        // Connect 实例数（count 查询，避免加载全部实体）
         try {
-            s.put("connectInstanceCount", connectClusterRepository.findByClusterName(name).size());
+            s.put("connectInstanceCount", (int) connectClusterRepository.countByClusterName(name));
         } catch (Exception ignore) {
             s.put("connectInstanceCount", 0);
         }
@@ -135,9 +135,10 @@ public class OverviewController {
         // 消费者组数量改用后台采集的指标快照，避免请求线程实时查询
         s.put("consumerGroupCount", intMetric(name, "consumer_group_count"));
 
-        long activeAlerts = alertEventRepository.findByClusterNameAndStatus(name, "FIRING").size();
+        // 告警数与 Topic 数均使用 count 查询，避免把整表实体读进内存只为取 size
+        long activeAlerts = alertEventRepository.countByClusterNameAndStatus(name, "FIRING");
         s.put("activeAlerts", activeAlerts);
-        s.put("topicCount", topicRecordRepository.findByClusterName(name).size());
+        s.put("topicCount", topicRecordRepository.countByClusterName(name));
 
         String status = "healthy";
         Number offP = (Number) s.get("offlinePartitions");

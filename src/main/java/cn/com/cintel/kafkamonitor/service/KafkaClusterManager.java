@@ -1508,6 +1508,43 @@ public class KafkaClusterManager {
                         .build())
                 .collect(Collectors.toList());
     }
+
+    /**
+     * 获取消费者组列表并附带成员数。
+     * <p>通过一次批量 {@code describeConsumerGroups} 填充成员数，
+     * 替代前端逐组请求详情（N+1），显著加快「消费者」页加载。
+     */
+    public List<ConsumerGroupInfo> listConsumerGroupsWithMemberCount(String clusterName)
+            throws ExecutionException, InterruptedException {
+        List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
+        if (groups.isEmpty()) {
+            return groups;
+        }
+        List<String> groupIds = groups.stream()
+                .map(ConsumerGroupInfo::getGroupId)
+                .collect(Collectors.toList());
+
+        Map<String, Integer> memberCounts = new HashMap<>();
+        try {
+            Map<String, KafkaFuture<ConsumerGroupDescription>> futures =
+                    adminService.getAdminClient(clusterName).describeConsumerGroups(groupIds).describedGroups();
+            for (Map.Entry<String, KafkaFuture<ConsumerGroupDescription>> e : futures.entrySet()) {
+                try {
+                    ConsumerGroupDescription desc = e.getValue().get(5, TimeUnit.SECONDS);
+                    memberCounts.put(e.getKey(), desc.members() != null ? desc.members().size() : 0);
+                } catch (Exception ignored) {
+                    // 单个组失败不影响其它组
+                }
+            }
+        } catch (Exception e) {
+            log.debug("批量查询消费者组成员数失败: {}", e.getMessage());
+        }
+
+        for (ConsumerGroupInfo g : groups) {
+            g.setMemberCount(memberCounts.getOrDefault(g.getGroupId(), 0));
+        }
+        return groups;
+    }
     
     /**
      * 获取消费者组详情
