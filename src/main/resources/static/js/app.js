@@ -183,6 +183,8 @@ function startAlertPolling() {
 }
 async function pollAlerts() {
     if (!currentCluster) return;
+    // 角标与事件轮询并发，避免串行等待造成两次往返叠加
+    refreshAlertBadge();
     try {
         const res = await fetchWithTimeout('/api/alerts/events?status=FIRING&cluster=' + encodeURIComponent(currentCluster));
         const data = await res.json();
@@ -203,7 +205,6 @@ async function pollAlerts() {
             }
         }
     } catch (e) { /* 忽略轮询错误 */ }
-    refreshAlertBadge();
 }
 
 /** 刷新侧边栏「告警中心」未读角标（当前集群，系统内通知） */
@@ -1538,6 +1539,10 @@ async function consumeMessages() {
  * 加载 Topic 名称到消息浏览/生产下拉框（从 MySQL 读取）
  */
 async function loadTopicSelects() {
+    // 仅「消息浏览 / 生产」页存在 Topic 下拉框；其它页面（如 topics）调用直接返回，避免多余的 /topic-names 请求
+    if (!document.getElementById('consumeTopic') && !document.getElementById('produceTopic')) {
+        return;
+    }
     try {
         await ensureClustersLoaded();
         const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topic-names`);
@@ -1826,10 +1831,29 @@ document.addEventListener('DOMContentLoaded', function() {
 let editingClusterId = null;
 // 所有集群数据的缓存
 let allClustersCache = [];
+// 是否已完成一次集群配置加载（避免同页重复请求 /api/clusters）
+let clustersLoaded = false;
+// 在途的集群配置请求（并发调用复用同一请求，避免重复发起）
+let clustersLoadPromise = null;
 
 // 加载集群配置列表（包括已停用的）
 // 可在任何页面安全调用：缓存集群数据 + 更新集群选择器，仅当存在配置表格时才渲染
-async function loadClusterConfigs() {
+// force=true 时强制刷新（新增 / 编辑 / 启停 / 删除集群后调用）
+async function loadClusterConfigs(force) {
+    if (!force) {
+        if (clustersLoaded && allClustersCache.length > 0) return; // 已加载，直接复用
+        if (clustersLoadPromise) return clustersLoadPromise;       // 在途请求去重
+    }
+    clustersLoadPromise = doLoadClusterConfigs();
+    try {
+        await clustersLoadPromise;
+    } finally {
+        clustersLoadPromise = null;
+    }
+}
+
+// 实际拉取并渲染集群配置
+async function doLoadClusterConfigs() {
     try {
         showLoading();
         const response = await fetch('/api/clusters');
@@ -1842,6 +1866,7 @@ async function loadClusterConfigs() {
         }
 
         allClustersCache = data.data || [];
+        clustersLoaded = true;
 
         // 渲染配置表格（仅集群配置页存在，防御性检查所有DOM操作）
         try {
@@ -2037,7 +2062,7 @@ function refreshClusterLists() {
     if (document.getElementById('portalClusters')) {
         loadPortalClusters();
     } else {
-        loadClusterConfigs();
+        loadClusterConfigs(true); // 集群增删改后强制刷新缓存
     }
 }
 

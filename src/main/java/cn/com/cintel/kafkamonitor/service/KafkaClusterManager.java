@@ -55,6 +55,28 @@ public class KafkaClusterManager {
     /** 时序数据缓存（key: 集群|指标类型|小时数） */
     private final Map<String, CachedTimeSeries> timeSeriesCache = new ConcurrentHashMap<>();
 
+    /** 时序缓存最大条目数，超出后先清理过期项 */
+    private static final int MAX_TIME_SERIES_CACHE_ENTRIES = 200;
+
+    /** 分区级健康 / 分区问题结果缓存有效期（毫秒）：describeTopics 开销大，短缓存避免健康页反复阻塞请求线程 */
+    private static final long CLUSTER_HEALTH_CACHE_MS = 30_000L;
+
+    /** 集群健康指标缓存（key: 集群名） */
+    private final Map<String, CachedValue<Map<String, Object>>> clusterHealthCache = new ConcurrentHashMap<>();
+
+    /** 分区问题明细缓存（key: 集群名） */
+    private final Map<String, CachedValue<List<Map<String, Object>>>> partitionIssuesCache = new ConcurrentHashMap<>();
+
+    /** 通用 TTL 缓存条目 */
+    private static class CachedValue<T> {
+        final T data;
+        final long expireAt;
+        CachedValue(T data, long expireAt) {
+            this.data = data;
+            this.expireAt = expireAt;
+        }
+    }
+
     /** 时序数据缓存条目 */
     private static class CachedTimeSeries {
         final Map<String, Object> data;
@@ -283,10 +305,26 @@ public class KafkaClusterManager {
     }
 
     /**
-     * 获取集群分区级健康指标（含副本/ISR/离线分区/控制器/Leader分布）
-     * 通过 AdminClient describeTopics + describeCluster 实时计算
+     * 获取集群分区级健康指标（含副本/ISR/离线分区/控制器/Leader分布）。
+     * <p>结果带 30s TTL 缓存：方法内部会全量 describeTopics，开销较大，
+     * 健康页刷新与定时采集重复调用时直接命中缓存，避免阻塞请求线程。
      */
     public Map<String, Object> getClusterHealth(String clusterName) {
+        long nowMs = System.currentTimeMillis();
+        CachedValue<Map<String, Object>> cached = clusterHealthCache.get(clusterName);
+        if (cached != null && cached.expireAt > nowMs) {
+            return cached.data;
+        }
+        Map<String, Object> data = computeClusterHealth(clusterName);
+        // 仅缓存成功结果：失败时下次调用立即重试，避免把异常状态缓存住
+        if (Boolean.TRUE.equals(data.get("success"))) {
+            clusterHealthCache.put(clusterName, new CachedValue<>(data, nowMs + CLUSTER_HEALTH_CACHE_MS));
+        }
+        return data;
+    }
+
+    /** 实际计算集群分区级健康指标（无缓存） */
+    private Map<String, Object> computeClusterHealth(String clusterName) {
         Map<String, Object> data = new LinkedHashMap<>();
         AdminClient adminClient;
         try {
@@ -359,9 +397,22 @@ public class KafkaClusterManager {
     }
 
     /**
-     * 获取存在副本不足 / 离线分区的 Topic 明细（供健康页表格展示）
+     * 获取存在副本不足 / 离线分区的 Topic 明细（供健康页表格展示）。
+     * <p>与 {@link #getClusterHealth(String)} 共享同样的 30s TTL 缓存策略，避免健康页重复全量 describeTopics。
      */
     public List<Map<String, Object>> getPartitionIssues(String clusterName) {
+        long nowMs = System.currentTimeMillis();
+        CachedValue<List<Map<String, Object>>> cached = partitionIssuesCache.get(clusterName);
+        if (cached != null && cached.expireAt > nowMs) {
+            return cached.data;
+        }
+        List<Map<String, Object>> result = computePartitionIssues(clusterName);
+        partitionIssuesCache.put(clusterName, new CachedValue<>(result, nowMs + CLUSTER_HEALTH_CACHE_MS));
+        return result;
+    }
+
+    /** 实际计算分区问题明细（无缓存） */
+    private List<Map<String, Object>> computePartitionIssues(String clusterName) {
         List<Map<String, Object>> result = new ArrayList<>();
         try {
             AdminClient adminClient = adminService.getAdminClient(clusterName);
@@ -471,10 +522,7 @@ public class KafkaClusterManager {
         result.put("metrics", new ArrayList<>(groupedByKey.keySet()));
         result.put("datasets", datasets);
 
-        if (timeSeriesCache.size() > 200) {
-            timeSeriesCache.clear();
-        }
-        timeSeriesCache.put(cacheKey, new CachedTimeSeries(result, nowMs + TIME_SERIES_CACHE_MS));
+        putTimeSeriesCache(cacheKey, new CachedTimeSeries(result, nowMs + TIME_SERIES_CACHE_MS));
         return result;
     }
 
@@ -492,11 +540,20 @@ public class KafkaClusterManager {
         }
 
         Map<String, Object> data = buildMultiTimeSeries(clusterName, types, hours);
-        if (timeSeriesCache.size() > 200) {
-            timeSeriesCache.clear();
-        }
-        timeSeriesCache.put(cacheKey, new CachedTimeSeries(data, nowMs + TIME_SERIES_CACHE_MS));
+        putTimeSeriesCache(cacheKey, new CachedTimeSeries(data, nowMs + TIME_SERIES_CACHE_MS));
         return data;
+    }
+
+    /** 写入时序缓存：超限时先清理过期项，避免整表清空造成缓存抖动 */
+    private void putTimeSeriesCache(String cacheKey, CachedTimeSeries entry) {
+        if (timeSeriesCache.size() > MAX_TIME_SERIES_CACHE_ENTRIES) {
+            long now = System.currentTimeMillis();
+            timeSeriesCache.entrySet().removeIf(e -> e.getValue().expireAt <= now);
+        }
+        if (timeSeriesCache.size() > MAX_TIME_SERIES_CACHE_ENTRIES) {
+            timeSeriesCache.clear(); // 极端情况才整体清空，避免内存无界增长
+        }
+        timeSeriesCache.put(cacheKey, entry);
     }
 
     private Map<String, Object> buildMultiTimeSeries(String clusterName, List<String> types, int hours) {
