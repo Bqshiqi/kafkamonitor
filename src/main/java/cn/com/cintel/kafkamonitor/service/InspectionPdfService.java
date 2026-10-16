@@ -24,6 +24,8 @@ import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 巡检报告 PDF 渲染（基于 OpenPDF 直接排版）。
@@ -44,14 +46,29 @@ public class InspectionPdfService {
 
     /** 系统常见 CJK 字体候选（按优先级） */
     private static final String[] SYSTEM_FONT_CANDIDATES = {
+            // Windows
             "C:/Windows/Fonts/msyh.ttc",
+            "C:/Windows/Fonts/msyh.ttf",
+            "C:/Windows/Fonts/msyhbd.ttc",
             "C:/Windows/Fonts/simhei.ttf",
             "C:/Windows/Fonts/simsun.ttc",
+            "C:/Windows/Fonts/simkai.ttf",
+            "C:/Windows/Fonts/Deng.ttf",
+            // Linux（Debian/Ubuntu 常见打包位置）
             "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
             "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/truetype/arphic/uming.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+            "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+            // 容器镜像 / 其它发行版常见位置
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/chinese/TrueType/uming.ttf",
+            // macOS
             "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
             "/Library/Fonts/Arial Unicode.ttf"
     };
 
@@ -107,11 +124,18 @@ public class InspectionPdfService {
 
         // 风险与建议
         doc.add(sectionTitle("三、风险与建议", sectionFont));
-        doc.add(buildRiskSection(report, bodyFont, smallFont));
+        // 注意：不能把整节内容包成单个 com.lowagie.text.List 再整体 add，
+        // 那样不会跨页分页，超出一页的内容会被静默裁掉（表现为 PDF 只有 1 页、后续章节为空）。
+        // 改为逐个元素添加，交由 Document 正常分页。
+        for (Element e : buildRiskSection(report, bodyFont, smallFont)) {
+            doc.add(e);
+        }
 
         // 巡检明细
         doc.add(sectionTitle("四、巡检明细", sectionFont));
-        doc.add(buildDetailSection(report, font, bodyFont, boldFont, smallFont));
+        for (Element e : buildDetailSection(report, font, bodyFont, boldFont, smallFont)) {
+            doc.add(e);
+        }
 
         doc.close();
         return out.toByteArray();
@@ -182,16 +206,13 @@ public class InspectionPdfService {
         return table;
     }
 
-    private Element buildRiskSection(InspectionReportResult r, Font bodyFont, Font smallFont) {
-        com.lowagie.text.List list = new com.lowagie.text.List(false, 14f);
-        list.setListSymbol("");
-        int count = 0;
+    private List<Element> buildRiskSection(InspectionReportResult r, Font bodyFont, Font smallFont) {
+        List<Element> elements = new ArrayList<>();
         if (r.getDimensions() != null) {
             for (InspectionDimensionResult d : r.getDimensions()) {
                 if (d.getItems() == null) continue;
                 for (InspectionItemResult i : d.getItems()) {
                     if (!"FAIL".equals(i.getStatus()) && !"WARN".equals(i.getStatus())) continue;
-                    count++;
                     StringBuilder sb = new StringBuilder();
                     sb.append("[").append("FAIL".equals(i.getStatus()) ? "失败" : "警告").append("] ")
                             .append("[").append(safe(i.getSeverity())).append("] ")
@@ -202,34 +223,36 @@ public class InspectionPdfService {
                     if (i.getSuggestion() != null && !"-".equals(i.getSuggestion()) && !i.getSuggestion().isBlank()) {
                         sb.append("（建议：").append(i.getSuggestion()).append("）");
                     }
-                    list.add(new Paragraph(sb.toString(), bodyFont));
+                    Paragraph p = new Paragraph(sb.toString(), bodyFont);
+                    p.setSpacingAfter(4f);
+                    elements.add(p);
                 }
             }
         }
-        if (count == 0) {
+        if (elements.isEmpty()) {
             Paragraph ok = new Paragraph("未发现风险项，集群状态良好。", bodyFont);
             ok.setSpacingAfter(14f);
-            return ok;
+            elements.add(ok);
         }
-        return list;
+        return elements;
     }
 
-    private Element buildDetailSection(InspectionReportResult r, BaseFont font, Font bodyFont, Font boldFont, Font smallFont) throws Exception {
-        com.lowagie.text.List wrapper = new com.lowagie.text.List(false, 0f);
-        wrapper.setListSymbol("");
+    private List<Element> buildDetailSection(InspectionReportResult r, BaseFont font, Font bodyFont, Font boldFont, Font smallFont) throws Exception {
+        List<Element> elements = new ArrayList<>();
         if (r.getDimensions() == null || r.getDimensions().isEmpty()) {
-            wrapper.add(new Paragraph("无明细数据。", bodyFont));
-            return wrapper;
+            elements.add(new Paragraph("无明细数据。", bodyFont));
+            return elements;
         }
         for (InspectionDimensionResult d : r.getDimensions()) {
             Paragraph h = new Paragraph(safe(d.getName()) + "（权重 " + d.getWeight() + "% · " + d.getScore() + " 分）", boldFont);
-            h.setSpacingBefore(6f);
+            h.setSpacingBefore(10f);
             h.setSpacingAfter(4f);
-            wrapper.add(h);
+            elements.add(h);
 
             PdfPTable table = new PdfPTable(new float[]{0.9f, 2.2f, 2.1f, 0.9f, 4.2f});
             table.setWidthPercentage(100);
             table.setSpacingAfter(10f);
+            table.setSplitLate(false); // 允许跨页拆分，避免整表溢出被裁掉
             String[] headers = {"状态", "巡检项", "实测值", "级别", "结论与建议"};
             for (String hd : headers) {
                 PdfPCell c = new PdfPCell(new Phrase(hd, boldFont));
@@ -252,9 +275,10 @@ public class InspectionPdfService {
                     table.addCell(bodyCell(sb.toString(), smallFont, Element.ALIGN_LEFT));
                 }
             }
-            wrapper.add(table);
+            table.setHeaderRows(1); // 表格跨页时重复表头
+            elements.add(table);
         }
-        return wrapper;
+        return elements;
     }
 
     // ==================== 单元格工具 ====================

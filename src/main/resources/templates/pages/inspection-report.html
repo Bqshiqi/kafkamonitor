@@ -15,12 +15,42 @@
         </div>
     </div>
 
+    <!-- 历史报告（置于明细之上） -->
+    <div class="card">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                <h6 class="card-title mb-0"><i class="bi bi-clock-history me-1"></i>历史报告</h6>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="text-muted" style="font-size:12px;">按天筛选</span>
+                    <input type="date" class="form-control form-control-sm" id="insHistoryDate" style="width:160px;" onchange="loadInspectionHistory()">
+                    <button class="btn btn-sm btn-outline-secondary" onclick="clearInsHistoryDate()">全部</button>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="loadInspectionHistory()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+                </div>
+            </div>
+            <div id="insHistorySummary" class="text-muted mb-2" style="font-size:12px;"></div>
+            <div class="table-container">
+                <table class="table">
+                    <thead><tr>
+                        <th>巡检时间</th><th>评分</th><th>评级</th><th>通过</th><th>警告</th><th>失败</th><th>方式</th><th style="width:190px;">操作</th>
+                    </tr></thead>
+                    <tbody id="insHistoryBody"><tr><td colspan="8" class="text-muted">加载中...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 报告明细（展示在历史报告下方） -->
+    <div class="section-header" style="margin-top:24px;margin-bottom:12px;">
+        <h5 class="mb-0"><i class="bi bi-file-earmark-text me-2"></i>报告明细</h5>
+        <span class="text-muted" id="insCurrentReport" style="font-size:12px;"></span>
+    </div>
+
     <!-- 空状态 -->
     <div class="card" id="insEmpty">
         <div class="empty-state">
             <i class="bi bi-clipboard2-pulse"></i>
-            <h5>尚未执行巡检</h5>
-            <p>点击右上角「立即巡检」，对当前集群的可用性与性能进行一次健康体检</p>
+            <h5>尚未选择报告</h5>
+            <p>点击上方历史报告的「查看」查看明细，或点击右上角「立即巡检」生成新报告</p>
         </div>
     </div>
 
@@ -61,30 +91,6 @@
             <div class="card-body">
                 <h6 class="card-title"><i class="bi bi-card-list me-1"></i>巡检明细</h6>
                 <div id="insDetails"><div class="text-muted">暂无数据</div></div>
-            </div>
-        </div>
-    </div>
-
-    <!-- 历史报告 -->
-    <div class="card mt-4">
-        <div class="card-body">
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                <h6 class="card-title mb-0"><i class="bi bi-clock-history me-1"></i>历史报告</h6>
-                <div class="d-flex align-items-center gap-2">
-                    <span class="text-muted" style="font-size:12px;">按天筛选</span>
-                    <input type="date" class="form-control form-control-sm" id="insHistoryDate" style="width:160px;" onchange="loadInspectionHistory()">
-                    <button class="btn btn-sm btn-outline-secondary" onclick="clearInsHistoryDate()">全部</button>
-                    <button class="btn btn-sm btn-outline-secondary" onclick="loadInspectionHistory()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
-                </div>
-            </div>
-            <div id="insHistorySummary" class="text-muted mb-2" style="font-size:12px;"></div>
-            <div class="table-container">
-                <table class="table">
-                    <thead><tr>
-                        <th>巡检时间</th><th>评分</th><th>评级</th><th>通过</th><th>警告</th><th>失败</th><th>方式</th><th style="width:190px;">操作</th>
-                    </tr></thead>
-                    <tbody id="insHistoryBody"><tr><td colspan="8" class="text-muted">加载中...</td></tr></tbody>
-                </table>
             </div>
         </div>
     </div>
@@ -211,6 +217,9 @@
           renderInspectionReport(data.data);
           showToast('巡检完成，健康总分 ' + data.data.score, 'success');
           loadInspectionHistory();
+          // 明细位于历史报告下方，滚动到明细区域
+          const box = document.getElementById('insResult');
+          if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } catch (e) {
           showToast('巡检请求失败：' + e.message, 'error');
         } finally {
@@ -226,6 +235,14 @@
         const box = document.getElementById('insResult');
         if (empty) empty.style.display = 'none';
         if (box) box.style.display = 'block';
+
+        // 明细区标题右侧展示当前查看的报告信息
+        const who = document.getElementById('insCurrentReport');
+        if (who) {
+          who.textContent = '报告编号：' + (r.reportNo || '-') +
+            (r.endTime ? ' · 巡检时间：' + fmtTime(r.endTime) : '') +
+            (r.triggerType ? ' · 方式：' + (r.triggerType === 'SCHEDULE' ? '定时' : '手动') : '');
+        }
 
         insText('insScore', r.score, r.score < 60);
         insText('insGrade', r.gradeName, r.grade === 'DANGER');
@@ -459,7 +476,9 @@
             return;
           }
           renderInspectionReport(data.data);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          // 明细展示在历史报告下方，滚动到明细区域而不是页面顶部
+          const box = document.getElementById('insResult');
+          if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } catch (e) {
           showToast('读取报告失败：' + e.message, 'error');
         }

@@ -192,6 +192,18 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 > 登录失败锁定策略当前为内置常量：**连续失败 5 次锁定 15 分钟**（持久化到 `sys_user` 表，多实例部署同样有效）；管理员可在「系统管理 → 用户管理」手动解锁。
 > 权限模型为 RBAC：用户可拥有多个角色，权限取并集；所有写接口由 `@RequirePermission` 强制鉴权，未标注的 `/api` 写请求默认拒绝。
 
+## 巡检报告 PDF 导出
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `inspection.pdf.font-path` | 空 | 导出 PDF 使用的字体文件（.ttf/.ttc/.otf）。留空则按顺序自动探测系统 CJK 字体（Windows：`msyh.ttc`/`simhei.ttf`/`simsun.ttc`；Linux：`wqy-zenhei`/`wqy-microhei`/`Noto Sans CJK`；macOS：`PingFang`）。均未找到时回退内置 `STSong-Light`（**非嵌入**，依赖阅读器字体替换） |
+| `inspection.retention-days` | 30 | 巡检报告保留天数，每日 03:30 自动清理 |
+
+> 日志出现 `未找到可嵌入的中文字体，回退使用内置 CJK 字体 STSong-Light（非嵌入）` 时，PDF 内中文通常仍能正常显示（多数阅读器会做字体替换），但文件**不自带字体**。
+> 若要消除该提示并保证在任意阅读器显示一致，任选其一：
+> 1. 在服务器安装 CJK 字体（Debian/Ubuntu：`apt install fonts-wqy-microhei` 或 `fonts-noto-cjk`）后重启应用；
+> 2. 直接指定字体文件，例如 `inspection.pdf.font-path=C:/Windows/Fonts/simhei.ttf`（Linux 示例 `/usr/share/fonts/truetype/wqy/wqy-microhei.ttc`）。
+
 ## 性能优化
 
 ```bash
