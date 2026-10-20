@@ -300,7 +300,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 ## 7. 页面设计
 
 ### 7.1 入口
-新增独立页面 `/page/consumption-stat`（侧边栏「监控」分组：**消费量统计**）。可选在 Topic 详情页增加带 topic 参数的跳转入口。
+新增独立页面 `/page/consumption-stat`（侧边栏「概览与监控」分组：**消费量统计**）。可选在 Topic 详情页增加带 topic 参数的跳转入口。
 
 ### 7.2 页面结构
 

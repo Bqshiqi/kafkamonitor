@@ -10,7 +10,7 @@ Kafka Monitor 支持两种配置方式（优先级从高到低）：
 
 ## 数据库配置（推荐）
 
-启动应用后，访问「集群配置」页面（`/page/cluster-config`），点击「添加集群」即可通过 Web UI 配置。配置自动持久化到 MySQL `kafka_cluster` 表。
+启动应用后，访问「集群配置」页面（`/page/cluster-config`，入口：集群选择门户右上角「集群管理」，或进入监控后侧边栏「系统管理 → 集群配置」），点击「添加集群」即可通过 Web UI 配置。配置自动持久化到 MySQL `kafka_cluster` 表。
 
 ## 配置文件方式
 
@@ -160,7 +160,7 @@ mvn clean package -DskipTests
 java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 ```
 
-访问 http://localhost:8080，首次使用需在「集群配置」页面添加集群。
+访问 http://localhost:8080，首次使用需在「集群配置」页面（集群门户「集群管理」或侧边栏「系统管理 → 集群配置」）添加集群。
 
 ## 故障排查
 

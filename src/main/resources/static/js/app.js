@@ -89,6 +89,24 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
+// 侧边栏滚动位置保持
+// 侧边栏整栏滚动（品牌区、底部卡片一起滚）。点击菜单跳转后页面重建、scrollTop 归零，
+// 看起来像「左侧跳了一下」；这里把它记在 sessionStorage，每次加载还原，点击前后左侧不动。
+document.addEventListener('DOMContentLoaded', function() {
+    var SIDEBAR_SCROLL_KEY = 'sidebar-scroll-top';
+    var sidebar = document.querySelector('.sidebar');
+    if (!sidebar) return;
+    // 折叠态（仅图标）高度与展开态不同，不做还原/记忆，避免把展开态的位置覆盖掉
+    if (sidebar.classList.contains('collapsed')) return;
+
+    var saved = parseInt(sessionStorage.getItem(SIDEBAR_SCROLL_KEY) || '0', 10);
+    if (saved > 0) sidebar.scrollTop = saved;
+
+    sidebar.addEventListener('scroll', function() {
+        sessionStorage.setItem(SIDEBAR_SCROLL_KEY, String(sidebar.scrollTop));
+    }, { passive: true });
+});
+
 // 页面初始化：根据 URL 路径加载对应数据（先匹配更具体的路径）
 async function initPage() {
     var path = window.location.pathname;

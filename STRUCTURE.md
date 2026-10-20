@@ -153,7 +153,7 @@ kafkamonitor/
 │   │       │   │   ├── broker-health.html            # Broker/分区级健康
 │   │       │   │   ├── rebalance.html                # 消费者组重平衡
 │   │       │   │   ├── alerts.html                   # 告警与通知
-│   │       │   │   ├── cluster-config.html           # 集群配置（经门户进入）
+│   │       │   │   ├── cluster-config.html           # 集群配置（门户「集群管理」或侧边栏「系统管理」进入）
 │   │       │   │   ├── connect.html                  # Connect监控
 │   │       │   │   ├── users.html                    # 用户管理（系统管理）
 │   │       │   │   ├── roles.html                    # 角色权限（系统管理）
@@ -211,9 +211,9 @@ kafkamonitor/
 | 文件 | 职责 |
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
-| `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页，支持折叠（图标+悬浮文字） |
-| `pages/*.html` | 19 个功能页面（监控侧边栏 14 个 + 系统管理 3 个 + 门户与集群配置页），通过 `th:replace` 注入到布局模板 |
-| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
+| `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页；5 组 18 项（概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理），支持折叠（图标+悬浮文字），「系统管理」组按权限显隐 |
+| `pages/*.html` | 19 个功能页面（监控侧边栏 15 个 + 系统管理 4 个 + 集群选择门户），通过 `th:replace` 注入到布局模板 |
+| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠与滚动位置保持（`sessionStorage`）、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
 | `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
 ### 数据库迁移脚本
