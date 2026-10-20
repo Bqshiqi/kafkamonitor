@@ -137,10 +137,10 @@
                                 <th style="white-space:nowrap;">维度</th>
                                 <th style="min-width:180px;">巡检项</th>
                                 <th>启用</th>
-                                <th>严重级别</th>
-                                <th>判定方向</th>
-                                <th style="width:100px;">通过阈值</th>
-                                <th style="width:100px;">警告阈值</th>
+                                <th style="white-space:nowrap;min-width:88px;">严重级别</th>
+                                <th style="white-space:nowrap;min-width:112px;">判定方向</th>
+                                <th style="width:110px;min-width:110px;">通过阈值</th>
+                                <th style="width:110px;min-width:110px;">警告阈值</th>
                                 <th style="white-space:nowrap;">超阈值判失败</th>
                                 <th style="min-width:180px;">阈值说明</th>
                             </tr></thead>
@@ -569,8 +569,8 @@
             '<td>' + escapeHtml(c.itemName || '') +
               '<div class="text-muted" style="font-size:11px;">' + escapeHtml(c.itemCode || '') + '</div></td>' +
             '<td><input type="checkbox" class="form-check-input ins-cfg-enabled"' + (c.enabled ? ' checked' : '') + '></td>' +
-            '<td><select class="form-select form-select-sm ins-cfg-severity">' + sevOpts + '</select></td>' +
-            '<td><select class="form-select form-select-sm ins-cfg-dir" onchange="insToggleDir(this)">' + dirOpts + '</select></td>' +
+            '<td><select class="form-select form-select-sm ins-cfg-severity" style="min-width:88px;">' + sevOpts + '</select></td>' +
+            '<td><select class="form-select form-select-sm ins-cfg-dir" style="min-width:112px;" onchange="insToggleDir(this)">' + dirOpts + '</select></td>' +
             '<td><input type="number" step="any" class="form-control form-control-sm ins-cfg-pass" value="' + num(t.pass) + '"' + (none ? ' disabled' : '') + '></td>' +
             '<td><input type="number" step="any" class="form-control form-control-sm ins-cfg-warn" value="' + num(t.warn) + '"' + (none ? ' disabled' : '') + '></td>' +
             '<td class="text-center"><input type="checkbox" class="form-check-input ins-cfg-fail"' + (t.failEnabled ? ' checked' : '') + (none ? ' disabled' : '') + '></td>' +
