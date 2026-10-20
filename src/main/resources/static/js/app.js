@@ -156,6 +156,9 @@ async function initPage() {
         loadMonitorCharts();
     } else if (path.includes('/page/connect')) {
         loadConnectors();
+    } else if (path.endsWith('/page/acl')) {
+        // 注意：用 endsWith 精确匹配，避免被 /page/alerts 的 includes 规则命中
+        loadAcls();
     } else if (path.includes('/page/overview')) {
         // 集群总览（当前集群）：二级页签 总览 / 节点 / 拓扑，按页签懒加载
         initClusterTabs();

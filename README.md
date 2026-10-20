@@ -28,6 +28,7 @@
 9. **监控图表** — 节点状态分布饼图、Topic分区排行柱状图、消费者组Lag积压量、Topic生产速率与消费者组消费速率时序折线；支持 **WebSocket 实时推送**（打开「实时推送」开关自动刷新）、**历史趋势回看**（1h/6h/24h 时间范围切换）
 10. **集群配置** — 可视化添加/编辑/启用/禁用集群，支持 PLAINTEXT/SSL/SASL/Kerberos；入口：集群门户「集群管理」或侧边栏「系统管理 → 集群配置」
 11. **Connect监控** — Kafka Connect 连接器管理，支持一个集群关联多个 Connect 实例，查看/创建/删除/暂停/恢复/重启 Connector 与 Task
+12. **ACL 管理** — 基于 AdminClient `describeAcls` / `createAcls` / `deleteAcls` 的 Kafka 权限管理：按 Principal / Host / 资源类型（Topic / Group / Cluster / TransactionalId / DelegationToken）/ 资源名 / 操作 / 权限类型组合查询，支持 LITERAL 与 PREFIXED 两种资源匹配模式；可新增 ALLOW / DENY 授权并按条件删除（删除前二次确认）；权限：`acl:view` / `acl:manage`（ADMIN/OPERATOR 全量，VIEWER 仅查看）
 
 ### 安全与审计
 12. **用户 / 角色 / 审计** — RBAC 多角色权限（内置 `ADMIN`/`OPERATOR`/`VIEWER` + 自定义角色与细粒度权限点，服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝）；操作审计日志（登录事件与关键写操作，支持条件过滤与 CSV 导出，默认保留 180 天）；登录失败锁定（5 次 / 15 分钟）、修改密码、管理员重置后强制改密
@@ -52,7 +53,7 @@
 
 ### 系统
 - **用户认证** — 登录/注销（BCrypt加密 + Session JDBC存储）
-- **侧边栏** — 5 组 18 项（概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理）；固定于视口左侧，内容整栏滚动，**点击菜单跳转后保持原滚动位置**；可折叠为图标模式，悬停显示名称提示
+- **侧边栏** — 5 组 19 项（概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理）；固定于视口左侧，内容整栏滚动，**点击菜单跳转后保持原滚动位置**；可折叠为图标模式，悬停显示名称提示
 - **多集群切换** — 侧边栏「当前集群 + 切换集群」返回集群门户重新选择
 
 ## 技术栈
@@ -109,6 +110,7 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/producer` | 消息生产 |
 | `/page/monitor` | 监控图表 |
 | `/page/connect` | Connect监控 |
+| `/page/acl` | ACL 管理（需 `acl:view`） |
 | `/page/users` | 用户管理（系统管理，需 `user:manage`） |
 | `/page/roles` | 角色权限（系统管理，需 `role:manage`） |
 | `/page/audit` | 审计日志（系统管理，需 `audit:view`） |

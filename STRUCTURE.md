@@ -24,6 +24,7 @@ kafkamonitor/
 │   │   │   │   ├── KafkaClusterController.java       # 集群CRUD
 │   │   │   │   ├── KafkaController.java              # Kafka REST API
 │   │   │   │   ├── KafkaConnectController.java       # Kafka Connect REST API
+│   │   │   │   ├── KafkaAclController.java           # Kafka ACL 查询/新增/删除
 │   │   │   │   ├── ExportController.java             # 数据导出(CSV/JSON)
 │   │   │   │   ├── InspectionController.java         # 巡检报告接口
 │   │   │   │   ├── ConsumptionStatController.java    # 消费/生产量统计接口
@@ -95,6 +96,7 @@ kafkamonitor/
 │   │   │   │   ├── KafkaClusterService.java          # 集群CRUD业务
 │   │   │   │   ├── KafkaConnectService.java          # Kafka Connect REST API 代理
 │   │   │   │   ├── ConnectClusterService.java        # Connect 实例管理（一对多）
+│   │   │   │   ├── KafkaAclService.java              # Kafka ACL（describeAcls/createAcls/deleteAcls）
 │   │   │   │   ├── KafkaMessageService.java          # 消息收发
 │   │   │   │   ├── MetricsCollectorService.java      # 定时指标采集
 │   │   │   │   ├── MonitorWebSocketService.java      # 监控数据实时推送(15s)
@@ -135,7 +137,9 @@ kafkamonitor/
 │   │       │   ├── V17__create_inspection_config_tables.sql  # 巡检项配置/设置
 │   │       │   ├── V18__add_inspection_permissions.sql      # 巡检权限种子
 │   │       │   ├── V19__create_consumption_stat_tables.sql   # 消费/生产统计5表
-│   │       │   └── V20__add_consumption_permissions.sql      # 消费量统计权限种子
+│   │       │   ├── V20__add_consumption_permissions.sql      # 消费量统计权限种子
+│   │       │   ├── V21__add_alert_event_cluster_status_index.sql # 告警事件索引
+│   │       │   └── V22__add_acl_permissions.sql              # ACL 权限种子
 │   │       ├── templates/
 │   │       │   ├── fragments/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
@@ -155,6 +159,7 @@ kafkamonitor/
 │   │       │   │   ├── alerts.html                   # 告警与通知
 │   │       │   │   ├── cluster-config.html           # 集群配置（门户「集群管理」或侧边栏「系统管理」进入）
 │   │       │   │   ├── connect.html                  # Connect监控
+│   │       │   │   ├── acl.html                      # ACL 管理（查询/新增/删除）
 │   │       │   │   ├── users.html                    # 用户管理（系统管理）
 │   │       │   │   ├── roles.html                    # 角色权限（系统管理）
 │   │       │   │   ├── audit.html                    # 审计日志（系统管理）
@@ -199,6 +204,7 @@ kafkamonitor/
 | `KafkaClusterManager` | 集群节点/Topic/消费者组/性能指标核心逻辑，以及运维操作（消费位点重置、按位点截断消息、副本重分配、Leader 选举、删除消费者组） |
 | `KafkaClusterService` | 集群配置 CRUD |
 | `KafkaMessageService` | 消息消费/生产 |
+| `KafkaAclService` | Kafka ACL 管理（describeAcls / createAcls / deleteAcls，含资源类型与匹配模式校验） |
 | `MetricsCollectorService` | 每30秒采集指标快照到 MySQL（Lag、在线状态、Topic/消费者组速率、性能指标等） |
 | `MetricsSnapshotRepository` | 指标时序数据查询、去重、过期清理 |
 | `PermissionService` / `PermissionInterceptor` | RBAC 权限解析（用户→角色→权限）与写接口强制鉴权（未标注的写请求默认拒绝） |
@@ -211,8 +217,8 @@ kafkamonitor/
 | 文件 | 职责 |
 |------|------|
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
-| `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页；5 组 18 项（概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理），支持折叠（图标+悬浮文字），「系统管理」组按权限显隐 |
-| `pages/*.html` | 19 个功能页面（监控侧边栏 15 个 + 系统管理 4 个 + 集群选择门户），通过 `th:replace` 注入到布局模板 |
+| `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页；5 组 19 项（概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理），支持折叠（图标+悬浮文字），「系统管理」组按权限显隐 |
+| `pages/*.html` | 20 个功能页面（监控侧边栏 16 个 + 系统管理 4 个 + 集群选择门户），通过 `th:replace` 注入到布局模板 |
 | `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠与滚动位置保持（`sessionStorage`）、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
 | `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
@@ -240,8 +246,10 @@ kafkamonitor/
 | V18 | 权限种子 | `inspection:view` / `inspection:run` / `inspection:export` / `inspection:config` |
 | V19 | 消费/生产统计 5 表 | `consumer_stat_topic` / `consumer_offset_baseline` / `consumer_hourly_stat` / `topic_offset_baseline` / `produce_hourly_stat` |
 | V20 | 权限种子 | `consumption:view` / `consumption:config` |
+| V21 | `alert_event` 索引 | 集群 + 状态查询索引 |
+| V22 | 权限种子 | `acl:view` / `acl:manage` |
 
-> ⚠️ **Flyway 当前未自动生效**：项目缺少 `spring-boot-flyway` 依赖，启动无 Flyway 日志、`flyway_schema_history` 表也不存在。新表与种子数据需手动执行项目根目录的 `database_init.sql` 创建。
+> Flyway 已生效（`pom.xml` 含 `flyway-core` + `flyway-mysql`，`spring.flyway.enabled=true`），启动时自动执行 `db/migration` 下未应用的脚本；`database_init.sql` 为手动初始化脚本（含同样的建表与权限种子），二者保持同步。
 
 ## 页面架构
 

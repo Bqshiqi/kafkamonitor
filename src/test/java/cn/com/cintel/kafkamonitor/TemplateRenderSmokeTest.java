@@ -21,7 +21,7 @@ class TemplateRenderSmokeTest {
     private static final String[] PAGES = {
             "pages/clusters", "pages/topics", "pages/consumers",
             "pages/producers", "pages/performance", "pages/messages", "pages/producer",
-            "pages/monitor", "pages/cluster-config", "pages/connect", "pages/overview",
+            "pages/monitor", "pages/cluster-config", "pages/connect", "pages/acl", "pages/overview",
             "pages/alerts", "pages/broker-health", "pages/rebalance",
             "pages/inspection-report", "pages/consumption-stat",
             "pages/users", "pages/roles", "pages/audit"

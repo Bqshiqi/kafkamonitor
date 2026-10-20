@@ -55,7 +55,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **消费者组重平衡监控**：`/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），支持查看单个组重平衡趋势与成员/分区分配明细
 
 ### 安全与审计 ✨
-- **RBAC 角色权限**：用户可分配多个角色，权限取并集；内置 `ADMIN`（全部）/`OPERATOR`（监控 + 运维）/`VIEWER`（只读），支持自定义角色与细粒度权限点（14 个，含 集群/Topic/消费者组/分区/消息/Connect/告警/系统）；服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝
+- **RBAC 角色权限**：用户可分配多个角色，权限取并集；内置 `ADMIN`（全部）/`OPERATOR`（监控 + 运维）/`VIEWER`（只读），支持自定义角色与细粒度权限点（16 个，含 集群/Topic/消费者组/分区/消息/Connect/ACL/告警/系统）；服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝
 - **登录安全**：连续 5 次失败锁定 15 分钟（DB 持久化）、记录最近登录时间/IP、修改密码、管理员重置后强制改密
 - **操作审计**：`@Audit` + AOP 记录关键写操作与登录事件（用户 / 集群 / 资源 / 结果 / IP / 参数摘要脱敏），支持条件查询与 CSV 导出，默认保留 180 天
 - **系统管理页面**（侧边栏「系统管理」分组按权限显示）：集群配置 `/page/cluster-config`（`cluster:manage`）、用户管理 `/page/users`（`user:manage`）、角色权限 `/page/roles`（`role:manage`）、审计日志 `/page/audit`（`audit:view`）
@@ -94,6 +94,15 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 行内展开详情：Task 列表 + 错误 trace + 完整配置
 - 创建 / 删除 / 暂停 / 恢复 / 重启 Connector 与 Task
 
+### ACL 管理 ✨
+- 基于 AdminClient `describeAcls` / `createAcls` / `deleteAcls`，管理 Broker 侧访问控制列表
+- 查询条件：Principal / Host / 资源类型（TOPIC、GROUP、CLUSTER、TRANSACTIONAL_ID、DELEGATION_TOKEN）/ 资源名 / 操作 / 权限类型，留空即「全部」
+- 新增：资源匹配模式支持 LITERAL / PREFIXED，权限类型 ALLOW / DENY；CLUSTER 资源名固定 `kafka-cluster`
+- 删除：按行内完整条件精确删除（二次确认）；接口 `GET/POST/DELETE /api/kafka/{cluster}/acls`
+- 权限：`acl:view` / `acl:manage`（ADMIN、OPERATOR 全量，VIEWER 仅查看）；写操作记入审计日志（`ACL_CREATE` / `ACL_DELETE`）
+- 页面：`/page/acl`（侧边栏「资源与运维 → ACL 管理」）
+- ℹ️ 需 Broker 配置 `authorizer.class.name` 才会生效；DENY 优先于 ALLOW
+
 ### 巡检报告
 - 一键巡检 / 定时巡检（默认关闭），生成带评分、结论、建议的「体检报告」
 - 4 维度 23 项巡检（集群 / Broker / Topic / 消费者组），加权评分 + 严重项封顶；单项失败标记「采集失败」不阻断整体
@@ -113,11 +122,11 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 登录/注销（BCrypt 加密），Session JDBC 存储
 
 ### 界面交互
-- **侧边栏 5 组 18 项**：概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理（按权限显隐）
+- **侧边栏 5 组 19 项**：概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理（按权限显隐）
 - **侧边栏可折叠**：折叠后仅显示图标，鼠标悬停显示名称
 - **侧边栏固定且滚动位置跨页面保持**：固定于视口左侧，内容整栏滚动（品牌区与底部「当前集群 / 用户信息」一起滚），滚动位置存 `sessionStorage`，点击菜单跳转后原样还原
 - **多集群切换**：侧边栏「当前集群 + 切换集群」返回集群门户重新选择
-- **多页面架构**：Thymeleaf 布局 + 片段，19 个独立页面
+- **多页面架构**：Thymeleaf 布局 + 片段，20 个独立页面
 
 ## 技术架构
 

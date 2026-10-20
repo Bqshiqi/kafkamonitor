@@ -87,6 +87,13 @@ public class PageController {
         return "pages/connect";
     }
 
+    /** ACL 管理页（需 acl:view） */
+    @GetMapping("/page/acl")
+    @RequirePermission(PermCodes.ACL_VIEW)
+    public String aclPage() {
+        return "pages/acl";
+    }
+
     /** 集群总览：总览 / 节点 两个页签 */
     @GetMapping("/page/overview")
     public String overviewPage() {

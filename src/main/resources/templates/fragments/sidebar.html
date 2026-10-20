@@ -28,6 +28,7 @@
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'broker-health' ? 'active' : ''}" href="/page/broker-health" data-tooltip="Broker健康"><i class="bi bi-hdd-stack"></i><span>Broker健康</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'rebalance' ? 'active' : ''}" href="/page/rebalance" data-tooltip="重平衡监控"><i class="bi bi-arrow-repeat"></i><span>重平衡监控</span></a></li>
                 <li class="nav-item"><a class="nav-link" th:classappend="${activePage == 'connect' ? 'active' : ''}" href="/page/connect" data-tooltip="Connect监控"><i class="bi bi-plug"></i><span>Connect监控</span></a></li>
+                <li class="nav-item" data-perm="acl:view" style="display:none;"><a class="nav-link" th:classappend="${activePage == 'acl' ? 'active' : ''}" href="/page/acl" data-tooltip="ACL 管理"><i class="bi bi-shield-check"></i><span>ACL 管理</span></a></li>
             </ul>
         </div>
         <div class="nav-section">

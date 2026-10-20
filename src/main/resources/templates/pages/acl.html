@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(title='ACL 管理', activePage='acl', content=~{::page-content})}">
+<th:block th:fragment="page-content">
+    <div class="section-header">
+        <h2><i class="bi bi-shield-lock me-2"></i>Kafka ACL 管理</h2>
+        <div class="section-actions">
+            <button class="btn btn-outline-secondary" onclick="loadAcls()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#aclModal" onclick="resetAclForm()"><i class="bi bi-plus-lg"></i> 新增 ACL</button>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="row g-3 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label">Principal</label>
+                    <input type="text" class="form-control" id="aclFilterPrincipal" placeholder="如 User:alice（可省略 User:）">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">资源类型</label>
+                    <select class="form-select" id="aclFilterResourceType">
+                        <option value="">全部</option>
+                        <option value="TOPIC">TOPIC</option>
+                        <option value="GROUP">GROUP</option>
+                        <option value="CLUSTER">CLUSTER</option>
+                        <option value="TRANSACTIONAL_ID">TRANSACTIONAL_ID</option>
+                        <option value="DELEGATION_TOKEN">DELEGATION_TOKEN</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">资源名</label>
+                    <input type="text" class="form-control" id="aclFilterResourceName" placeholder="如 orders">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">操作</label>
+                    <select class="form-select" id="aclFilterOperation">
+                        <option value="">全部</option>
+                        <option>READ</option><option>WRITE</option><option>CREATE</option><option>DELETE</option>
+                        <option>ALTER</option><option>DESCRIBE</option><option>DESCRIBE_CONFIGS</option>
+                        <option>ALTER_CONFIGS</option><option>CLUSTER_ACTION</option><option>IDEMPOTENT_WRITE</option>
+                        <option>ALL</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">权限类型</label>
+                    <select class="form-select" id="aclFilterPermissionType">
+                        <option value="">全部</option>
+                        <option>ALLOW</option><option>DENY</option>
+                    </select>
+                </div>
+                <div class="col-md-1">
+                    <button class="btn btn-primary w-100" onclick="loadAcls()"><i class="bi bi-search"></i></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="table-container">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>资源类型</th><th>资源名</th><th>匹配模式</th><th>Principal</th>
+                    <th>Host</th><th>操作</th><th>权限</th><th>动作</th>
+                </tr>
+            </thead>
+            <tbody id="aclBody"></tbody>
+        </table>
+        <div id="aclEmpty" class="empty-state" style="display:none;">
+            <i class="bi bi-shield-check"></i>
+            <h5>没有匹配的 ACL</h5>
+            <p>可调整筛选条件，或点击右上角「新增 ACL」添加</p>
+        </div>
+    </div>
+
+    <!-- 新增 ACL -->
+    <div class="modal fade" id="aclModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-shield-plus me-2"></i>新增 ACL</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label">资源类型 <span class="text-danger">*</span></label>
+                        <select class="form-select" id="aclResourceType" onchange="onAclResourceTypeChange()">
+                            <option value="TOPIC">TOPIC</option>
+                            <option value="GROUP">GROUP</option>
+                            <option value="CLUSTER">CLUSTER</option>
+                            <option value="TRANSACTIONAL_ID">TRANSACTIONAL_ID</option>
+                            <option value="DELEGATION_TOKEN">DELEGATION_TOKEN</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">资源名 <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="aclResourceName" placeholder="如 orders；TOPIC 支持 PREFIXED 通配">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">匹配模式</label>
+                        <select class="form-select" id="aclPatternType">
+                            <option value="LITERAL">LITERAL（精确）</option>
+                            <option value="PREFIXED">PREFIXED（前缀）</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Principal <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="aclPrincipal" placeholder="User:alice（可省略 User:）">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Host</label>
+                        <input type="text" class="form-control" id="aclHost" value="*" placeholder="* 表示任意主机">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">操作 <span class="text-danger">*</span></label>
+                        <select class="form-select" id="aclOperation">
+                            <option>READ</option><option>WRITE</option><option>CREATE</option><option>DELETE</option>
+                            <option>ALTER</option><option>DESCRIBE</option><option>DESCRIBE_CONFIGS</option>
+                            <option>ALTER_CONFIGS</option><option>CLUSTER_ACTION</option><option>IDEMPOTENT_WRITE</option>
+                            <option>ALL</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">权限类型 <span class="text-danger">*</span></label>
+                        <select class="form-select" id="aclPermissionType">
+                            <option value="ALLOW">ALLOW</option>
+                            <option value="DENY">DENY</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="alert alert-warning mb-0 mt-3 py-2" style="font-size:12px;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>仅当 Broker 配置了
+                    <code>authorizer.class.name</code>（如 kafka.security.authorizer.AclAuthorizer）时 ACL 才会生效；
+                    DENY 优先于 ALLOW，请谨慎添加。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="aclSaveBtn" onclick="submitAcl()"><i class="bi bi-check-lg me-1"></i>保存</button>
+            </div>
+        </div></div>
+    </div>
+
+    <script>
+      let aclCache = [];
+
+      /** 收集筛选条件（空值与 ANY 不作为参数下发） */
+      function buildAclQuery(extra) {
+        const params = new URLSearchParams();
+        const principal = (extra && extra.principal) || (document.getElementById('aclFilterPrincipal') || {}).value || '';
+        if (principal.trim()) {
+          const p = principal.trim();
+          params.set('principal', p.indexOf(':') >= 0 ? p : 'User:' + p);
+        }
+        const resourceType = (extra && extra.resourceType) || (document.getElementById('aclFilterResourceType') || {}).value || '';
+        if (resourceType) params.set('resourceType', resourceType);
+        const resourceName = (extra && extra.resourceName) || (document.getElementById('aclFilterResourceName') || {}).value || '';
+        if (resourceName.trim()) params.set('resourceName', resourceName.trim());
+        const operation = (extra && extra.operation) || (document.getElementById('aclFilterOperation') || {}).value || '';
+        if (operation) params.set('operation', operation);
+        const permissionType = (extra && extra.permissionType) || (document.getElementById('aclFilterPermissionType') || {}).value || '';
+        if (permissionType) params.set('permissionType', permissionType);
+        if (extra && extra.patternType) params.set('patternType', extra.patternType);
+        if (extra && extra.host) params.set('host', extra.host);
+        return params.toString();
+      }
+
+      async function loadAcls() {
+        const body = document.getElementById('aclBody');
+        const empty = document.getElementById('aclEmpty');
+        if (!body) return;
+        body.innerHTML = '<tr><td colspan="8" class="text-muted">加载中…</td></tr>';
+        try {
+          const qs = buildAclQuery(null);
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/acls' + (qs ? '?' + qs : ''));
+          const data = await res.json();
+          if (!data.success) {
+            body.innerHTML = '<tr><td colspan="8" class="text-danger">加载失败: ' + escapeHtml(data.error || '') + '</td></tr>';
+            return;
+          }
+          aclCache = data.data || [];
+          renderAclTable(aclCache, empty);
+        } catch (e) {
+          body.innerHTML = '<tr><td colspan="8" class="text-danger">请求失败: ' + escapeHtml(e.message) + '</td></tr>';
+        }
+      }
+
+      function renderAclTable(list, empty) {
+        const body = document.getElementById('aclBody');
+        if (!list.length) {
+          body.innerHTML = '';
+          if (empty) empty.style.display = 'block';
+          return;
+        }
+        if (empty) empty.style.display = 'none';
+        body.innerHTML = list.map(function (a, i) {
+          const permBadge = a.permissionType === 'DENY'
+            ? '<span class="badge badge-danger">DENY</span>'
+            : '<span class="badge badge-success">ALLOW</span>';
+          const patternBadge = a.patternType === 'PREFIXED'
+            ? '<span class="badge badge-info">PREFIXED</span>'
+            : '<span class="badge badge-secondary">LITERAL</span>';
+          return '<tr>' +
+            '<td><span class="broker-id">' + escapeHtml(a.resourceType) + '</span></td>' +
+            '<td class="topic-name">' + escapeHtml(a.resourceName || '*') + '</td>' +
+            '<td>' + patternBadge + '</td>' +
+            '<td>' + escapeHtml(a.principal) + '</td>' +
+            '<td>' + escapeHtml(a.host || '*') + '</td>' +
+            '<td>' + escapeHtml(a.operation) + '</td>' +
+            '<td>' + permBadge + '</td>' +
+            '<td><button class="btn-danger-action" onclick="deleteAclRow(' + i + ')"><i class="bi bi-trash me-1"></i>删除</button></td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function resetAclForm() {
+        document.getElementById('aclResourceType').value = 'TOPIC';
+        document.getElementById('aclResourceName').value = '';
+        document.getElementById('aclPatternType').value = 'LITERAL';
+        document.getElementById('aclPrincipal').value = '';
+        document.getElementById('aclHost').value = '*';
+        document.getElementById('aclOperation').value = 'READ';
+        document.getElementById('aclPermissionType').value = 'ALLOW';
+        onAclResourceTypeChange();
+      }
+
+      function onAclResourceTypeChange() {
+        const type = document.getElementById('aclResourceType').value;
+        const nameEl = document.getElementById('aclResourceName');
+        const patternEl = document.getElementById('aclPatternType');
+        if (type === 'CLUSTER') {
+          nameEl.value = 'kafka-cluster';
+          nameEl.disabled = true;
+          patternEl.value = 'LITERAL';
+          patternEl.disabled = true;
+        } else {
+          nameEl.disabled = false;
+          patternEl.disabled = false;
+        }
+      }
+
+      async function submitAcl() {
+        const payload = {
+          resourceType: document.getElementById('aclResourceType').value,
+          resourceName: document.getElementById('aclResourceName').value.trim(),
+          patternType: document.getElementById('aclPatternType').value,
+          principal: document.getElementById('aclPrincipal').value.trim(),
+          host: document.getElementById('aclHost').value.trim() || '*',
+          operation: document.getElementById('aclOperation').value,
+          permissionType: document.getElementById('aclPermissionType').value
+        };
+        if (!payload.resourceName) { showToast('请填写资源名', 'error'); return; }
+        if (!payload.principal) { showToast('请填写 Principal', 'error'); return; }
+
+        const btn = document.getElementById('aclSaveBtn');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/acls', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (data.success) {
+            showToast('ACL 已添加', 'success');
+            const modalEl = document.getElementById('aclModal');
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            if (modal) modal.hide();
+            loadAcls();
+          } else {
+            showToast('添加失败: ' + (data.error || ''), 'error');
+          }
+        } catch (e) {
+          showToast('请求失败: ' + e.message, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      async function deleteAclRow(index) {
+        const a = aclCache[index];
+        if (!a) return;
+        const desc = a.resourceType + ' / ' + (a.resourceName || '*') + ' / ' + a.principal + ' / ' + a.operation + ' / ' + a.permissionType;
+        if (!confirm('确定删除该 ACL 吗？\n\n' + desc + '\n\n删除后对应主体将立即失去（或不再被拒绝）该权限。')) return;
+        try {
+          const qs = buildAclQuery({
+            principal: a.principal, resourceType: a.resourceType, resourceName: a.resourceName,
+            patternType: a.patternType, host: a.host, operation: a.operation, permissionType: a.permissionType
+          });
+          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/acls?' + qs, { method: 'DELETE' });
+          const data = await res.json();
+          if (data.success) {
+            showToast('已删除 ' + (data.data || 0) + ' 条 ACL', 'success');
+            loadAcls();
+          } else {
+            showToast('删除失败: ' + (data.error || ''), 'error');
+          }
+        } catch (e) {
+          showToast('请求失败: ' + e.message, 'error');
+        }
+      }
+    </script>
+</th:block>
+</html>

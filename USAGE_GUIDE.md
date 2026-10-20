@@ -32,7 +32,7 @@
 
 ### 2. 监控侧边栏（进入集群后）
 
-选定集群进入后，侧边栏分为 **5 个分组，共 18 项**，**所有页面仅展示当前集群的数据**。「集群总览」为侧边栏第一项，进入集群后的默认落地页；「系统管理」分组按权限显示（仅拥有相应权限者可见）：
+选定集群进入后，侧边栏分为 **5 个分组，共 19 项**，**所有页面仅展示当前集群的数据**。「集群总览」为侧边栏第一项，进入集群后的默认落地页；「系统管理」分组按权限显示（仅拥有相应权限者可见）：
 
 | 分组 | 页面 | 路径 |
 |------|------|------|
@@ -44,6 +44,7 @@
 | 资源与运维 | Broker健康 | `/page/broker-health` |
 | 资源与运维 | 重平衡监控 | `/page/rebalance` |
 | 资源与运维 | Connect监控 | `/page/connect` |
+| 资源与运维 | ACL 管理（需 `acl:view`） | `/page/acl` |
 | 消费与消息 | 消费者组 | `/page/consumers` |
 | 消费与消息 | 生产者监控 | `/page/producers` |
 | 消费与消息 | 消息浏览 | `/page/messages` |
@@ -268,7 +269,20 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 后端通过代理 Kafka Connect REST API（默认端口 8083）实现，等价于直接调用 `/connectors/*` 等接口。兼容旧的单地址配置（若集群配置了 `connect_url` 而未建实例，则回退使用该地址）。
 
-### 11. 告警中心
+### 11. ACL 管理 ✨
+
+管理 Kafka 的访问控制列表（ACL），基于 AdminClient `describeAcls` / `createAcls` / `deleteAcls`。
+
+> 前置条件：Broker 需配置 `authorizer.class.name`（如 `kafka.security.authorizer.AclAuthorizer`），否则 ACL 可写入但不会生效。
+
+- **查询筛选**：Principal（可省略 `User:` 前缀）/ 资源类型（TOPIC、GROUP、CLUSTER、TRANSACTIONAL_ID、DELEGATION_TOKEN）/ 资源名 / 操作 / 权限类型，留空表示「全部」
+- **列表列**：资源类型 / 资源名 / 匹配模式（LITERAL、PREFIXED）/ Principal / Host / 操作 / 权限类型（ALLOW、DENY）
+- **新增 ACL**：选择资源类型与匹配模式、填写资源名与 Principal（Host 默认 `*`）、选择操作与权限类型；资源类型为 CLUSTER 时资源名固定为 `kafka-cluster`
+- **删除 ACL**：按该行所属的完整条件（资源 + Principal + Host + 操作 + 权限）精确删除，操作前二次确认并回显将被删除的条件
+- **权限**：`acl:view`（查看）/ `acl:manage`（增删）；ADMIN、OPERATOR 拥有全部，VIEWER 仅查看
+- ⚠️ DENY 优先于 ALLOW：给 Principal 添加 DENY 会立刻使其失去对应权限，请谨慎操作
+
+### 12. 告警中心
 
 集中管理告警规则、通知渠道与告警事件。
 
@@ -281,7 +295,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 
 > 说明：**通知渠道为全局配置**（不随集群切换过滤）；**告警规则与告警事件均按当前集群维度展示**。
 
-### 12. 系统管理（集群配置 / 用户 / 角色 / 审计）✨
+### 13. 系统管理（集群配置 / 用户 / 角色 / 审计）✨
 
 仅拥有相应权限的用户可见（侧边栏「系统管理」分组，含 集群配置 / 用户管理 / 角色权限 / 审计日志）。
 
@@ -301,8 +315,8 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 | 角色 | 权限范围 |
 |------|----------|
 | `ADMIN` | 全部权限（含 集群配置、用户 / 角色管理、审计查看） |
-| `OPERATOR` | 监控查看 + 运维操作（Topic / 消费组 / 分区运维、发消息、Connect、告警规则与事件处理），**不含** 集群配置与用户 / 角色 / 审计 |
-| `VIEWER` | 仅查看监控与浏览消息 |
+| `OPERATOR` | 监控查看 + 运维操作（Topic / 消费组 / 分区运维、发消息、Connect、ACL 增删、告警规则与事件处理），**不含** 集群配置与用户 / 角色 / 审计 |
+| `VIEWER` | 仅查看监控与浏览消息（含 ACL 查看，不含增删） |
 
 **服务端强制**：所有写接口都用 `@RequirePermission` 声明所需权限，**未声明的 `/api` 写请求默认拒绝**；无权限返回 403（前端统一提示「无权限执行该操作」）。前端仅做按钮显隐优化，**权限以服务端为准**。
 
@@ -385,6 +399,14 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.8.0 (2026-10-20)
+- ✅ **新增 Kafka ACL 管理**（侧边栏「资源与运维 → ACL 管理」，`/page/acl`）
+  - 后端 `KafkaAclService` + `KafkaAclController`：基于 AdminClient `describeAcls` / `createAcls` / `deleteAcls`
+  - 接口：`GET /api/kafka/{cluster}/acls`（条件查询）、`POST /api/kafka/{cluster}/acls`（新增）、`DELETE /api/kafka/{cluster}/acls`（按条件删除）
+  - 支持资源类型 TOPIC / GROUP / CLUSTER / TRANSACTIONAL_ID / DELEGATION_TOKEN，匹配模式 LITERAL / PREFIXED，权限类型 ALLOW / DENY；CLUSTER 资源名自动补 `kafka-cluster`
+  - 新增权限点 `acl:view` / `acl:manage`（Flyway `V22`，`database_init.sql` 同步）：ADMIN / OPERATOR 全部，VIEWER 仅查看
+  - 写操作接入审计日志（`ACL_CREATE` / `ACL_DELETE`）；侧边栏由 5 组 18 项增至 **5 组 19 项**
 
 ### v2.7.0 (2026-10-20)
 - ✅ **侧边栏重新分组，由 4 组 17 项调整为 5 组 18 项**：概览与监控（集群总览 / 监控图表 / 性能监控 / 消费量统计）、资源与运维（Topic管理 / Broker健康 / 重平衡监控 / Connect监控）、消费与消息（消费者组 / 生产者监控 / 消息浏览 / 消息生产）、告警与巡检（告警中心 / 巡检报告，告警上移至巡检之前）、系统管理（集群配置 / 用户管理 / 角色权限 / 审计日志）

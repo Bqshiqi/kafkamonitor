@@ -21,6 +21,9 @@ public final class PermCodes {
 
     public static final String CONNECT_MANAGE = "connect:manage";
 
+    public static final String ACL_VIEW = "acl:view";
+    public static final String ACL_MANAGE = "acl:manage";
+
     public static final String ALERT_MANAGE = "alert:manage";
     public static final String ALERT_HANDLE = "alert:handle";
 
