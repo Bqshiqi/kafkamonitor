@@ -29,6 +29,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - ℹ️ 相关能力保留但当前无页面入口：`GET /api/kafka/{name}/topics/overview`（Topic + 订阅 + 积压聚合）、`GET /api/kafka/{name}/topology`（Topic ↔ 消费者组拓扑）与前端拓扑渲染函数，后续可按需重新挂载
 
 ### 消费者组管理
+- **性能**：`listConsumerGroups` 超时 2s 快速失败 + 成功结果缓存 10s + 失败熔断 60s；无消费者组或 Broker 不可达时页面立即返回空列表，不再每次等待 5s（删除组 / 重置位点后自动失效缓存）
 - 消费者组列表（状态 / 成员数 / 协议）
 - **行内展开详情**：成员列表 + Offsets 合并表格，点击「详情」折叠/展开
 - 消费者组统计（Lag 积压量）

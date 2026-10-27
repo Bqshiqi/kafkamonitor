@@ -52,6 +52,18 @@ public class KafkaClusterManager {
     /** 时序数据缓存有效期（毫秒）：指标每分钟才采集一次，短缓存可显著加快重复加载与刷新 */
     private static final long TIME_SERIES_CACHE_MS = 30_000L;
 
+    /** 消费者组列表查询超时（毫秒）：无消费者 / Broker 不可达时快速失败，页面不必等 5s */
+    private static final int GROUP_LIST_TIMEOUT_MS = 2000;
+    /** 消费者组列表成功结果缓存（毫秒）：页面多次调用、图表与定时任务并发查询复用 */
+    private static final long GROUP_LIST_CACHE_MS = 10_000L;
+    /** 消费者组列表查询失败后的熔断窗口（毫秒）：窗口内直接抛错，调用方立即降级为空 */
+    private static final long GROUP_LIST_COOLDOWN_MS = 60_000L;
+
+    /** 消费者组列表快照（成功结果或失败熔断标记；error 非空表示熔断中） */
+    private final Map<String, GroupListSnapshot> groupListSnapshots = new ConcurrentHashMap<>();
+
+    private record GroupListSnapshot(List<ConsumerGroupInfo> groups, long expireAt, String error) {}
+
     /** 时序数据缓存（key: 集群|指标类型|小时数） */
     private final Map<String, CachedTimeSeries> timeSeriesCache = new ConcurrentHashMap<>();
 
@@ -1244,6 +1256,7 @@ public class KafkaClusterManager {
                         + " 个活跃成员，请先停止所有消费者实例后再重置位点");
             }
             adminClient.alterConsumerGroupOffsets(groupId, newOffsets).all().get();
+            invalidateConsumerGroupCache(clusterName);
             log.info("已重置消费组 {} 位点: mode={}, 分区数={}", groupId, mode, newOffsets.size());
         }
 
@@ -1271,6 +1284,7 @@ public class KafkaClusterManager {
                     + " 个活跃成员，请先停止所有消费者实例后再删除");
         }
         adminClient.deleteConsumerGroups(Collections.singletonList(groupId)).all().get();
+        invalidateConsumerGroupCache(clusterName);
         log.info("已删除消费组: {}/{}", clusterName, groupId);
     }
 
@@ -1625,29 +1639,71 @@ public class KafkaClusterManager {
 
     /**
      * 获取所有消费者组
+     * <p>
+     * 性能要点（无消费者 / Broker 不可达时页面不再长时间等待）：
+     * <ul>
+     *   <li>查询超时 2s 快速失败（原 5s）</li>
+     *   <li>成功结果缓存 10s：同一页面多次调用、图表/定时任务并发查询复用同一份数据</li>
+     *   <li>失败后熔断 60s：窗口内直接抛错（调用方立即降级为空列表），不再等待超时</li>
+     * </ul>
      */
     @SuppressWarnings("deprecation")
     public List<ConsumerGroupInfo> listConsumerGroups(String clusterName)
             throws ExecutionException, InterruptedException {
+        long now = System.currentTimeMillis();
+        GroupListSnapshot snapshot = groupListSnapshots.get(clusterName);
+        if (snapshot != null && snapshot.expireAt() > now) {
+            if (snapshot.error() != null) {
+                // 熔断窗口内直接失败，调用方立即降级为空列表（不再等待超时）
+                throw new ExecutionException(snapshot.error(), null);
+            }
+            return new ArrayList<>(snapshot.groups());
+        }
+
         AdminClient adminClient = adminService.getAdminClient(clusterName);
 
         // 使用 listConsumerGroups() API（虽然标记为deprecated，但是标准用法）
-        // 显式超时：避免集群/协调器不可达时按默认 15s + 重试长时间阻塞，拖垮页面与定时任务
-        ListConsumerGroupsResult result = adminClient.listConsumerGroups(
-                new ListConsumerGroupsOptions().timeoutMs(5000));
         Collection<ConsumerGroupListing> groups;
         try {
-            groups = result.all().get(5, TimeUnit.SECONDS);
+            groups = adminClient.listConsumerGroups(
+                            new ListConsumerGroupsOptions().timeoutMs(GROUP_LIST_TIMEOUT_MS))
+                    .all().get(GROUP_LIST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
         } catch (TimeoutException e) {
-            throw new ExecutionException("查询消费者组超时", e);
+            throw markGroupListFailure(clusterName, "查询消费者组超时", e, now);
+        } catch (ExecutionException e) {
+            throw markGroupListFailure(clusterName, rootMessage(e), e, now);
         }
 
-        return groups.stream()
+        List<ConsumerGroupInfo> list = groups.stream()
                 .map(group -> ConsumerGroupInfo.builder()
                         .groupId(group.groupId())
                         .state(group.state() != null ? group.state().toString() : "UNKNOWN")
                         .build())
                 .collect(Collectors.toList());
+        groupListSnapshots.put(clusterName, new GroupListSnapshot(list, now + GROUP_LIST_CACHE_MS, null));
+        return list;
+    }
+
+    /**
+     * 记录一次消费者组查询失败并在熔断窗口内直接抛错（调用方立即降级），避免每次加载都等待超时。
+     */
+    private ExecutionException markGroupListFailure(String clusterName, String message,
+                                                    Throwable cause, long now) {
+        groupListSnapshots.put(clusterName,
+                new GroupListSnapshot(Collections.emptyList(), now + GROUP_LIST_COOLDOWN_MS, message));
+        log.warn("查询消费者组失败({}), 接下来 {}s 内跳过该集群的消费者组查询: {}",
+                message, GROUP_LIST_COOLDOWN_MS / 1000, message);
+        return new ExecutionException(message, cause);
+    }
+
+    /** 失效消费者组列表缓存（新建/删除消费者组、重置位点后调用） */
+    public void invalidateConsumerGroupCache(String clusterName) {
+        if (clusterName != null) {
+            groupListSnapshots.remove(clusterName);
+        }
     }
 
     /**
@@ -1657,7 +1713,17 @@ public class KafkaClusterManager {
      */
     public List<ConsumerGroupInfo> listConsumerGroupsWithMemberCount(String clusterName)
             throws ExecutionException, InterruptedException {
-        List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
+        List<ConsumerGroupInfo> groups;
+        try {
+            groups = listConsumerGroups(clusterName);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new ArrayList<>();
+        } catch (Exception e) {
+            // 查询失败（超时 / Broker 不可达）时直接返回空列表：页面立即展示「暂无消费者组」，不再等 5s
+            log.debug("查询消费者组失败，按空列表返回: {}", e.getMessage());
+            return new ArrayList<>();
+        }
         if (groups.isEmpty()) {
             return groups;
         }
@@ -1952,8 +2018,12 @@ public class KafkaClusterManager {
                         .offsets(offsetInfos)
                         .build());
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.debug("批量获取消费者组 Lag 明细被中断");
         } catch (Exception e) {
-            log.warn("批量获取消费者组 Lag 明细失败: {}", e.getMessage());
+            // 失败已由 listConsumerGroups 记录一次 WARN 并熔断 60s，这里只降级返回空，避免刷新即刷屏
+            log.debug("批量获取消费者组 Lag 明细失败: {}", e.getMessage());
         }
         return result;
     }

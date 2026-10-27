@@ -418,6 +418,13 @@ curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alic
 
 ## 更新日志
 
+### v2.9.1 (2026-10-27)
+- ⚡ **优化「无消费者组」时的加载速度**（此前每次加载都要等 ListGroups 超时 5s，日志反复出现 `批量获取消费者组 Lag 明细失败: 查询消费者组超时`）
+  - 查询超时 5s → **2s**，快速失败
+  - 成功结果**缓存 10s**：消费者页 / Topic 管理页 / 监控图表 / WebSocket 推送 / 定时采集并发查询时复用同一份数据，不再重复往返
+  - 失败后**熔断 60s**：窗口内直接降级为空列表（页面立即展示「暂无消费者组」），不再每次等待超时；WARN 日志每 60s 最多一条（原来是每次调用一条）
+  - 消费者组页查询失败时返回空列表而非报错；删除消费者组 / 重置位点后自动失效缓存，避免读到脏数据
+
 ### v2.9.0 (2026-10-27)
 - ✅ **新增 Topic 配置编辑**（原规划清单 #7）
   - 后端：`GET /api/kafka/{name}/topics/{t}/configs`（配置项 + 来源 + 是否默认/只读/敏感）、`PUT /api/kafka/{name}/topics/configs`（批量，`incrementalAlterConfigs`）
