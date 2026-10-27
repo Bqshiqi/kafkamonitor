@@ -106,8 +106,8 @@ spring.flyway.enabled=true
 spring.flyway.baseline-on-migrate=true
 spring.flyway.locations=classpath:db/migration
 
-# ⚠️ 当前项目 Flyway 并未实际生效（缺少 spring-boot-flyway 依赖），以上自动建表不会执行；
-# 新表与种子数据请改用项目根目录的 database_init.sql 手动执行。
+# Flyway 已生效：启动时自动执行 classpath:db/migration 下未应用的脚本（当前至 V22）。
+# 项目根目录的 database_init.sql 为等价的手动初始化脚本，二者需保持同步。
 
 # 巡检报告：保留天数 / 定时巡检（默认关闭）
 inspection.retention-days=30

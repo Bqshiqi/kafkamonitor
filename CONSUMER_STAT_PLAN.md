@@ -205,7 +205,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 ## 5. 数据模型
 
 > 表结构通过 Flyway 迁移脚本创建，并按项目实际情况同步补入 `database_init.sql`
-> （注意：当前项目 Flyway 自动迁移未生效，见 §12）。
+> （注：设计时 Flyway 尚未生效，相关表已补入 `database_init.sql`；现 Flyway 已生效，见 §12）。
 
 ### 5.1 `consumer_stat_topic`（统计范围配置）
 
@@ -379,8 +379,8 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 ## 12. 实施注意事项（项目现状）
 
-1. **Flyway 当前未生效**：Spring Boot 4 拆分自动配置后项目缺少 `spring-boot-flyway`，启动无 Flyway 日志、库中无 `flyway_schema_history`。新表建表语句需**同步补入 `database_init.sql`**，并在开发库手动执行。
-2. **权限数据同样需手动补齐**：`sys_permission` / `sys_role_permission` 需同步写入（参照巡检模块 V18 的做法）。
+1. **Flyway**：需求设计时 Flyway 尚未生效（缺少 `spring-boot-flyway`），新表建表语句需同步补入 `database_init.sql`；**现 Flyway 已生效**（`flyway-core` + `flyway-mysql`），`V19` / `V20` 由启动时自动迁移执行。
+2. **权限数据**：`sys_permission` / `sys_role_permission` 需同步写入（参照巡检模块 V18 的做法）；现由 `V20` 迁移脚本写入。
 3. **AdminClient 已缓存复用**：`KafkaAdminService.adminClientCache` 复用连接，`retries=2`、`request.timeout.ms=10s`，集群不可达时不会长时间挂起。
 4. **可直接复用巡检模块的既有模式**：页面骨架（`fragments/layout`）、侧边栏入口、`app.js` 的 `initPage()` 分发、权限接入方式、定时任务与清理任务的写法。
 
@@ -410,7 +410,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 - `static/js/app.js`：`initConsumptionStatPage()` 分发
 
 **数据库**
-- `db/migration/V19__create_consumption_stat_tables.sql` / `V20__add_consumption_permissions.sql`（Flyway 未生效，已同步补入 `database_init.sql` 并在开发库手动执行）
+- `db/migration/V19__create_consumption_stat_tables.sql` / `V20__add_consumption_permissions.sql`（已同步补入 `database_init.sql`；Flyway 恢复后由启动迁移执行）
 - `application.properties`：新增 `consumption.retention-days=7`
 
 ### 13.2 与规划的差异（实现取舍）
@@ -434,7 +434,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 ### 13.4 项目约束与验证
 
-- **Flyway 未生效**：5 张表与权限已通过 `database_init.sql` 手动建/写并核对；如要恢复 Flyway 自动迁移，需补 `spring-boot-flyway` 依赖并设置 `spring.flyway.baseline-version`（当前库无 `flyway_schema_history`，直接启用会因对象已存在报错）。
+- **建库方式**：落地时 5 张表与权限通过 `database_init.sql` 手动建/写并核对；后续 Flyway 已恢复自动迁移（`flyway-core` + `flyway-mysql`，`baseline-on-migrate=true`，当前至 `V22`）。
 - **验证**：`mvnw test` 全绿（3 测试）；采集任务经运行时验证——构造临时消费者组、人为回退基线后两轮采集，消费侧增量 50、生产侧增量 30 均正确累加，临时数据已清理。
 
 ---

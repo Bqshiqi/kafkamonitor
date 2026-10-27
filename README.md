@@ -82,7 +82,7 @@
 ```sql
 CREATE DATABASE IF NOT EXISTS kafka_monitor DEFAULT CHARSET utf8mb4;
 ```
-编辑 `application.properties` 中的数据库连接信息。**注意：当前版本 Flyway 自动迁移未生效**，请改用项目根目录的 `database_init.sql` 手动建表并写入种子数据（角色 / 权限 / 巡检项默认值等），详见各功能规划文档。
+编辑 `application.properties` 中的数据库连接信息。建表与种子数据（角色 / 权限 / 巡检项默认值等）由 **Flyway 启动时自动迁移**（`db/migration`，当前至 `V22`）；如需手工建库，可执行项目根目录的 `database_init.sql`（内容与迁移脚本等价，二者需保持同步）。
 
 ### 2. 运行
 ```bash
@@ -136,13 +136,17 @@ templates/
 │   ├── messages.html    ← 消息浏览
 │   ├── producer.html    ← 消息生产
 │   ├── monitor.html     ← 监控图表
-│   ├── cluster-config.html ← 集群配置
+│   ├── broker-health.html ← Broker/分区级健康
+│   ├── rebalance.html   ← 消费者组重平衡监控
+│   ├── alerts.html      ← 告警中心
 │   ├── connect.html     ← Connect监控
+│   ├── acl.html         ← ACL 管理
+│   ├── cluster-config.html ← 集群配置
+│   ├── inspection-report.html ← 巡检报告（评分环形图 / 维度得分 / 风险建议 / 明细 / 历史 / 配置弹窗）
+│   ├── consumption-stat.html  ← 消费/生产量统计（页签 / 筛选 / 表格 / 趋势图 / 配置弹窗）
 │   ├── users.html       ← 用户管理（系统管理）
 │   ├── roles.html       ← 角色权限（系统管理）
 │   └── audit.html       ← 审计日志（系统管理）
-│   ├── inspection-report.html ← 巡检报告（评分环形图 / 维度得分 / 风险建议 / 明细 / 历史 / 配置弹窗）
-│   └── consumption-stat.html  ← 消费/生产量统计（页签 / 筛选 / 表格 / 趋势图 / 配置弹窗）
 ├── index.html           ← 精简重定向
 ├── login.html           ← 登录页
 └── static/
@@ -273,6 +277,13 @@ templates/
 | PUT | `/api/consumption/config` | 覆盖式更新统计范围配置（白名单 / 全部） | `consumption:config` |
 | GET | `/api/consumption/topics?cluster=` | 候选 Topic（candidates）+ 已配置（statTopics） | `consumption:view` |
 
+### ACL 管理
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| GET | `/api/kafka/{name}/acls?principal=&host=&resourceType=&resourceName=&patternType=&operation=&permissionType=` | 条件查询（参数均可省略，为空即 ANY） | `acl:view` |
+| POST | `/api/kafka/{name}/acls` | 新增 ACL（body：resourceType / resourceName / patternType / principal / host / operation / permissionType） | `acl:manage` |
+| DELETE | `/api/kafka/{name}/acls?principal=&host=&resourceType=&resourceName=&patternType=&operation=&permissionType=` | 按条件删除，返回删除条数 | `acl:manage` |
+
 ### 认证
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -300,8 +311,16 @@ templates/
 | `consumer_hourly_stat` | 消费量小时统计 | V19 |
 | `topic_offset_baseline` | 生产位点基线 | V19 |
 | `produce_hourly_stat` | 生产量小时统计 | V19 |
+| `alert_rule` | 告警规则 | V10 |
+| `alert_notification_config` | 告警通知渠道 | V11 |
+| `alert_event` | 告警事件（V13 新增 read_flag） | V12 |
+| `sys_role` | 角色 | V14 |
+| `sys_permission` | 权限点 | V14（V18/V20/V22 追加种子） |
+| `sys_role_permission` | 角色-权限关联 | V14 |
+| `sys_user_role` | 用户-角色关联 | V14 |
+| `audit_log` | 操作审计日志 | V15 |
 
-> ⚠️ **Flyway 当前未自动生效**：Spring Boot 4 拆分自动配置后项目缺少 `spring-boot-flyway` 依赖，启动无 Flyway 日志、`flyway_schema_history` 表也不存在。新表与种子数据需手动执行项目根目录的 `database_init.sql` 创建（巡检与消费量统计模块均依赖此脚本）。如需恢复 Flyway，需补依赖并设置 `spring.flyway.baseline-version`。
+> Flyway 已生效：`pom.xml` 引入 `flyway-core` + `flyway-mysql`，`application.properties` 配置 `spring.flyway.enabled=true` / `baseline-on-migrate=true` / `locations=classpath:db/migration`，启动时自动执行未应用的脚本。项目根目录 `database_init.sql` 为等价的手动初始化脚本（含建表与权限种子），二者需保持同步。
 
 ## 注意事项
 
@@ -310,7 +329,8 @@ templates/
 3. Kafka 离线时 Topic 列表回退到 MySQL 缓存
 4. 集群配置优先从数据库读取，配置文件兜底
 5. 首次使用需在「集群配置」页面添加并启用集群
-6. `dto` 包中的 `ConnectorInfo` / `ConnectorPluginInfo` / `TaskInfo` 为 Kafka Connect 预留 DTO，当前版本尚未接入 Connect REST API
+6. `dto` 包中的 `ConnectorInfo` / `ConnectorPluginInfo` / `TaskInfo` 已用于 Kafka Connect 接口（`KafkaConnectService` / `KafkaConnectController`）
+7. ACL 管理需 Broker 配置 `authorizer.class.name` 才会生效；未配置时页面提示「集群未启用 ACL 授权」
 
 ## 许可证
 

@@ -363,6 +363,6 @@ inspection.retention-days=30
 - **表**：`inspection_report` / `inspection_item`（V16）、`inspection_item_config` / `inspection_setting`（V17）、权限（V18），已同步 `database_init.sql`。
 - **前端**：`/page/inspection-report`（评分环形图、维度得分、风险建议、明细、历史列表按天汇总、配置弹窗）+ 侧边栏入口。
 - **权限**：`inspection:view` / `inspection:run` / `inspection:export` / `inspection:config`，已绑定 ADMIN/OPERATOR/VIEWER。
-- **验证**：`mvnw test` 全绿；PDF 冒烟测试可生成中文 PDF；Flyway 未生效下已手动建表与写入权限。
+- **验证**：`mvnw test` 全绿；PDF 冒烟测试可生成中文 PDF；落地时通过 `database_init.sql` 手动建表与写入权限（现 Flyway 已生效，`V16`~`V18` 由启动迁移执行）。
 
 *需求已定稿并完成全量落地（P0 ~ P3 + RBAC）。*

@@ -304,7 +304,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
   - 编辑 / 停用 / 删除；**重置密码**（重置后强制下次登录修改）；**解除锁定**
   - 保护规则：不能删除自己、不能删除或禁用「最后一个管理员」
 - **角色权限**（`role:manage`）：内置角色 `ADMIN / OPERATOR / VIEWER`（只读、不可删），支持新建自定义角色并勾选**细粒度权限点**（按分组展示）
-  - 权限点覆盖：集群 / Topic / 消费者组 / 分区 / 消息 / Connect / 告警 / 系统
+  - 权限点覆盖（共 22 个）：集群 1 / Topic 3 / 消费者组 1 / 分区 1 / 消息 2 / Connect 1 / **ACL 2** / 告警 2 / **巡检 4** / **统计 2** / 系统 3
   - 已分配给用户的角色不可删除
 - **审计日志**（`audit:view`）：记录**登录事件与所有关键写操作**（谁、何时、对哪个集群 / 资源做了什么、成功与否、来源 IP）
   - 支持按 用户 / 动作 / 集群 / 结果 / 日期范围 过滤，分页查看，导出 CSV
@@ -381,6 +381,17 @@ curl http://localhost:8080/api/kafka/default/consumer-groups
 curl -X POST http://localhost:8080/api/kafka/default/produce \
   -H "Content-Type: application/json" \
   -d '{"topic":"test","value":"hello"}'
+
+# 查询 ACL（条件均可省略）
+curl "http://localhost:8080/api/kafka/default/acls?principal=User:alice&resourceType=TOPIC"
+
+# 新增 ACL：允许 alice 读取 orders Topic
+curl -X POST http://localhost:8080/api/kafka/default/acls \
+  -H "Content-Type: application/json" \
+  -d '{"resourceType":"TOPIC","resourceName":"orders","patternType":"LITERAL","principal":"User:alice","host":"*","operation":"READ","permissionType":"ALLOW"}'
+
+# 删除匹配条件的 ACL
+curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alice&resourceType=TOPIC&resourceName=orders&patternType=LITERAL&host=*&operation=READ&permissionType=ALLOW"
 ```
 
 ---
@@ -399,6 +410,10 @@ curl -X POST http://localhost:8080/api/kafka/default/produce \
 ---
 
 ## 更新日志
+
+### v2.8.1 (2026-10-26)
+- ✅ **修复巡检配置弹窗表格列宽过窄**：`严重级别` / `判定方向` 两个下拉框此前被压到约 70px，文字被裁切（只剩残缺字形）；现为两列设置 `min-width`（88px / 112px），阈值输入列 100px → 110px，选项文字完整显示
+- ✅ **文档校正**：全部文档同步 ACL 管理、侧边栏 5 组 19 项、权限点 22 个；修正「Flyway 未生效」「Connect DTO 未接入」等过时说明（Flyway 已随 `flyway-core` + `flyway-mysql` 生效，当前迁移至 `V22`）
 
 ### v2.8.0 (2026-10-20)
 - ✅ **新增 Kafka ACL 管理**（侧边栏「资源与运维 → ACL 管理」，`/page/acl`）

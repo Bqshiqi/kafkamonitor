@@ -177,21 +177,24 @@ kafkamonitor/
 │   │       │   ├── js/chart.umd.min.js               # Chart.js 4.4.0
 │   │       │   ├── js/sockjs.min.js                  # WebSocket 客户端库
 │   │       │   └── js/stomp.min.js                   # STOMP 客户端库
-│   │       ├── graphql/                              # GraphQL schema（预留，当前为空）
 │   │       └── application.properties                # 应用配置
 │   │
 │   └── test/
 │       └── java/cn/com/cintel/kafkamonitor/
 │           ├── KafkamonitorApplicationTests.java
-│           └── TemplateRenderSmokeTest.java          # 页面模板渲染冒烟测试
+│           ├── TemplateRenderSmokeTest.java          # 页面模板渲染冒烟测试（20 个页面）
+│           └── service/InspectionPdfSmokeTest.java   # 巡检 PDF 中文渲染冒烟测试
 │
 ├── pom.xml
+├── mvnw / mvnw.cmd                                  # Maven Wrapper
 ├── README.md / STRUCTURE.md / PROJECT_SUMMARY.md
 ├── CONFIGURATION.md / CLUSTER_CONFIG_GUIDE.md / USAGE_GUIDE.md
-├── HELP.md                                          # Spring Initializr 自动生成的入门文档
-├── database_init.sql                                # 手动建表脚本（含示例数据）
+├── CONSUMER_STAT_PLAN.md / INSPECTION_REPORT_PLAN.md # 模块设计方案（历史文档，含落地结论）
+├── database_init.sql                                # 手动建表脚本（含权限种子，与 Flyway 迁移同步）
 ├── Dockerfile / docker-compose.yml                  # 应用容器化 + Kafka/Zookeeper 编排
-└── compose.yaml                                     # Spring Initializr 默认模板（Redis，未使用）
+├── compose.yaml                                     # Spring Initializr 默认模板（Redis，未使用）
+├── start.bat / start.sh                             # 一键启动脚本
+└── LICENSE                                          # MIT
 ```
 
 ## 核心文件说明
@@ -284,6 +287,19 @@ pages/cluster.html ──→  th:replace="~{fragments/layout :: layout(...)}"
     → POST /api/kafka/{cluster}/produce
     → KafkaMessageService.produceMessage()
     → Producer.send() → 显示成功/失败 Toast
+```
+
+### 查询 / 新增 ACL
+```
+/page/acl → initPage() → loadAcls()
+    → GET /api/kafka/{cluster}/acls?principal=&resourceType=&operation=...
+    → KafkaAclController（@RequirePermission acl:view）
+    → KafkaAclService.describeAcls() → AclBindingFilter → AdminClient.describeAcls()
+    → 渲染表格（资源/Principal/Host/操作/权限）
+
+新增：弹窗 → submitAcl() → POST /api/kafka/{cluster}/acls（@RequirePermission acl:manage + @Audit ACL_CREATE）
+    → KafkaAclService.createAcl() → AclBinding → AdminClient.createAcls()
+删除：行内「删除」→ 二次确认 → DELETE 同一组过滤条件 → deleteAcls() → 返回删除条数
 ```
 
 ## 扩展点

@@ -55,7 +55,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **消费者组重平衡监控**：`/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），支持查看单个组重平衡趋势与成员/分区分配明细
 
 ### 安全与审计 ✨
-- **RBAC 角色权限**：用户可分配多个角色，权限取并集；内置 `ADMIN`（全部）/`OPERATOR`（监控 + 运维）/`VIEWER`（只读），支持自定义角色与细粒度权限点（16 个，含 集群/Topic/消费者组/分区/消息/Connect/ACL/告警/系统）；服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝
+- **RBAC 角色权限**：用户可分配多个角色，权限取并集；内置 `ADMIN`（全部）/`OPERATOR`（监控 + 运维）/`VIEWER`（只读），支持自定义角色与细粒度权限点（**22 个**：集群 1 / Topic 3 / 消费者组 1 / 分区 1 / 消息 2 / Connect 1 / ACL 2 / 告警 2 / 巡检 4 / 统计 2 / 系统 3）；服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝
 - **登录安全**：连续 5 次失败锁定 15 分钟（DB 持久化）、记录最近登录时间/IP、修改密码、管理员重置后强制改密
 - **操作审计**：`@Audit` + AOP 记录关键写操作与登录事件（用户 / 集群 / 资源 / 结果 / IP / 参数摘要脱敏），支持条件查询与 CSV 导出，默认保留 180 天
 - **系统管理页面**（侧边栏「系统管理」分组按权限显示）：集群配置 `/page/cluster-config`（`cluster:manage`）、用户管理 `/page/users`（`user:manage`）、角色权限 `/page/roles`（`role:manage`）、审计日志 `/page/audit`（`audit:view`）
@@ -145,7 +145,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ```
 fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
     ├── fragments/sidebar.html (Thymeleaf 片段, activePage 高亮)
-    └── pages/*.html (19个页面, th:replace 注入内容)
+    └── pages/*.html (20 个页面, th:replace 注入内容)
 ```
 
 ## API 设计
@@ -192,7 +192,7 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 | `consumer_offset_baseline` / `consumer_hourly_stat` | 消费位点基线 / 消费量小时统计（V19） |
 | `topic_offset_baseline` / `produce_hourly_stat` | 生产位点基线 / 生产量小时统计（V19） |
 
-> ⚠️ Flyway 当前未自动生效，新表与种子数据需手动执行 `database_init.sql` 创建。
+> Flyway 已生效（`flyway-core` + `flyway-mysql` 依赖、`spring.flyway.enabled=true`），启动自动执行 `db/migration` 下未应用的脚本（当前至 `V22`）；`database_init.sql` 为等价的手动初始化脚本，需与迁移脚本同步维护。
 
 ## 核心设计亮点
 
