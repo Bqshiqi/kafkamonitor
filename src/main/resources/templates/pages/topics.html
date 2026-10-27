@@ -12,6 +12,7 @@
                     <li><a class="dropdown-item" href="#" onclick="exportData('topics','json');return false;">导出 JSON</a></li>
                 </ul>
             </div>
+            <button class="btn btn-outline-primary" data-perm="topic:alter" style="display:none;" onclick="openTopicConfigBatchModal()"><i class="bi bi-sliders"></i> 批量配置</button>
             <button class="btn btn-outline-secondary" onclick="loadTopics()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
             <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#createTopicModal"><i class="bi bi-plus-lg"></i> 创建Topic</button>
         </div>
@@ -21,6 +22,57 @@
             <thead><tr><th><i class="bi bi-tag me-1"></i>Topic名称</th><th><i class="bi bi-distribute-vertical me-1"></i>分区数</th><th><i class="bi bi-copy me-1"></i>副本数</th><th><i class="bi bi-gear me-1"></i>操作</th></tr></thead>
             <tbody></tbody>
         </table>
+    </div>
+
+    <!-- Topic 配置编辑（单 Topic / 批量） -->
+    <div class="modal fade" id="topicConfigModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-sliders me-2"></i>编辑 Topic 配置<span id="topicConfigTitleSuffix" class="text-muted"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info py-2" style="font-size:12px;">
+                    只提交<b>修改过</b>的配置项；把「新值」清空再保存表示<b>恢复 Broker 默认值</b>（DELETE）。常用配置项已置顶。
+                </div>
+                <div class="mb-3" id="topicConfigBatchWrap" style="display:none;">
+                    <label class="form-label">目标 Topic（可按住 Ctrl / Shift 多选）</label>
+                    <select class="form-select" id="topicConfigBatchSelect" multiple size="6"></select>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <label class="form-label mb-0">配置项</label>
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="topicConfigOnlyOverridden" onchange="filterTopicConfigRows()">
+                        <label class="form-check-label" style="font-size:12px;" for="topicConfigOnlyOverridden">只看已覆盖（非默认）</label>
+                    </div>
+                </div>
+                <div class="table-responsive" style="max-height:360px;overflow:auto;">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th style="min-width:200px;">配置项</th>
+                                <th style="min-width:120px;">当前值</th>
+                                <th style="min-width:190px;">新值</th>
+                                <th style="min-width:96px;">来源</th>
+                            </tr>
+                        </thead>
+                        <tbody id="topicConfigBody"></tbody>
+                    </table>
+                </div>
+                <div class="mt-3">
+                    <label class="form-label">自定义配置项（列表中不存在时手动添加）</label>
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control" id="topicConfigCustomName" placeholder="配置名，如 retention.bytes">
+                        <input type="text" class="form-control" id="topicConfigCustomValue" placeholder="新值；留空表示恢复默认">
+                        <button class="btn btn-outline-secondary" onclick="addTopicConfigRow()"><i class="bi bi-plus-lg me-1"></i>添加</button>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="topicConfigSaveBtn" onclick="saveTopicConfig()"><i class="bi bi-check-lg me-1"></i>保存</button>
+            </div>
+        </div></div>
     </div>
 
     <!-- 截断消息（deleteRecords） -->

@@ -386,6 +386,10 @@ async function loadTopics() {
                                 <i class="bi bi-eye"></i> 详情
                             </button>
                             ${!topic.internal ? `
+                            ${can('topic:alter') ? `
+                            <button class="btn-success-action" onclick="openTopicConfigModal('${escapeHtml(topic.name)}')">
+                                <i class="bi bi-sliders"></i> 配置
+                            </button>` : ''}
                             <button class="btn-warning-action" onclick="openPartitionModal('${escapeHtml(topic.name)}', ${partitionCount})">
                                 <i class="bi bi-distribute-vertical"></i> 分区运维
                             </button>
@@ -469,7 +473,12 @@ async function viewTopicDetail(topicName) {
 
             // 显示配置信息
             if (topic.configs && Object.keys(topic.configs).length > 0) {
-                detailHtml += '<h5 class="mt-4 mb-3"><i class="bi bi-gear me-1"></i>配置信息</h5>';
+                detailHtml += '<div class="d-flex justify-content-between align-items-center mt-4 mb-3">'
+                    + '<h5 class="mb-0"><i class="bi bi-gear me-1"></i>配置信息</h5>'
+                    + (can('topic:alter')
+                        ? `<button class="btn btn-sm btn-outline-primary" onclick="editConfigFromDetail('${escapeHtml(topic.name)}')"><i class="bi bi-sliders me-1"></i>编辑配置</button>`
+                        : '')
+                    + '</div>';
                 detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>配置项</th><th>值</th></tr></thead><tbody>';
                 Object.entries(topic.configs).forEach(([key, value]) => {
                     detailHtml += `<tr><td><code>${escapeHtml(key)}</code></td><td><small>${escapeHtml(value || '-')}</small></td></tr>`;
@@ -527,6 +536,201 @@ function showDetailModal(title, content) {
     document.getElementById('detailModal').addEventListener('hidden.bs.modal', function() {
         this.remove();
     });
+}
+
+// ==================== Topic 配置编辑（incrementalAlterConfigs） ====================
+// 常用配置项：弹窗中置顶显示；批量模式仅展示这些
+const TOPIC_COMMON_CONFIGS = [
+    'retention.ms', 'retention.bytes', 'cleanup.policy', 'max.message.bytes',
+    'min.insync.replicas', 'segment.bytes', 'segment.ms', 'compression.type',
+    'delete.retention.ms', 'min.compaction.lag.ms'
+];
+
+let topicConfigState = { mode: 'single', topic: null, entries: [] };
+
+/** 打开单个 Topic 的配置编辑弹窗 */
+async function openTopicConfigModal(topicName) {
+    topicConfigState = { mode: 'single', topic: topicName, entries: [] };
+    document.getElementById('topicConfigBatchWrap').style.display = 'none';
+    document.getElementById('topicConfigTitleSuffix').textContent = ' · ' + topicName;
+    document.getElementById('topicConfigOnlyOverridden').checked = false;
+    document.getElementById('topicConfigOnlyOverridden').closest('.form-check').style.display = '';
+    document.getElementById('topicConfigBody').innerHTML = '<tr><td colspan="4" class="text-muted">加载中…</td></tr>';
+
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('topicConfigModal')).show();
+
+    try {
+        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}/configs`);
+        const data = await res.json();
+        if (!data.success) {
+            document.getElementById('topicConfigBody').innerHTML =
+                `<tr><td colspan="4" class="text-danger">加载失败: ${escapeHtml(data.error || '')}</td></tr>`;
+            return;
+        }
+        topicConfigState.entries = (data.data && data.data.entries) || [];
+        renderTopicConfigRows(topicConfigState.entries, false);
+    } catch (e) {
+        document.getElementById('topicConfigBody').innerHTML =
+            `<tr><td colspan="4" class="text-danger">请求失败: ${escapeHtml(e.message)}</td></tr>`;
+    }
+}
+
+/** 打开批量配置弹窗（同一组配置应用到多个 Topic） */
+function openTopicConfigBatchModal() {
+    const topics = (topicsCache || []).filter(t => !t.internal);
+    if (!topics.length) {
+        showToast('没有可配置的 Topic', 'error');
+        return;
+    }
+    topicConfigState = { mode: 'batch', topic: null, entries: [] };
+    document.getElementById('topicConfigBatchWrap').style.display = '';
+    document.getElementById('topicConfigTitleSuffix').textContent = ' · 批量';
+    document.getElementById('topicConfigOnlyOverridden').checked = false;
+    document.getElementById('topicConfigOnlyOverridden').closest('.form-check').style.display = 'none';
+    document.getElementById('topicConfigBatchSelect').innerHTML = topics
+        .map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join('');
+
+    renderTopicConfigRows(TOPIC_COMMON_CONFIGS.map(name => ({
+        name, value: '', source: null, isDefault: null, isReadOnly: false, isSensitive: false
+    })), true);
+
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('topicConfigModal')).show();
+}
+
+function renderTopicConfigRows(entries, batch) {
+    const body = document.getElementById('topicConfigBody');
+    if (!entries || !entries.length) {
+        body.innerHTML = '<tr><td colspan="4" class="text-muted">没有可编辑的配置项</td></tr>';
+        return;
+    }
+    const rank = name => {
+        const i = TOPIC_COMMON_CONFIGS.indexOf(name);
+        return i < 0 ? 999 : i;
+    };
+    const sorted = [...entries].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+    body.innerHTML = sorted.map(e => topicConfigRowHtml(e, batch)).join('');
+    filterTopicConfigRows();
+}
+
+function topicConfigRowHtml(e, batch) {
+    const disabled = e.isReadOnly || e.isSensitive;
+    const current = e.isSensitive ? '******' : (e.value === null || e.value === undefined || e.value === '' ? '-' : e.value);
+    const overridden = (e.isDefault === false) ? '1' : '0';
+    const inputValue = batch ? '' : (e.value === null || e.value === undefined ? '' : e.value);
+    return `<tr data-name="${escapeHtml(e.name)}" data-original="${escapeHtml(e.value === null || e.value === undefined ? '' : String(e.value))}" data-overridden="${overridden}">
+        <td><code>${escapeHtml(e.name)}</code></td>
+        <td><small class="text-muted">${escapeHtml(String(current))}</small></td>
+        <td><input type="text" class="form-control form-control-sm cfg-input" value="${escapeHtml(String(inputValue))}"
+             ${disabled ? 'disabled' : ''} placeholder="${batch ? '不填=不修改' : '留空=恢复默认'}"></td>
+        <td>${configSourceBadge(e.source, e.isDefault)}</td>
+    </tr>`;
+}
+
+function configSourceBadge(source, isDefault) {
+    if (source === 'DYNAMIC_TOPIC_CONFIG') return '<span class="badge badge-info">Topic 动态</span>';
+    if (source === 'DYNAMIC_BROKER_CONFIG' || source === 'DYNAMIC_DEFAULT_BROKER_CONFIG') return '<span class="badge badge-secondary">Broker 动态</span>';
+    if (source === 'STATIC_BROKER_CONFIG') return '<span class="badge badge-secondary">Broker 静态</span>';
+    if (source === 'DEFAULT_CONFIG' || isDefault === true) return '<span class="badge badge-secondary">默认</span>';
+    if (source === 'UNKNOWN' || !source) return '<span class="badge badge-secondary">-</span>';
+    return `<span class="badge badge-secondary">${escapeHtml(source)}</span>`;
+}
+
+/** 「只看已覆盖（非默认）」筛选 */
+function filterTopicConfigRows() {
+    const toggle = document.getElementById('topicConfigOnlyOverridden');
+    const only = Boolean(toggle && toggle.checked && topicConfigState.mode === 'single');
+    document.querySelectorAll('#topicConfigBody tr[data-name]').forEach(tr => {
+        tr.style.display = (!only || tr.dataset.overridden === '1') ? '' : 'none';
+    });
+}
+
+/** 添加自定义配置项行 */
+function addTopicConfigRow() {
+    const nameEl = document.getElementById('topicConfigCustomName');
+    const valueEl = document.getElementById('topicConfigCustomValue');
+    const name = nameEl.value.trim();
+    const value = valueEl.value.trim();
+    if (!name) {
+        showToast('请填写配置名', 'error');
+        return;
+    }
+    const existing = document.querySelector(`#topicConfigBody tr[data-name="${name}"]`);
+    if (existing) {
+        const input = existing.querySelector('.cfg-input');
+        if (input && !input.disabled) input.value = value;
+        if (existing.dataset.overridden !== '1') existing.dataset.overridden = '0';
+    } else {
+        document.getElementById('topicConfigBody').insertAdjacentHTML('beforeend',
+            topicConfigRowHtml({ name, value: '', source: null, isDefault: null, isReadOnly: false, isSensitive: false }, false));
+        const input = document.querySelector(`#topicConfigBody tr[data-name="${name}"] .cfg-input`);
+        if (input) input.value = value;
+    }
+    nameEl.value = '';
+    valueEl.value = '';
+}
+
+/** 保存：只提交相对「当前值」有变化的配置项；值为空 => 恢复 Broker 默认 */
+async function saveTopicConfig() {
+    const configs = {};
+    document.querySelectorAll('#topicConfigBody tr[data-name]').forEach(tr => {
+        const input = tr.querySelector('.cfg-input');
+        if (!input || input.disabled) return;
+        const original = (tr.dataset.original || '').trim();
+        const value = input.value.trim();
+        if (value === original) return;
+        configs[tr.dataset.name] = value;
+    });
+
+    let topics;
+    if (topicConfigState.mode === 'batch') {
+        topics = Array.from(document.getElementById('topicConfigBatchSelect').selectedOptions).map(o => o.value);
+        if (!topics.length) {
+            showToast('请选择目标 Topic', 'error');
+            return;
+        }
+    } else {
+        topics = [topicConfigState.topic];
+    }
+
+    if (Object.keys(configs).length === 0) {
+        showToast('没有修改任何配置项', 'info');
+        return;
+    }
+
+    const btn = document.getElementById('topicConfigSaveBtn');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/configs`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topics, configs })
+        });
+        const data = await res.json();
+        if (data.success) {
+            showToast(data.message || `已更新 ${data.data} 个 Topic 的配置`, 'success');
+            const modal = bootstrap.Modal.getInstance(document.getElementById('topicConfigModal'));
+            if (modal) modal.hide();
+            loadTopics();
+        } else {
+            showToast('保存失败: ' + (data.error || ''), 'error');
+        }
+    } catch (e) {
+        showToast('请求失败: ' + e.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+/** 从 Topic 详情弹窗跳到配置编辑 */
+function editConfigFromDetail(topicName) {
+    const detail = document.getElementById('detailModal');
+    const modal = detail && bootstrap.Modal.getInstance(detail);
+    if (modal) {
+        detail.addEventListener('hidden.bs.modal', () => openTopicConfigModal(topicName), { once: true });
+        modal.hide();
+    } else {
+        openTopicConfigModal(topicName);
+    }
 }
 
 // 创建Topic - 修复版

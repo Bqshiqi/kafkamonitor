@@ -994,6 +994,90 @@ public class KafkaClusterManager {
         result.all().get();
     }
 
+    // ==================== Topic 配置编辑（incrementalAlterConfigs） ====================
+
+    /**
+     * 读取 Topic 配置明细（含来源 / 是否默认值 / 只读 / 敏感），供配置编辑弹窗使用。
+     */
+    public Map<String, Object> getTopicConfigEntries(String clusterName, String topicName) throws Exception {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topicName);
+        Config config = adminClient.describeConfigs(Collections.singletonList(resource),
+                        new DescribeConfigsOptions().includeSynonyms(false).timeoutMs(10_000))
+                .all().get(15, TimeUnit.SECONDS).get(resource);
+
+        List<Map<String, Object>> entries = new ArrayList<>();
+        if (config != null) {
+            for (ConfigEntry entry : config.entries()) {
+                boolean sensitive = entry.isSensitive();
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("name", entry.name());
+                item.put("value", sensitive ? null : entry.value());
+                item.put("source", entry.source() == null ? null : entry.source().name());
+                item.put("isDefault", entry.source() == ConfigEntry.ConfigSource.DEFAULT_CONFIG);
+                item.put("isReadOnly", entry.isReadOnly());
+                item.put("isSensitive", sensitive);
+                entries.add(item);
+            }
+        }
+        entries.sort(Comparator.comparing(m -> String.valueOf(m.get("name"))));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("topic", topicName);
+        result.put("entries", entries);
+        return result;
+    }
+
+    /**
+     * 批量修改 Topic 配置：值为空表示恢复 Broker 默认值（DELETE 操作），否则 SET。
+     *
+     * @return 生效的 Topic 数量
+     */
+    public int updateTopicsConfig(String clusterName, List<String> topics, Map<String, String> configs) throws Exception {
+        if (topics == null || topics.isEmpty()) {
+            throw new IllegalArgumentException("请至少选择一个 Topic");
+        }
+        if (configs == null || configs.isEmpty()) {
+            throw new IllegalArgumentException("没有需要修改的配置项");
+        }
+
+        Map<String, String> effective = new LinkedHashMap<>();
+        configs.forEach((name, value) -> {
+            if (name != null && !name.isBlank()) {
+                effective.put(name.trim(), value == null ? null : value.trim());
+            }
+        });
+        if (effective.isEmpty()) {
+            throw new IllegalArgumentException("没有需要修改的配置项");
+        }
+
+        List<AlterConfigOp> alterOps = new ArrayList<>();
+        effective.forEach((name, value) -> {
+            if (value == null || value.isEmpty()) {
+                // 空值 = 恢复 Broker 默认配置
+                alterOps.add(new AlterConfigOp(new ConfigEntry(name, null), AlterConfigOp.OpType.DELETE));
+            } else {
+                alterOps.add(new AlterConfigOp(new ConfigEntry(name, value), AlterConfigOp.OpType.SET));
+            }
+        });
+
+        Map<ConfigResource, Collection<AlterConfigOp>> operations = new LinkedHashMap<>();
+        for (String topic : topics) {
+            if (topic != null && !topic.isBlank()) {
+                operations.put(new ConfigResource(ConfigResource.Type.TOPIC, topic.trim()), alterOps);
+            }
+        }
+        if (operations.isEmpty()) {
+            throw new IllegalArgumentException("请至少选择一个 Topic");
+        }
+
+        adminService.getAdminClient(clusterName).incrementalAlterConfigs(operations)
+                .all().get(15, TimeUnit.SECONDS);
+        log.info("批量修改 Topic 配置: cluster={} topics={} configs={}",
+                clusterName, operations.keySet().size(), effective.keySet());
+        return operations.size();
+    }
+
     // ==================== 运维操作：位点重置 / 消息截断 / 消费组删除 / 副本与 Leader ====================
 
     /** 分区快照：副本分布 + 位点范围（截断消息、副本重分配共用） */

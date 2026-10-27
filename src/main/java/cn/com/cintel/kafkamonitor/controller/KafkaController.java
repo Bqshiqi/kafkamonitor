@@ -144,6 +144,53 @@ public class KafkaController {
     }
     
     /**
+     * Topic 配置明细（含来源 / 是否默认值 / 只读 / 敏感），供配置编辑弹窗使用
+     */
+    @GetMapping("/{clusterName}/topics/{topicName}/configs")
+    public Map<String, Object> getTopicConfigs(
+            @PathVariable String clusterName,
+            @PathVariable String topicName) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            response.put("success", true);
+            response.put("data", clusterManager.getTopicConfigEntries(clusterName, topicName));
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
+     * 批量修改 Topic 配置（incrementalAlterConfigs）
+     * <p>body：{ "topics": ["a","b"], "configs": { "retention.ms": "86400000", "cleanup.policy": "" } }
+     * <p>configs 中值为空字符串表示恢复 Broker 默认值（DELETE），否则按 SET 应用。
+     */
+    @RequirePermission(PermCodes.TOPIC_ALTER)
+    @Audit(action = "TOPIC_CONFIG_UPDATE", resourceType = "TOPIC")
+    @PutMapping("/{clusterName}/topics/configs")
+    public Map<String, Object> updateTopicsConfig(
+            @PathVariable String clusterName,
+            @RequestBody Map<String, Object> body) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            @SuppressWarnings("unchecked")
+            List<String> topics = (List<String>) body.get("topics");
+            @SuppressWarnings("unchecked")
+            Map<String, String> configs = (Map<String, String>) body.get("configs");
+
+            int count = clusterManager.updateTopicsConfig(clusterName, topics, configs);
+            response.put("success", true);
+            response.put("data", count);
+            response.put("message", "已更新 " + count + " 个 Topic 的配置");
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("error", e.getMessage());
+        }
+        return response;
+    }
+
+    /**
      * 创建Topic
      */
     @RequirePermission(PermCodes.TOPIC_CREATE)

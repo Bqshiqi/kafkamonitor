@@ -66,7 +66,7 @@
 
 ### 1. Topic管理
 
-查看/创建/删除 Topic。
+查看/创建/删除 Topic，并可编辑 Topic 配置。
 
 - 列表显示：Topic 名称、分区数、副本数
 - 点击「详情」查看分区信息（Leader / Replicas / ISR / Offset）
@@ -79,6 +79,13 @@
   - **截断消息**（`deleteRecords`，推进起始位点 / low watermark）：支持三种方式 —— **保留最近 N 条** / **按时间点**（截断该时间之前的消息）/ **逐分区指定位点**；**先预览后执行**，预览表逐分区给出 `Earliest / LogEnd / 目标位点 / 将删除条数`；⚠️ 不可恢复，会同步作用于该分区的所有副本
   - **副本重分配**（`alterPartitionReassignments`）：**自动均衡**（按 Broker 轮转生成目标副本列表、保持原副本数，范围可选「当前 Topic」或「集群内全部 Topic」）或**手动指定**（逐行编辑 `分区号: 副本1,副本2`，已按当前副本预填）；弹窗内可查看**进行中的重分配任务**；异步任务，已在重分配中的分区会自动跳过
   - **Leader 选举**（`electLeaders`）：**优选选举 PREFERRED**（把 Leader 切回首选副本，范围可选 当前 Topic / 整个集群 / 自定义分区，不丢数据）或**强制选举 UNCLEAN**（必须指定分区，可能丢数据，执行前二次确认）
+- **配置编辑**（`incrementalAlterConfigs`，需 `topic:alter`）：
+  - 行内「配置」按钮（或详情弹窗里的「编辑配置」）打开弹窗，表格展示配置项 / 当前值 / 新值 / 来源（Topic 动态、Broker 动态、Broker 静态、默认）
+  - 常用项置顶：`retention.ms` / `retention.bytes` / `cleanup.policy` / `max.message.bytes` / `min.insync.replicas` / `segment.bytes` / `segment.ms` / `compression.type` / `delete.retention.ms` / `min.compaction.lag.ms`
+  - **只提交改动过的项**；把「新值」清空再保存 = 恢复 Broker 默认值（DELETE 操作）；只读 / 敏感配置项置灰不可改
+  - 支持「只看已覆盖（非默认）」过滤，找不到的配置项可在底部「自定义配置项」手动添加
+  - **批量配置**：页面右上角「批量配置」→ 多选 Topic → 只填需要统一的配置项（留空表示该 Topic 不修改此项），一次应用到所有选中 Topic
+  - 写入会记入审计日志（`TOPIC_CONFIG_UPDATE`）
 - **导出**：点击「导出」下拉菜单，可将 Topic 列表导出为 CSV 或 JSON（含分区数、总大小、总消息数）
 
 > Topic 列表持久化到 MySQL `topic_record` 表，Kafka 离线时回退到缓存。
@@ -410,6 +417,15 @@ curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alic
 ---
 
 ## 更新日志
+
+### v2.9.0 (2026-10-27)
+- ✅ **新增 Topic 配置编辑**（原规划清单 #7）
+  - 后端：`GET /api/kafka/{name}/topics/{t}/configs`（配置项 + 来源 + 是否默认/只读/敏感）、`PUT /api/kafka/{name}/topics/configs`（批量，`incrementalAlterConfigs`）
+  - 前端：Topic 行内「配置」按钮与详情弹窗「编辑配置」入口，弹窗展示 配置项 / 当前值 / 新值 / 来源，常用项置顶，支持「只看已覆盖」过滤与自定义配置项
+  - 语义：只提交改动项；新值清空 = 恢复 Broker 默认（DELETE）；只读 / 敏感项置灰
+  - **批量**：页面右上角「批量配置」多选 Topic，同一组配置一次应用
+  - 权限 `topic:alter`，写操作审计 `TOPIC_CONFIG_UPDATE`；未新增数据表 / 权限点，不涉及 Flyway 迁移
+- ✅ 文档同步：README 的 Topic 功能与接口表、PROJECT_SUMMARY、STRUCTURE 数据流、USAGE_GUIDE 本条目
 
 ### v2.8.1 (2026-10-26)
 - ✅ **修复巡检配置弹窗表格列宽过窄**：`严重级别` / `判定方向` 两个下拉框此前被压到约 70px，文字被裁切（只剩残缺字形）；现为两列设置 `min-width`（88px / 112px），阈值输入列 100px → 110px，选项文字完整显示

@@ -302,6 +302,22 @@ pages/cluster.html ──→  th:replace="~{fragments/layout :: layout(...)}"
 删除：行内「删除」→ 二次确认 → DELETE 同一组过滤条件 → deleteAcls() → 返回删除条数
 ```
 
+### 编辑 Topic 配置
+```
+行内「配置」/ 详情弹窗「编辑配置」→ openTopicConfigModal(topic)
+    → GET /api/kafka/{cluster}/topics/{topic}/configs（配置项 + source + isDefault/isReadOnly/isSensitive）
+    → 渲染可编辑表格（常用项置顶，「只看已覆盖」可过滤）
+
+批量：右上角「批量配置」→ openTopicConfigBatchModal()（多选 Topic，仅展示常用项）
+
+保存：saveTopicConfig()
+    → 只收集与「当前值」不同的项（清空 = 恢复默认）
+    → PUT /api/kafka/{cluster}/topics/configs { topics:[...], configs:{name:value|null} }
+    → KafkaController（@RequirePermission topic:alter + @Audit TOPIC_CONFIG_UPDATE）
+    → KafkaClusterManager.updateTopicsConfig() → AlterConfigOp(SET / DELETE) → AdminClient.incrementalAlterConfigs()
+    → 刷新 Topic 列表
+```
+
 ## 扩展点
 
 - **新页面**: 在 `pages/` 创建 HTML → `PageController` 添加 `@GetMapping` → `initPage` 添加路由匹配 → `fragments/sidebar.html` 添加导航项

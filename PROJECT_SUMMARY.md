@@ -15,6 +15,10 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 ### Topic 管理
 - 表格展示：Topic 名称 / 分区数 / 副本数 + 操作（详情 · 分区运维 · 删除）
 - 查看/创建/删除 Topic，查看分区详情（Leader / Replicas / ISR / Offset）与配置信息
+- **配置编辑**（incrementalAlterConfigs，`PUT /api/kafka/{name}/topics/configs`，需 `topic:alter`）
+  - 单 Topic：`GET /api/kafka/{name}/topics/{t}/configs` 返回配置项 + 来源 + 是否默认/只读/敏感；弹窗只提交改动项，清空值即恢复 Broker 默认（DELETE）
+  - 批量：多选 Topic 应用同一组配置（未填写的项不修改）
+  - 写操作审计 `TOPIC_CONFIG_UPDATE`
 - **分区运维**（`/api/kafka/{name}/topics/{t}/delete-records`、`/api/kafka/{name}/partitions/*`）
   - 扩容分区（仅支持增加）、批量创建
   - **按位点截断消息**：保留最近 N 条 / 按时间点 / 逐分区指定位点，先预览（逐分区给出将删除条数）后执行
@@ -156,6 +160,7 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 - `/api/clusters` — 集群 CRUD + 启停（含 `/enabled`、`/name/{name}`）
 - `/api/kafka/{name}/brokers` — 节点列表 + 配置更新
 - `/api/kafka/{name}/topics` — Topic 管理（含批量创建、增加分区）
+- `/api/kafka/{name}/topics/{t}/configs`、`PUT /api/kafka/{name}/topics/configs` — Topic 配置明细与批量修改（incrementalAlterConfigs）
 - `/api/kafka/{name}/consumer-groups` — 消费者组 + 统计
 - `/api/kafka/{name}/consume` / `consume/from-offset` — 消息消费
 - `/api/kafka/{name}/produce` / `produce/batch` — 消息生产
