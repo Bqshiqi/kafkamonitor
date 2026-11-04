@@ -9,14 +9,14 @@
 
 ### 监控
 1. **集群总览（总览 / 节点 两个页签）** — 进入集群后的默认落地页：**总览**展示集群标签（Broker 地址/协议/集群 ID/控制器/分区/副本/ISR/Rack/消费者组/速率/Connect）+ Broker 在线、Topic 数、总积压、副本不足/离线分区、活跃告警；**节点**为集群节点列表（节点总数/在线/离线统计卡片 + Broker 明细表，原「集群节点」页已并入）。页签懒加载、支持 `?tab=` 深链
-2. **Topic管理** — 查看/创建/删除Topic，查看分区详情和配置信息；**配置编辑**：基于 `incrementalAlterConfigs` 修改 `retention.ms` / `cleanup.policy` / `max.message.bytes` / `min.insync.replicas` 等配置（只提交改动的项，清空值即恢复 Broker 默认），支持**批量应用到多个 Topic**，按来源（Topic 动态 / Broker 动态 / 默认）标注；**分区运维**：扩容分区、按位点截断消息（保留最近 N 条 / 按时间点 / 逐分区指定位点）、副本重分配（自动均衡 / 手动指定）、Leader 选举（优选 / 强制）；支持导出 CSV/JSON
+2. **Topic管理** — 查看/创建/删除Topic，查看分区详情和配置信息；**配置编辑**：基于 `incrementalAlterConfigs` 修改 `retention.ms` / `cleanup.policy` / `max.message.bytes` / `min.insync.replicas` 等配置（只提交改动的项，清空值即恢复 Broker 默认），支持**批量应用到多个 Topic**，按来源（Topic 动态 / Broker 动态 / 默认）标注；**分区运维**：扩容分区、按位点截断消息（保留最近 N 条 / 按时间点 / 逐分区指定位点）、副本重分配（自动均衡 / 手动指定）、Leader 选举（优选 / 强制）；**批量运维**：多选后批量删除 / 批量扩分区（每个增加 N 个或统一扩到 N 个，逐项返回结果）；支持导出 CSV/JSON
 3. **消费者组管理** — 查看消费者组，展开行内详情（成员列表 + Offsets合并表格），查看消费统计；**重置消费位点**（earliest / latest / 指定 offset / 按时间点，先预览后执行）与**删除消费者组**；查询做了**2s 快速失败 + 10s 结果缓存 + 60s 失败熔断**，无消费者组时页面不再等待超时
 5. **生产者监控** — 按 Topic 统计消息总量与**生产速率（条/分钟）**：速率排行 Top 10、速率趋势（活跃度 Top 12）、明细表格（最新/平均速率、窗口内新增、最后活跃时间、生产中/空闲），并可查看 Topic 的**活跃生产者**（producerId / epoch / lastSequence / 最后写入时间 / 事务起始位点，仅幂等与事务生产者会上报）；支持时间范围切换与自动刷新
 6. **性能监控** — 消息写入/读取速率（条/分钟，基于位点差值统计）、请求速率、平均/最大延迟、IO等待率（6 个实时统计卡片）；3 张历史趋势图（读写速率对比、请求延迟、连接与 IO 效率双轴图）与 1 张时序图（消费者组 Lag 积压趋势）共用统一时间轴，支持时间范围切换（1/6/12/24 小时）与自动刷新（20 秒）
 
 ### 告警与诊断
 7. **集群总览为侧边栏首项** — 侧边栏「集群总览」固定在最上方，是进入集群后的默认落地页；页面内的「节点」页签承接原「集群节点」页面（「拓扑图」页已下线）
-8. **告警与通知** — 可配置告警规则（8 类指标 + 阈值 + 持续时长 + 严重级别，**规则与事件均按当前集群展示**：集群专属规则 + 适用于全部集群的规则），命中后生成事件并通过站内通知 / Webhook（钉钉/企业微信/Slack/自定义）/ 邮件推送；全部页面每 30 秒全局轮询弹出 Toast 提示
+8. **告警与通知** — 可配置告警规则（8 类指标 + 阈值 + 持续时长 + 严重级别，**规则与事件均按当前集群展示**：集群专属规则 + 适用于全部集群的规则），命中后生成事件并通过站内通知 / Webhook（钉钉/企业微信/Slack/自定义）/ 邮件推送；全部页面每 30 秒全局轮询弹出 Toast 提示；**静默 / 维护窗口**：规则可设置 30 分钟 ~ 7 天的静默，期内不评估、不产生事件、不发通知，到期自动恢复或手动取消
 9. **Broker/分区级健康** — 实时计算副本不足分区、离线分区、ISR 比例、控制器、各 Broker 的 Leader 分布并落库时序；健康页展示统计卡片 + Leader 分布图 + 异常分区明细表
 10. **消费者组重平衡监控** — 消费者组状态/成员数/分配分区数/总积压概览，支持查看单个组的重平衡趋势与成员/分区分配明细
 
@@ -45,6 +45,9 @@
 - 按 **小时 / 天** 统计「集群 × Topic × 消费者组」消费条数，与「集群 × Topic」生产条数（基于位点增量推算，非业务计数）
 - **统计范围白名单**（按集群配置 Topic，默认不统计任何 Topic），支持「全部 Topic」快捷模式；页面弹窗配置
 - **消费量页签**：行=消费者组 / 列=时间点的汇总表（带合计）+ Chart.js 趋势图；**生产量页签**：单 Topic 生产量趋势，辅助展示「活跃生产者数量」（不能归因到具体生产者）
+- **生产/消费对比**：同一批时间桶的生产量 / 消费量双线图 + 差值明细，用于判断产销失衡
+- **分区拆解**：实时查询各分区起止位点、存量消息、Leader / ISR；指定消费者组时附带已提交位点与积压
+- **消费量骤降检测**：最近完整小时 vs 前 3/6/12/24 小时均值，按阈值（默认 50%）与最小基线（默认 100 条/时）判定，支持跨 Topic 扫描并按降幅排序
 - **独立 5 分钟采集任务**周期性累加落库（仅落小时表，天由小时 `SUM`），保留 7 天自动清理
 - 页面标注口径：消费量=offset 前进量，存在 compaction / 位点重置 / 5 分钟归属误差；生产侧无法归因到具体生产者
 - 权限：`consumption:view` / `:config`（ADMIN/OPERATOR 拥有；VIEWER 仅 view）
@@ -116,7 +119,7 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 | `/page/audit` | 审计日志（系统管理，需 `audit:view`） |
 | `/page/cluster-config` | 集群配置（门户「集群管理」或侧边栏「系统管理 → 集群配置」，需 `cluster:manage`，无侧边栏） |
 | `/page/inspection-report` | 巡检报告（评分 / 明细 / 历史 / PDF / 配置） |
-| `/page/consumption-stat` | 消费 / 生产量统计（页签 / 表格 / 趋势图 / 配置） |
+| `/page/consumption-stat` | 消费 / 生产量统计（消费量 / 生产量 / 生产-消费对比；分区拆解、消费量骤降；配置） |
 
 ## 前端架构
 
@@ -163,13 +166,13 @@ templates/
 ### 集群 & 节点
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/clusters` | 获取所有集群（含禁用） |
-| GET | `/api/clusters/enabled` | 获取已启用集群 |
-| GET | `/api/clusters/name/{name}` | 按名称查询集群 |
-| POST | `/api/clusters` | 添加集群 |
-| PUT | `/api/clusters/{id}` | 更新集群 |
-| DELETE | `/api/clusters/{id}` | 删除集群 |
-| PATCH | `/api/clusters/{id}/toggle` | 启用/禁用 |
+| GET | `/api/clusters` | 获取所有集群（含禁用；含凭据，需 `cluster:manage`） |
+| GET | `/api/clusters/enabled` | 获取已启用集群（登录可读，已脱敏：不含 SASL / SSL 凭据） |
+| GET | `/api/clusters/name/{name}` | 按名称查询集群（含凭据，需 `cluster:manage`） |
+| POST | `/api/clusters` | 添加集群（需 `cluster:manage`） |
+| PUT | `/api/clusters/{id}` | 更新集群（需 `cluster:manage`） |
+| DELETE | `/api/clusters/{id}` | 删除集群（需 `cluster:manage`） |
+| PATCH | `/api/clusters/{id}/toggle` | 启用/禁用（需 `cluster:manage`） |
 | GET | `/api/kafka/{name}/brokers` | 节点列表 |
 | POST | `/api/kafka/{name}/brokers/{id}/config` | 更新 Broker 配置 |
 
@@ -183,6 +186,8 @@ templates/
 | POST | `/api/kafka/{name}/topics/batch` | 批量创建Topic |
 | DELETE | `/api/kafka/{name}/topics/{t}` | 删除Topic |
 | POST | `/api/kafka/{name}/topics/{t}/partitions` | 增加分区 |
+| POST | `/api/kafka/{name}/topics/batch-delete` | 批量删除 Topic（逐个执行并返回明细；需 `topic:delete`） |
+| POST | `/api/kafka/{name}/topics/partitions/batch` | 批量扩分区（每个增加 N 个 / 统一扩到 N 个；需 `topic:alter`） |
 | POST | `/api/kafka/{name}/topics/{t}/delete-records?preview=` | 按位点截断消息（保留最近 N 条 / 按时间 / 逐分区指定位点） |
 | GET | `/api/kafka/{name}/topics/{t}/configs` | Topic 配置明细（值/来源/是否默认/只读/敏感） |
 | PUT | `/api/kafka/{name}/topics/configs` | 批量修改 Topic 配置（`{topics:[], configs:{name:value}}`，值为空=恢复默认；需 `topic:alter`） |
@@ -278,6 +283,9 @@ templates/
 | GET | `/api/consumption/config?cluster=` | 查询统计范围配置（SPECIFIED / ALL） | `consumption:view` |
 | PUT | `/api/consumption/config` | 覆盖式更新统计范围配置（白名单 / 全部） | `consumption:config` |
 | GET | `/api/consumption/topics?cluster=` | 候选 Topic（candidates）+ 已配置（statTopics） | `consumption:view` |
+| GET | `/api/consumption/compare?cluster=&topic=&granularity=&range=&group=` | 生产量 / 消费量对比（同批时间桶 + 各自合计） | `consumption:view` |
+| GET | `/api/consumption/partitions?cluster=&topic=&group=` | 分区实时位点快照（可选附已提交位点与积压） | `consumption:view` |
+| GET | `/api/consumption/drops?cluster=&topic=&group=&hours=&threshold=&minBaseline=` | 消费量骤降检测（命中项 + 全量判定） | `consumption:view` |
 
 ### ACL 管理
 | 方法 | 路径 | 说明 | 权限 |

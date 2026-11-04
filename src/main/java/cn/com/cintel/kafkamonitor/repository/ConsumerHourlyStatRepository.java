@@ -15,6 +15,10 @@ public interface ConsumerHourlyStatRepository extends JpaRepository<ConsumerHour
     List<ConsumerHourlyStat> findByClusterNameAndTopicNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(
             String clusterName, String topicName, LocalDateTime from, LocalDateTime to);
 
+    /** 集群维度、时间区间内的全部明细（升序），供消费量骤降检测跨 Topic 扫描 */
+    List<ConsumerHourlyStat> findByClusterNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(
+            String clusterName, LocalDateTime from, LocalDateTime to);
+
     /** upsert 用：定位某个「小时 + 集群 + Topic + 组」的记录 */
     Optional<ConsumerHourlyStat> findByStatHourAndClusterNameAndTopicNameAndGroupId(
             LocalDateTime statHour, String clusterName, String topicName, String groupId);

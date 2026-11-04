@@ -77,7 +77,9 @@ public class PageController {
         return "pages/monitor";
     }
 
+    /** 集群配置页（需 cluster:manage） */
     @GetMapping("/page/cluster-config")
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
     public String clusterConfigPage() {
         return "pages/cluster-config";
     }

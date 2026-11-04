@@ -24,6 +24,9 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
   - **按位点截断消息**：保留最近 N 条 / 按时间点 / 逐分区指定位点，先预览（逐分区给出将删除条数）后执行
   - **副本重分配**：自动均衡（按 Broker 轮转、保持原副本数）或手动指定；可查看进行中任务进度
   - **Leader 选举**：优选（不丢数据，可作用于全集群）或强制（必须指定分区，可能丢数据）
+- **批量运维**（表格复选框 + 浮动操作栏）
+  - 批量删除：`POST /api/kafka/{name}/topics/batch-delete`，逐个执行并返回明细（内部 Topic 拒绝），需 `topic:delete`
+  - 批量扩分区：`POST /api/kafka/{name}/topics/partitions/batch`，支持「每个增加 N 个」与「统一扩到 N 个（已达标的跳过）」，返回逐项 `原分区数 → 目标分区数`，需 `topic:alter`
 - 导出 Topic 列表为 CSV / JSON
 - Topic 信息持久化到 MySQL（topic_record 表），Kafka 离线时回退到缓存
 - ℹ️ 相关能力保留但当前无页面入口：`GET /api/kafka/{name}/topics/overview`（Topic + 订阅 + 积压聚合）、`GET /api/kafka/{name}/topology`（Topic ↔ 消费者组拓扑）与前端拓扑渲染函数，后续可按需重新挂载
@@ -56,6 +59,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **集群配置双入口**：门户右上角「集群管理」与进入监控后侧边栏「系统管理 → 集群配置」（需 `cluster:manage`）指向同一页面，均可添加/编辑/启停/删除集群
 - **集群总览**：侧边栏首项、进入集群后的默认落地页，页签 `总览 / 节点`（原「集群节点」页已并入「节点」页签；「拓扑图」页已下线）
 - **告警与通知**：告警规则引擎（定时评估 8 类指标，含阈值 + 持续时长 + 严重级别），命中生成事件并以站内通知 + Webhook（钉钉/企微/Slack）+ 邮件多渠道推送；**规则与事件均按当前集群维度展示**（集群专属 + 适用于全部集群的规则），通知渠道为全局配置；Flyway 迁移 `V10~V12` 新增 `alert_rule` / `alert_notification_config` / `alert_event` 表
+  - **静默 / 维护窗口**：`alert_rule` 增加 `silence_until` / `silence_reason`（Flyway `V23`）；静默期内引擎跳过该规则（不评估、不产生事件、不发通知，已 FIRING 事件保持原状），到期自动恢复或手动取消；接口 `POST/DELETE /api/alerts/rules/{id}/silence`，需 `alert:manage`，记审计 `ALERT_RULE_SILENCE` / `ALERT_RULE_UNSILENCE`
 - **Broker/分区级健康**：`getClusterHealth` 经 AdminClient `describeTopics` 实时计算总分区、副本不足分区、离线分区、ISR 比例、控制器、Leader 分布，并每 5 分钟落库时序
 - **消费者组重平衡监控**：`/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），支持查看单个组重平衡趋势与成员/分区分配明细
 
@@ -64,6 +68,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **登录安全**：连续 5 次失败锁定 15 分钟（DB 持久化）、记录最近登录时间/IP、修改密码、管理员重置后强制改密
 - **操作审计**：`@Audit` + AOP 记录关键写操作与登录事件（用户 / 集群 / 资源 / 结果 / IP / 参数摘要脱敏），支持条件查询与 CSV 导出，默认保留 180 天
 - **系统管理页面**（侧边栏「系统管理」分组按权限显示）：集群配置 `/page/cluster-config`（`cluster:manage`）、用户管理 `/page/users`（`user:manage`）、角色权限 `/page/roles`（`role:manage`）、审计日志 `/page/audit`（`audit:view`）
+  - **集群配置接口收口**：`GET /api/clusters`、`GET /api/clusters/name/{name}` 需 `cluster:manage`（含连接凭据）；`GET /api/clusters/enabled` 登录可读但返回前清空 SASL JAAS / SSL 证书与密码，供普通用户做集群选择
 - Flyway 迁移 `V14`（`sys_role` / `sys_permission` / `sys_role_permission` / `sys_user_role` + 用户安全字段）、`V15`（`audit_log`）
 
 ### 消息浏览
@@ -120,6 +125,9 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 按小时 / 天统计「集群 × Topic × 消费者组」消费量 与「集群 × Topic」生产量（基于位点增量推算）
 - 统计范围白名单（按集群配置 Topic，默认不统计），支持「全部 Topic」快捷模式；页面弹窗配置
 - 消费量页签（行=组 / 列=时间点 汇总表 + 趋势图）、生产量页签（单 Topic 趋势 + 活跃生产者数量）
+- **生产/消费对比**（`GET /api/consumption/compare`）：同批时间桶双线图 + 差值明细
+- **分区拆解**（`GET /api/consumption/partitions`）：实时起止位点 / 存量消息 / Leader / ISR，指定组时附已提交位点与积压
+- **消费量骤降**（`GET /api/consumption/drops`）：最近完整小时 vs 前 N 小时均值，阈值（默认 50%）+ 最小基线（默认 100 条/时），支持跨 Topic 扫描
 - 独立 5 分钟采集任务累加落库（仅小时表，天由小时 SUM），保留 7 天自动清理
 - 权限：`consumption:view` / `:config`
 

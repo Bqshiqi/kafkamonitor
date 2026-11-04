@@ -282,6 +282,195 @@ public class KafkaController {
         }
         return response;
     }
+
+    /**
+     * 批量删除 Topic。
+     * <p>body：{ "topics": ["a","b"] }。逐个执行并返回明细，部分失败不影响其它 Topic。
+     * 内部 Topic（{@code __} 开头）一律跳过。
+     */
+    @RequirePermission(PermCodes.TOPIC_DELETE)
+    @Audit(action = "TOPIC_DELETE_BATCH", resourceType = "TOPIC")
+    @PostMapping("/{clusterName}/topics/batch-delete")
+    public Map<String, Object> deleteTopicsBatch(@PathVariable String clusterName,
+                                                 @RequestBody(required = false) Map<String, Object> body) {
+        List<String> topics = toStringList(body == null ? null : body.get("topics"));
+        if (topics.isEmpty()) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", "请至少选择一个 Topic");
+            return response;
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        int successCount = 0;
+        int failCount = 0;
+        for (String topic : topics) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("topic", topic);
+            if (topic.startsWith("__")) {
+                item.put("success", false);
+                item.put("message", "内部 Topic 不允许删除");
+                failCount++;
+                results.add(item);
+                continue;
+            }
+            try {
+                clusterManager.deleteTopic(clusterName, topic);
+                item.put("success", true);
+                item.put("message", "已删除");
+                successCount++;
+            } catch (Exception e) {
+                item.put("success", false);
+                item.put("message", e.getMessage() == null ? "删除失败" : e.getMessage());
+                failCount++;
+            }
+            results.add(item);
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("results", results);
+        data.put("successCount", successCount);
+        data.put("failCount", failCount);
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("data", data);
+        response.put("message", "批量删除完成：成功 " + successCount + " 个，失败 " + failCount + " 个");
+        return response;
+    }
+
+    /**
+     * 批量扩分区。
+     * <p>body：{ "topics": ["a","b"], "mode": "INCREASE" | "SET", "increaseBy": 2, "targetCount": 12 }
+     * <ul>
+     *   <li>INCREASE（默认）：每个 Topic 在现有分区数基础上增加 {@code increaseBy} 个；</li>
+     *   <li>SET：统一扩到 {@code targetCount} 个，已达标的 Topic 跳过（Kafka 不支持减少分区）。</li>
+     * </ul>
+     * 逐个执行并返回明细。
+     */
+    @RequirePermission(PermCodes.TOPIC_ALTER)
+    @Audit(action = "TOPIC_PARTITION_INCREASE_BATCH", resourceType = "TOPIC")
+    @PostMapping("/{clusterName}/topics/partitions/batch")
+    public Map<String, Object> increasePartitionsBatch(@PathVariable String clusterName,
+                                                       @RequestBody(required = false) Map<String, Object> body) {
+        List<String> topics = toStringList(body == null ? null : body.get("topics"));
+        if (topics.isEmpty()) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", "请至少选择一个 Topic");
+            return response;
+        }
+        String mode = body.get("mode") == null ? "INCREASE" : String.valueOf(body.get("mode")).trim().toUpperCase();
+        if (!"SET".equals(mode)) mode = "INCREASE";
+        int increaseBy = toInt(body.get("increaseBy"), 1);
+        int targetCount = toInt(body.get("targetCount"), 0);
+        if ("INCREASE".equals(mode) && increaseBy <= 0) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", "增加的分区数需大于 0");
+            return response;
+        }
+        if ("SET".equals(mode) && targetCount <= 0) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", "目标分区数需大于 0");
+            return response;
+        }
+
+        // 一次性拉取当前分区数（避免逐个 describeTopics）
+        Map<String, Integer> currentPartitions = new HashMap<>();
+        try {
+            for (TopicInfo info : clusterManager.listTopics(clusterName, false)) {
+                int count = info.getPartitions() == null ? 0 : info.getPartitions().size();
+                currentPartitions.put(info.getName(), count);
+            }
+        } catch (Exception e) {
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("error", "获取 Topic 分区信息失败: " + e.getMessage());
+            return response;
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        int successCount = 0;
+        int failCount = 0;
+        int skippedCount = 0;
+        for (String topic : topics) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("topic", topic);
+            if (topic.startsWith("__")) {
+                item.put("success", false);
+                item.put("skipped", true);
+                item.put("message", "内部 Topic 不支持扩分区");
+                skippedCount++;
+                results.add(item);
+                continue;
+            }
+            Integer current = currentPartitions.get(topic);
+            if (current == null) {
+                item.put("success", false);
+                item.put("message", "Topic 不存在");
+                failCount++;
+                results.add(item);
+                continue;
+            }
+            int newCount = "SET".equals(mode) ? targetCount : current + increaseBy;
+            item.put("fromPartitions", current);
+            if (newCount <= current) {
+                item.put("success", false);
+                item.put("skipped", true);
+                item.put("toPartitions", current);
+                item.put("message", "当前已有 " + current + " 个分区，不满足扩分区条件");
+                skippedCount++;
+                results.add(item);
+                continue;
+            }
+            try {
+                clusterManager.increasePartitions(clusterName, topic, newCount);
+                item.put("success", true);
+                item.put("toPartitions", newCount);
+                item.put("message", current + " → " + newCount);
+                successCount++;
+            } catch (Exception e) {
+                item.put("success", false);
+                item.put("toPartitions", newCount);
+                item.put("message", e.getMessage() == null ? "扩分区失败" : e.getMessage());
+                failCount++;
+            }
+            results.add(item);
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("results", results);
+        data.put("successCount", successCount);
+        data.put("failCount", failCount);
+        data.put("skippedCount", skippedCount);
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("data", data);
+        response.put("message", "批量扩分区完成：成功 " + successCount + " 个，失败 " + failCount + " 个，跳过 " + skippedCount + " 个");
+        return response;
+    }
+
+    private static List<String> toStringList(Object value) {
+        List<String> out = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object o : list) {
+                if (o == null) continue;
+                String s = String.valueOf(o).trim();
+                if (!s.isEmpty() && !out.contains(s)) out.add(s);
+            }
+        }
+        return out;
+    }
+
+    private static int toInt(Object value, int defaultValue) {
+        if (value == null) return defaultValue;
+        try {
+            return (int) Double.parseDouble(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
     
     // ==================== 消费者组管理 ====================
     

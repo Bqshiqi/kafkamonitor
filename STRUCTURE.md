@@ -139,7 +139,8 @@ kafkamonitor/
 │   │       │   ├── V19__create_consumption_stat_tables.sql   # 消费/生产统计5表
 │   │       │   ├── V20__add_consumption_permissions.sql      # 消费量统计权限种子
 │   │       │   ├── V21__add_alert_event_cluster_status_index.sql # 告警事件索引
-│   │       │   └── V22__add_acl_permissions.sql              # ACL 权限种子
+│   │       │   ├── V22__add_acl_permissions.sql              # ACL 权限种子
+│   │       │   └── V23__add_alert_rule_silence.sql           # 告警规则静默字段
 │   │       ├── templates/
 │   │       │   ├── fragments/
 │   │       │   │   ├── layout.html                   # 公共布局（CSS + 侧边栏 + Modal）
@@ -251,6 +252,7 @@ kafkamonitor/
 | V20 | 权限种子 | `consumption:view` / `consumption:config` |
 | V21 | `alert_event` 索引 | 集群 + 状态查询索引 |
 | V22 | 权限种子 | `acl:view` / `acl:manage` |
+| V23 | `alert_rule` 字段 | `silence_until` / `silence_reason`（告警静默 / 维护窗口）+ 索引 |
 
 > Flyway 已生效（`pom.xml` 含 `flyway-core` + `flyway-mysql`，`spring.flyway.enabled=true`），启动时自动执行 `db/migration` 下未应用的脚本；`database_init.sql` 为手动初始化脚本（含同样的建表与权限种子），二者保持同步。
 

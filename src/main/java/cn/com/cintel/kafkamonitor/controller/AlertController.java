@@ -65,6 +65,11 @@ public class AlertController {
     public ResponseEntity<Map<String, Object>> updateRule(@PathVariable Long id, @RequestBody AlertRule rule) {
         try {
             rule.setId(id);
+            // 规则编辑表单不含静默字段，未提交时保留原有静默状态（避免编辑规则意外取消静默）
+            ruleRepository.findById(id).ifPresent(existing -> {
+                if (rule.getSilenceUntil() == null) rule.setSilenceUntil(existing.getSilenceUntil());
+                if (rule.getSilenceReason() == null) rule.setSilenceReason(existing.getSilenceReason());
+            });
             AlertRule saved = ruleRepository.save(rule);
             return ok("rule", saved, "规则更新成功");
         } catch (Exception e) {
@@ -78,6 +83,59 @@ public class AlertController {
     public ResponseEntity<Map<String, Object>> deleteRule(@PathVariable Long id) {
         ruleRepository.deleteById(id);
         return ok("message", "规则已删除");
+    }
+
+    /**
+     * 静默规则（维护窗口）：静默期内该规则不评估、不产生事件、不发通知。
+     * <p>body：{ "minutes": 60, "reason": "发版" }，minutes 取值 1 ~ 10080（7 天）
+     */
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_RULE_SILENCE", resourceType = "ALERT")
+    @PostMapping("/rules/{id}/silence")
+    public ResponseEntity<Map<String, Object>> silenceRule(@PathVariable Long id,
+                                                           @RequestBody(required = false) Map<String, Object> body) {
+        Optional<AlertRule> opt = ruleRepository.findById(id);
+        if (opt.isEmpty()) return bad("规则不存在");
+
+        long minutes = 60;
+        String reason = null;
+        if (body != null) {
+            Object minutesValue = body.get("minutes");
+            if (minutesValue != null) {
+                try {
+                    minutes = Long.parseLong(String.valueOf(minutesValue).trim());
+                } catch (NumberFormatException ignored) {
+                    // 保持默认 60 分钟
+                }
+            }
+            Object reasonValue = body.get("reason");
+            if (reasonValue != null && !String.valueOf(reasonValue).isBlank()) {
+                reason = String.valueOf(reasonValue).trim();
+            }
+        }
+        if (minutes <= 0 || minutes > 7 * 24 * 60) {
+            return bad("静默时长需在 1 分钟 ~ 7 天之间");
+        }
+
+        AlertRule rule = opt.get();
+        rule.setSilenceUntil(LocalDateTime.now().plusMinutes(minutes));
+        rule.setSilenceReason(reason);
+        ruleRepository.save(rule);
+        return ok("rule", rule, "已静默 " + minutes + " 分钟");
+    }
+
+    /** 取消静默 */
+    @RequirePermission(PermCodes.ALERT_MANAGE)
+    @Audit(action = "ALERT_RULE_UNSILENCE", resourceType = "ALERT")
+    @DeleteMapping("/rules/{id}/silence")
+    public ResponseEntity<Map<String, Object>> cancelSilence(@PathVariable Long id) {
+        Optional<AlertRule> opt = ruleRepository.findById(id);
+        if (opt.isEmpty()) return bad("规则不存在");
+        AlertRule rule = opt.get();
+        rule.setSilenceUntil(null);
+        rule.setSilenceReason(null);
+        ruleRepository.save(rule);
+        return ok("rule", rule, "已取消静默");
     }
 
     // ==================== 通知渠道 ====================

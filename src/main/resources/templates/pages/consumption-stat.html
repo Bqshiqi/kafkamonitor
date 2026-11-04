@@ -49,6 +49,8 @@
                             <label class="btn btn-outline-primary" for="csTypeConsume">消费量</label>
                             <input type="radio" class="btn-check" name="csType" id="csTypeProduce" onchange="switchCsType('PRODUCE')">
                             <label class="btn btn-outline-primary" for="csTypeProduce">生产量</label>
+                            <input type="radio" class="btn-check" name="csType" id="csTypeCompare" onchange="switchCsType('COMPARE')">
+                            <label class="btn btn-outline-primary" for="csTypeCompare">生产/消费对比</label>
                         </div>
                     </div>
                     <div>
@@ -67,6 +69,11 @@
                     <div style="min-width:160px;flex:1 1 160px;">
                         <label class="form-label mb-1" style="font-size:12px;">Topic</label>
                         <select class="form-select form-select-sm" id="csTopic" onchange="onCsTopicChange()"></select>
+                    </div>
+                    <div>
+                        <label class="form-label mb-1 d-block" style="font-size:12px;">&nbsp;</label>
+                        <button class="btn btn-sm btn-outline-secondary" onclick="openCsPartitionModal()"><i class="bi bi-diagram-3 me-1"></i>分区拆解</button>
+                        <button class="btn btn-sm btn-outline-secondary ms-1" onclick="openCsDropsModal()"><i class="bi bi-graph-down-arrow me-1"></i>消费量骤降</button>
                     </div>
                     <div id="csGroupWrap" style="min-width:160px;flex:0 1 160px;">
                         <label class="form-label mb-1" style="font-size:12px;">消费者组</label>
@@ -176,6 +183,145 @@
         </div>
     </div>
 
+    <!-- 分区拆解弹窗（实时位点快照） -->
+    <div class="modal fade" id="csPartitionModal" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-diagram-3 me-2"></i>分区拆解</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+                        <div style="min-width:200px;flex:1 1 200px;">
+                            <label class="form-label mb-1" style="font-size:12px;">Topic</label>
+                            <select class="form-select form-select-sm" id="csPartTopic"></select>
+                        </div>
+                        <div style="min-width:200px;flex:1 1 200px;">
+                            <label class="form-label mb-1" style="font-size:12px;">消费者组（可选，用于显示已提交位点与积压）</label>
+                            <input class="form-control form-control-sm" id="csPartGroup" placeholder="留空则只显示分区位点" list="csPartGroupList">
+                            <datalist id="csPartGroupList"></datalist>
+                        </div>
+                        <div>
+                            <button class="btn btn-sm btn-primary" onclick="loadCsPartitions()">
+                                <i class="bi bi-search me-1"></i>加载
+                            </button>
+                        </div>
+                    </div>
+                    <div class="stats-grid mb-3">
+                        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-collection"></i></div><div class="stat-info"><h6>分区数</h6><h3 id="csPartCount">-</h3></div></div>
+                        <div class="stat-card"><div class="stat-icon info"><i class="bi bi-archive"></i></div><div class="stat-info"><h6>存量消息</h6><h3 id="csPartMessages">-</h3></div></div>
+                        <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-arrow-down-circle"></i></div><div class="stat-info"><h6>总积压</h6><h3 id="csPartLag">-</h3></div></div>
+                    </div>
+                    <div class="table-container" style="max-height:420px;overflow:auto;">
+                        <table class="table" id="csPartTable">
+                            <thead>
+                            <tr>
+                                <th style="white-space:nowrap;">分区</th>
+                                <th style="white-space:nowrap;">Leader</th>
+                                <th style="white-space:nowrap;text-align:right;">起始位点</th>
+                                <th style="white-space:nowrap;text-align:right;">最新位点</th>
+                                <th style="white-space:nowrap;text-align:right;">存量消息</th>
+                                <th style="white-space:nowrap;text-align:right;">已提交位点</th>
+                                <th style="white-space:nowrap;text-align:right;">积压</th>
+                                <th style="white-space:nowrap;">ISR</th>
+                            </tr>
+                            </thead>
+                            <tbody id="csPartBody"><tr><td class="text-muted">点击「加载」查询</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="text-muted mt-2" style="font-size:12px;">
+                        <i class="bi bi-info-circle me-1"></i>数据为实时快照（每次点击「加载」重新查询），不来自历史统计。
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 消费量骤降检测弹窗 -->
+    <div class="modal fade" id="csDropsModal" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-graph-down-arrow me-2"></i>消费量骤降检测</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+                        <div style="min-width:200px;flex:1 1 200px;">
+                            <label class="form-label mb-1" style="font-size:12px;">Topic</label>
+                            <select class="form-select form-select-sm" id="csDropTopic"></select>
+                        </div>
+                        <div style="min-width:150px;">
+                            <label class="form-label mb-1" style="font-size:12px;">基线窗口</label>
+                            <select class="form-select form-select-sm" id="csDropHours">
+                                <option value="3">前 3 小时</option>
+                                <option value="6" selected>前 6 小时</option>
+                                <option value="12">前 12 小时</option>
+                                <option value="24">前 24 小时</option>
+                            </select>
+                        </div>
+                        <div style="min-width:130px;">
+                            <label class="form-label mb-1" style="font-size:12px;">降幅阈值</label>
+                            <select class="form-select form-select-sm" id="csDropThreshold">
+                                <option value="0.3">下降 30%</option>
+                                <option value="0.5" selected>下降 50%</option>
+                                <option value="0.7">下降 70%</option>
+                                <option value="0.9">下降 90%</option>
+                            </select>
+                        </div>
+                        <div style="min-width:150px;">
+                            <label class="form-label mb-1" style="font-size:12px;">最小基线（条/时）</label>
+                            <select class="form-select form-select-sm" id="csDropMinBaseline">
+                                <option value="100" selected>100</option>
+                                <option value="1000">1,000</option>
+                                <option value="10000">10,000</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button class="btn btn-sm btn-primary" onclick="loadCsDrops()">
+                                <i class="bi bi-search me-1"></i>检测
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid mb-3">
+                        <div class="stat-card"><div class="stat-icon danger"><i class="bi bi-exclamation-triangle"></i></div><div class="stat-info"><h6>命中骤降</h6><h3 id="csDropHit">-</h3></div></div>
+                        <div class="stat-card"><div class="stat-icon info"><i class="bi bi-list-check"></i></div><div class="stat-info"><h6>已检测组×Topic</h6><h3 id="csDropChecked">-</h3></div></div>
+                        <div class="stat-card"><div class="stat-icon primary"><i class="bi bi-clock-history"></i></div><div class="stat-info"><h6>检测小时</h6><h3 id="csDropHour" style="font-size:15px;">-</h3></div></div>
+                    </div>
+
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <div class="text-muted" style="font-size:12px;" id="csDropHint">
+                            检测点取最近一个完整小时；降幅 =（基线均值 − 检测小时量）/ 基线均值。
+                        </div>
+                        <div class="form-check form-switch mb-0">
+                            <input class="form-check-input" type="checkbox" id="csDropShowAll" onchange="renderCsDrops()">
+                            <label class="form-check-label" for="csDropShowAll" style="font-size:12px;">显示全部（含正常/数据不足）</label>
+                        </div>
+                    </div>
+
+                    <div class="table-container" style="max-height:420px;overflow:auto;">
+                        <table class="table">
+                            <thead>
+                            <tr>
+                                <th style="white-space:nowrap;">Topic</th>
+                                <th style="white-space:nowrap;">消费组</th>
+                                <th style="white-space:nowrap;text-align:right;">检测小时量</th>
+                                <th style="white-space:nowrap;text-align:right;">基线均值</th>
+                                <th style="white-space:nowrap;text-align:right;">降幅</th>
+                                <th style="white-space:nowrap;text-align:right;">基线有效小时</th>
+                                <th style="white-space:nowrap;">判定</th>
+                            </tr>
+                            </thead>
+                            <tbody id="csDropBody"><tr><td class="text-muted">点击「检测」开始</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
       let csChart = null;
       let csStatTopics = [];
@@ -253,9 +399,16 @@
       function switchCsType(type) {
         csState.type = type;
         const wrap = document.getElementById('csGroupWrap');
-        if (wrap) wrap.style.display = (type === 'CONSUME') ? '' : 'none';
+        if (wrap) wrap.style.display = (type === 'PRODUCE') ? 'none' : '';
         const lbl = document.getElementById('csSeriesLabel');
-        if (lbl) lbl.textContent = (type === 'CONSUME') ? '消费者组数' : '序列数';
+        if (lbl) {
+          lbl.textContent = (type === 'CONSUME') ? '消费者组数' : (type === 'COMPARE' ? '生产量合计' : '序列数');
+        }
+        const totalEl = document.getElementById('csTotal');
+        if (totalEl) {
+          const h6 = totalEl.parentElement && totalEl.parentElement.querySelector('h6');
+          if (h6) h6.textContent = (type === 'COMPARE') ? '区间消费合计（条）' : '区间合计（条）';
+        }
         queryConsumptionStat();
       }
 
@@ -314,9 +467,11 @@
 
       async function queryConsumptionStat() {
         if (!csState.topic) return;
-        let url = '/api/consumption/stat?cluster=' + encodeURIComponent(currentCluster)
+        const isCompare = csState.type === 'COMPARE';
+        let url = (isCompare ? '/api/consumption/compare' : '/api/consumption/stat')
+          + '?cluster=' + encodeURIComponent(currentCluster)
           + '&topic=' + encodeURIComponent(csState.topic)
-          + '&type=' + encodeURIComponent(csState.type)
+          + (isCompare ? '' : '&type=' + encodeURIComponent(csState.type))
           + '&granularity=' + encodeURIComponent(csState.granularity)
           + '&range=' + csState.range;
         csSelectedGroups().forEach(function (g) { url += '&group=' + encodeURIComponent(g); });
@@ -327,10 +482,109 @@
             showToast('查询失败：' + (data.error || ''), 'error');
             return;
           }
-          renderConsumptionResult(data.data);
+          if (isCompare) {
+            renderCompareResult(data.data);
+          } else {
+            renderConsumptionResult(data.data);
+          }
         } catch (e) {
           showToast('查询失败：' + e.message, 'error');
         }
+      }
+
+      /** 生产 vs 消费对比：双线图 + 差值明细 */
+      function renderCompareResult(r) {
+        csLastBuckets = r.buckets || [];
+        const consumeTotals = r.consumeTotals || [];
+        const produceTotals = r.produceTotals || [];
+        const consumeSum = r.consumeGrandTotal || 0;
+        const produceSum = r.produceGrandTotal || 0;
+        const diff = produceSum - consumeSum;
+
+        document.getElementById('csTotal').textContent = formatNumber(consumeSum);
+        document.getElementById('csSeriesCount').textContent = formatNumber(produceSum);
+        document.getElementById('csBucketCount').textContent = csLastBuckets.length;
+
+        // 峰值时段按消费量取
+        let peakIdx = -1;
+        let peakVal = -1;
+        consumeTotals.forEach(function (v, i) {
+          if (v !== null && v !== undefined && v > peakVal) { peakVal = v; peakIdx = i; }
+        });
+        const peakEl = document.getElementById('csPeak');
+        if (peakEl) {
+          peakEl.textContent = (peakIdx >= 0 && peakVal > 0)
+            ? (formatNumber(peakVal) + ' @ ' + csLastBuckets[peakIdx])
+            : '无数据';
+        }
+
+        // 消费者组筛选在对比模式下隐藏，但仍可用于限定消费侧
+        csLastGroups = r.groups || [];
+        renderCsGroupOptions(csLastGroups);
+
+        // 明细表
+        const head = document.getElementById('csTableHead');
+        const body = document.getElementById('csTableBody');
+        const foot = document.getElementById('csTableFoot');
+        const buckets = csLastBuckets;
+        if (!buckets.length) {
+          head.innerHTML = '';
+          foot.innerHTML = '';
+          body.innerHTML = '<tr><td class="text-muted">暂无数据（可能尚未开始采集，或该时段无记录）</td></tr>';
+        } else {
+          head.innerHTML = '<tr><th class="cs-sticky-col" style="white-space:nowrap;">指标</th>'
+            + buckets.map(function (b) { return '<th style="white-space:nowrap;text-align:right;">' + escapeHtml(b) + '</th>'; }).join('')
+            + '<th style="white-space:nowrap;text-align:right;">合计</th></tr>';
+          const row = function (label, arr, total, bold) {
+            const tds = arr.map(function (v) {
+              return '<td style="text-align:right;">' + (v === null || v === undefined ? '<span class="text-muted">-</span>' : formatNumber(v)) + '</td>';
+            }).join('');
+            return '<tr><td class="cs-sticky-col" style="white-space:nowrap;' + (bold ? 'font-weight:600;' : '') + '">' + label + '</td>'
+              + tds + '<td style="text-align:right;' + (bold ? 'font-weight:600;' : '') + '">' + formatNumber(total) + '</td></tr>';
+          };
+          const diffArr = buckets.map(function (_, i) {
+            const p = produceTotals[i];
+            const c = consumeTotals[i];
+            if ((p === null || p === undefined) && (c === null || c === undefined)) return null;
+            return (p || 0) - (c || 0);
+          });
+          body.innerHTML = row('生产量', produceTotals, produceSum, false)
+            + row('消费量', consumeTotals, consumeSum, false)
+            + row('差值（生产-消费）', diffArr, diff, true);
+          foot.innerHTML = '<tr><th class="cs-sticky-col" style="white-space:nowrap;">合计</th>'
+            + buckets.map(function () { return '<th></th>'; }).join('')
+            + '<th style="text-align:right;">' + formatNumber(produceSum) + ' / ' + formatNumber(consumeSum) + '</th></tr>';
+        }
+
+        // 双线图
+        const canvas = document.getElementById('csChart');
+        if (!canvas) return;
+        if (csChart) { csChart.destroy(); csChart = null; }
+        csChart = new Chart(canvas.getContext('2d'), {
+          type: 'line',
+          data: {
+            labels: buckets,
+            datasets: [
+              {
+                label: '生产量', data: produceTotals,
+                borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)',
+                borderWidth: 2, tension: 0.25, spanGaps: false, pointRadius: 2, fill: false
+              },
+              {
+                label: '消费量', data: consumeTotals,
+                borderColor: '#667eea', backgroundColor: 'rgba(102,126,234,0.12)',
+                borderWidth: 2, tension: 0.25, spanGaps: false, pointRadius: 2, fill: false
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+          }
+        });
       }
 
       function renderConsumptionResult(r) {
@@ -454,6 +708,174 @@
             scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
           }
         });
+      }
+
+      // ==================== 分区拆解 ====================
+
+      function openCsPartitionModal() {
+        const sel = document.getElementById('csPartTopic');
+        if (sel) {
+          sel.innerHTML = csStatTopics.map(function (t) {
+            return '<option value="' + escapeHtml(t) + '">' + escapeHtml(t) + '</option>';
+          }).join('');
+          if (csState.topic) sel.value = csState.topic;
+        }
+        const list = document.getElementById('csPartGroupList');
+        if (list) {
+          list.innerHTML = (csLastGroups || []).map(function (g) {
+            return '<option value="' + escapeHtml(g) + '">';
+          }).join('');
+        }
+        const modalEl = document.getElementById('csPartitionModal');
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        loadCsPartitions();
+      }
+
+      async function loadCsPartitions() {
+        const topic = (document.getElementById('csPartTopic') || {}).value;
+        const group = ((document.getElementById('csPartGroup') || {}).value || '').trim();
+        const body = document.getElementById('csPartBody');
+        if (!topic) {
+          if (body) body.innerHTML = '<tr><td class="text-muted">请先选择 Topic</td></tr>';
+          return;
+        }
+        let url = '/api/consumption/partitions?cluster=' + encodeURIComponent(currentCluster)
+          + '&topic=' + encodeURIComponent(topic);
+        if (group) url += '&group=' + encodeURIComponent(group);
+        if (body) body.innerHTML = '<tr><td class="text-muted"><span class="spinner-border spinner-border-sm me-2"></span>加载中...</td></tr>';
+        try {
+          const res = await fetchWithTimeout(url, {}, 30000);
+          const data = await res.json();
+          if (!data.success || !data.data) {
+            showToast('加载分区失败：' + (data.error || ''), 'error');
+            if (body) body.innerHTML = '<tr><td class="text-muted">' + escapeHtml(data.error || '加载失败') + '</td></tr>';
+            return;
+          }
+          renderCsPartitions(data.data);
+        } catch (e) {
+          showToast('加载分区失败：' + e.message, 'error');
+          if (body) body.innerHTML = '<tr><td class="text-muted">' + escapeHtml(e.message) + '</td></tr>';
+        }
+      }
+
+      function renderCsPartitions(r) {
+        const rows = r.partitions || [];
+        const hasGroup = r.group !== null && r.group !== undefined && String(r.group).trim() !== '';
+        document.getElementById('csPartCount').textContent = rows.length;
+        document.getElementById('csPartMessages').textContent = formatNumber(r.totalMessages || 0);
+        document.getElementById('csPartLag').textContent = hasGroup ? formatNumber(r.totalLag || 0) : '-';
+
+        const body = document.getElementById('csPartBody');
+        if (!body) return;
+        if (!rows.length) {
+          body.innerHTML = '<tr><td class="text-muted">暂无分区数据</td></tr>';
+          return;
+        }
+        body.innerHTML = rows.map(function (p) {
+          const cell = function (v) {
+            return (v === null || v === undefined) ? '<span class="text-muted">-</span>' : formatNumber(v);
+          };
+          const lagStyle = (p.lag !== null && p.lag !== undefined && p.lag > 0)
+            ? ' style="text-align:right;color:#dc3545;font-weight:600;"' : ' style="text-align:right;"';
+          return '<tr>'
+            + '<td><span class="badge bg-secondary">' + escapeHtml(String(p.partition)) + '</span></td>'
+            + '<td>' + escapeHtml(String(p.leader === null || p.leader === undefined ? '-' : p.leader)) + '</td>'
+            + '<td style="text-align:right;">' + cell(p.earliestOffset) + '</td>'
+            + '<td style="text-align:right;">' + cell(p.latestOffset) + '</td>'
+            + '<td style="text-align:right;">' + cell(p.messages) + '</td>'
+            + '<td style="text-align:right;">' + cell(p.committedOffset) + '</td>'
+            + '<td' + lagStyle + '>' + cell(p.lag) + '</td>'
+            + '<td style="font-size:12px;">' + escapeHtml((p.isr || []).join(', ') || '-') + '</td>'
+            + '</tr>';
+        }).join('');
+      }
+
+      // ==================== 消费量骤降 ====================
+
+      let csDropData = null;
+
+      function openCsDropsModal() {
+        const sel = document.getElementById('csDropTopic');
+        if (sel) {
+          sel.innerHTML = '<option value="">全部 Topic</option>' + csStatTopics.map(function (t) {
+            return '<option value="' + escapeHtml(t) + '">' + escapeHtml(t) + '</option>';
+          }).join('');
+          sel.value = csState.topic || '';
+        }
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('csDropsModal')).show();
+        loadCsDrops();
+      }
+
+      async function loadCsDrops() {
+        const topic = (document.getElementById('csDropTopic') || {}).value || '';
+        const hours = (document.getElementById('csDropHours') || {}).value || '6';
+        const threshold = (document.getElementById('csDropThreshold') || {}).value || '0.5';
+        const minBaseline = (document.getElementById('csDropMinBaseline') || {}).value || '100';
+        const body = document.getElementById('csDropBody');
+        if (body) body.innerHTML = '<tr><td class="text-muted"><span class="spinner-border spinner-border-sm me-2"></span>检测中...</td></tr>';
+        let url = '/api/consumption/drops?cluster=' + encodeURIComponent(currentCluster)
+          + '&hours=' + encodeURIComponent(hours)
+          + '&threshold=' + encodeURIComponent(threshold)
+          + '&minBaseline=' + encodeURIComponent(minBaseline);
+        if (topic) url += '&topic=' + encodeURIComponent(topic);
+        try {
+          const res = await fetchWithTimeout(url, {}, 30000);
+          const data = await res.json();
+          if (!data.success || !data.data) {
+            showToast('检测失败：' + (data.error || ''), 'error');
+            if (body) body.innerHTML = '<tr><td class="text-muted">' + escapeHtml(data.error || '检测失败') + '</td></tr>';
+            return;
+          }
+          csDropData = data.data;
+          renderCsDrops();
+        } catch (e) {
+          showToast('检测失败：' + e.message, 'error');
+          if (body) body.innerHTML = '<tr><td class="text-muted">' + escapeHtml(e.message) + '</td></tr>';
+        }
+      }
+
+      function renderCsDrops() {
+        const d = csDropData;
+        const body = document.getElementById('csDropBody');
+        if (!d || !body) return;
+        document.getElementById('csDropHit').textContent = d.hitCount || 0;
+        document.getElementById('csDropChecked').textContent = d.checkedCount || 0;
+        document.getElementById('csDropHour').textContent = d.detectHour || '-';
+        const hint = document.getElementById('csDropHint');
+        if (hint) {
+          hint.textContent = '检测点 ' + (d.detectHour || '-') + '；基线 ' + (d.baselineFrom || '-') + ' 起的 '
+            + d.baselineHours + ' 小时均值；阈值 ' + Math.round((d.threshold || 0) * 100) + '%，最小基线 '
+            + formatNumber(d.minBaseline || 0) + ' 条/时。';
+        }
+
+        const showAll = !!(document.getElementById('csDropShowAll') || {}).checked;
+        const rows = showAll ? (d.all || []) : (d.items || []);
+        if (!rows.length) {
+          body.innerHTML = '<tr><td colspan="7" class="text-muted">'
+            + (showAll ? '暂无数据（可能尚未开始采集）' : '未检测到骤降（可勾选「显示全部」查看所有组）')
+            + '</td></tr>';
+          return;
+        }
+        body.innerHTML = rows.map(function (it) {
+          const statusBadge = it.status === 'HIT'
+            ? '<span class="badge badge-danger">骤降</span>'
+            : (it.status === 'NORMAL'
+              ? '<span class="badge badge-success">正常</span>'
+              : '<span class="badge badge-secondary">数据不足</span>');
+          const dropStyle = it.status === 'HIT'
+            ? 'text-align:right;color:#dc2626;font-weight:600;'
+            : 'text-align:right;';
+          const detectHint = it.detectCovered ? '' : ' <span class="text-muted" style="font-size:11px;">(无记录按0计)</span>';
+          return '<tr>'
+            + '<td><span class="topic-name">' + escapeHtml(it.topicName || '-') + '</span></td>'
+            + '<td>' + escapeHtml(it.groupId || '-') + '</td>'
+            + '<td style="text-align:right;">' + formatNumber(it.current || 0) + detectHint + '</td>'
+            + '<td style="text-align:right;">' + formatNumber(it.baseline || 0) + '</td>'
+            + '<td style="' + dropStyle + '">' + (it.status === 'INSUFFICIENT' ? '-' : (Number(it.dropPercent || 0).toFixed(1) + '%')) + '</td>'
+            + '<td style="text-align:right;">' + (it.coveredHours || 0) + ' / ' + d.baselineHours + '</td>'
+            + '<td>' + statusBadge + '</td>'
+            + '</tr>';
+        }).join('');
       }
 
       // ==================== 统计配置 ====================

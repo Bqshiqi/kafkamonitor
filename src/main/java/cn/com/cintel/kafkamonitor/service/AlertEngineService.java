@@ -71,6 +71,11 @@ public class AlertEngineService {
         if (rules.isEmpty()) return;
         LocalDateTime now = LocalDateTime.now();
         for (AlertRule rule : rules) {
+            // 静默（维护窗口）内跳过评估：不产生新事件、不发通知、也不自动恢复
+            if (isSilenced(rule, now)) {
+                breachStart.keySet().removeIf(k -> k.startsWith(rule.getId() + ":"));
+                continue;
+            }
             List<String> clusters = resolveClusters(rule.getClusterScope());
             for (String cluster : clusters) {
                 try {
@@ -98,6 +103,11 @@ public class AlertEngineService {
                 }
             }
         }
+    }
+
+    /** 规则是否处于静默窗口内（未到期） */
+    private boolean isSilenced(AlertRule rule, LocalDateTime now) {
+        return rule.getSilenceUntil() != null && rule.getSilenceUntil().isAfter(now);
     }
 
     private void handleFiring(AlertRule rule, String cluster, Double value, LocalDateTime now) {

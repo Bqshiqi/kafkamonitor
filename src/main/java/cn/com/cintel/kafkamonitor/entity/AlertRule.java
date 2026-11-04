@@ -68,6 +68,14 @@ public class AlertRule {
     @Builder.Default
     private Boolean enabled = true;
 
+    /** 静默截止时间：非空且未到期时跳过评估（不产生事件、不发通知），用于发版/压测等维护窗口 */
+    @Column(name = "silence_until")
+    private LocalDateTime silenceUntil;
+
+    /** 静默原因 */
+    @Column(name = "silence_reason", length = 200)
+    private String silenceReason;
+
     /** 备注 */
     @Column(name = "description", length = 500)
     private String description;

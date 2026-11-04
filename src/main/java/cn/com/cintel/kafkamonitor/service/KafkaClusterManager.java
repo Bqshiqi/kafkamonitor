@@ -1090,6 +1090,66 @@ public class KafkaClusterManager {
         return operations.size();
     }
 
+    // ==================== 分区位点快照（消费量统计 → 按分区拆解） ====================
+
+    /**
+     * Topic 各分区位点快照：起始/最新位点 +（可选）指定消费者组在该分区的已提交位点与积压。
+     * <p>三次 AdminClient 往返（describeTopics + 两次 listOffsets），消费者组位点一次批量取。
+     */
+    public Map<String, Object> getTopicPartitionOffsets(String clusterName, String topicName, String groupId) throws Exception {
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        List<PartitionSnapshot> snapshots = describePartitionSnapshots(adminClient, Collections.singletonList(topicName));
+        if (snapshots.isEmpty()) {
+            throw new IllegalArgumentException("Topic " + topicName + " 不存在或没有分区");
+        }
+
+        Map<TopicPartition, OffsetAndMetadata> committed = Collections.emptyMap();
+        if (groupId != null && !groupId.isBlank()) {
+            try {
+                committed = adminClient.listConsumerGroupOffsets(groupId)
+                        .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.debug("查询消费组 {} 已提交位点失败: {}", groupId, e.getMessage());
+            }
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        long totalMessages = 0;
+        long totalLag = 0;
+        for (PartitionSnapshot s : snapshots) {
+            TopicPartition tp = new TopicPartition(s.topic, s.partition);
+            long messages = Math.max(0, s.logEndOffset - s.earliestOffset);
+            OffsetAndMetadata offsetMeta = committed.get(tp);
+            Long committedOffset = offsetMeta == null ? null : offsetMeta.offset();
+            Long lag = committedOffset == null ? null : Math.max(0, s.logEndOffset - committedOffset);
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("partition", s.partition);
+            row.put("leader", s.leader);
+            row.put("replicas", s.replicas);
+            row.put("isr", s.isr);
+            row.put("earliestOffset", s.earliestOffset);
+            row.put("latestOffset", s.logEndOffset);
+            row.put("messages", messages);
+            row.put("committedOffset", committedOffset);
+            row.put("lag", lag);
+            rows.add(row);
+
+            totalMessages += messages;
+            if (lag != null) {
+                totalLag += lag;
+            }
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("topic", topicName);
+        data.put("group", groupId);
+        data.put("partitions", rows);
+        data.put("totalMessages", totalMessages);
+        data.put("totalLag", totalLag);
+        return data;
+    }
+
     // ==================== 运维操作：位点重置 / 消息截断 / 消费组删除 / 副本与 Leader ====================
 
     /** 分区快照：副本分布 + 位点范围（截断消息、副本重分配共用） */

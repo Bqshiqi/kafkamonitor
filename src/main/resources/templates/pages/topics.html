@@ -17,11 +17,86 @@
             <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#createTopicModal"><i class="bi bi-plus-lg"></i> 创建Topic</button>
         </div>
     </div>
+    <!-- 批量运维操作栏：选中 Topic 后显示 -->
+    <div class="card mb-3" id="topicsBatchBar" style="display:none;">
+        <div class="card-body py-2 d-flex align-items-center flex-wrap gap-2">
+            <span class="text-muted" style="font-size:13px;">已选 <b id="topicsSelectedCount">0</b> 个 Topic</span>
+            <button class="btn btn-sm btn-outline-secondary ms-auto" data-perm="topic:alter" onclick="openBatchPartitionModal()">
+                <i class="bi bi-distribute-vertical me-1"></i>批量扩分区
+            </button>
+            <button class="btn btn-sm btn-danger" data-perm="topic:delete" onclick="batchDeleteTopics()">
+                <i class="bi bi-trash me-1"></i>批量删除
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" onclick="clearTopicSelection()">取消选择</button>
+        </div>
+    </div>
+
     <div class="table-container">
         <table class="table" id="topicsTable">
-            <thead><tr><th><i class="bi bi-tag me-1"></i>Topic名称</th><th><i class="bi bi-distribute-vertical me-1"></i>分区数</th><th><i class="bi bi-copy me-1"></i>副本数</th><th><i class="bi bi-gear me-1"></i>操作</th></tr></thead>
+            <thead><tr>
+                <th style="width:36px;"><input type="checkbox" class="form-check-input" id="topicsSelectAll" title="全选" onchange="toggleAllTopics(this.checked)"></th>
+                <th><i class="bi bi-tag me-1"></i>Topic名称</th>
+                <th><i class="bi bi-distribute-vertical me-1"></i>分区数</th>
+                <th><i class="bi bi-copy me-1"></i>副本数</th>
+                <th><i class="bi bi-gear me-1"></i>操作</th>
+            </tr></thead>
             <tbody></tbody>
         </table>
+    </div>
+
+    <!-- 批量扩分区 -->
+    <div class="modal fade" id="batchPartitionModal" tabindex="-1">
+        <div class="modal-dialog modal-lg"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-distribute-vertical me-2"></i>批量扩分区
+                    <span class="text-muted" style="font-size:14px;">（已选 <span id="batchPartitionTopicCount">0</span> 个 Topic）</span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning py-2" style="font-size:12px;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>Kafka <b>只支持增加分区</b>，不支持减少；扩分区后消息分区规则可能变化，请确认业务无强分区顺序依赖。
+                </div>
+                <div class="row">
+                    <div class="col-md-6">
+                        <div class="mb-3">
+                            <label class="form-label">扩分区方式</label>
+                            <select class="form-select" id="batchPartitionMode" onchange="onBatchPartitionModeChange()">
+                                <option value="INCREASE">每个 Topic 增加 N 个分区</option>
+                                <option value="SET">统一扩到 N 个分区（已达标的跳过）</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="mb-3" id="batchPartitionIncreaseWrap">
+                            <label class="form-label">每个 Topic 增加</label>
+                            <input type="number" class="form-control" id="batchPartitionIncrease" value="1" min="1">
+                        </div>
+                        <div class="mb-3" id="batchPartitionTargetWrap" style="display:none;">
+                            <label class="form-label">目标分区数</label>
+                            <input type="number" class="form-control" id="batchPartitionTarget" value="12" min="1">
+                        </div>
+                    </div>
+                </div>
+                <div id="batchPartitionResultWrap" style="display:none;">
+                    <div class="d-flex align-items-center gap-2 mb-2">
+                        <span class="fw-semibold" style="font-size:13px;">执行结果</span>
+                        <span class="text-muted" id="batchPartitionSummary" style="font-size:12px;"></span>
+                    </div>
+                    <div class="table-container" style="max-height:280px;overflow:auto;">
+                        <table class="table table-sm">
+                            <thead><tr><th>Topic</th><th>分区数</th><th>结果</th><th>说明</th></tr></thead>
+                            <tbody id="batchPartitionResultBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button>
+                <button type="button" class="btn btn-primary" id="batchPartitionExecBtn" onclick="submitBatchPartitions()">
+                    <i class="bi bi-distribute-vertical me-1"></i>执行
+                </button>
+            </div>
+        </div></div>
     </div>
 
     <!-- Topic 配置编辑（单 Topic / 批量） -->

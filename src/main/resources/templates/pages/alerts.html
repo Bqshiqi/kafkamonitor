@@ -81,6 +81,46 @@
         </div></div>
     </div>
 
+    <!-- 静默（维护窗口）模态框 -->
+    <div class="modal fade" id="silenceModal" tabindex="-1">
+        <div class="modal-dialog"><div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-bell-slash me-2"></i>静默告警规则</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="silenceRuleId">
+                <div class="mb-3">
+                    <label class="form-label">规则</label>
+                    <div id="silenceRuleName" class="form-control-plaintext py-0 fw-semibold"></div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">静默时长</label>
+                    <select class="form-select" id="silenceMinutes">
+                        <option value="30">30 分钟</option>
+                        <option value="60" selected>1 小时</option>
+                        <option value="120">2 小时</option>
+                        <option value="240">4 小时</option>
+                        <option value="720">12 小时</option>
+                        <option value="1440">24 小时</option>
+                        <option value="10080">7 天</option>
+                    </select>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label">静默原因</label>
+                    <input type="text" class="form-control" id="silenceReason" placeholder="如：发版 / 压测 / 维护">
+                </div>
+                <div class="alert alert-info py-2 mt-3 mb-0" style="font-size:12px;">
+                    静默期内该规则<b>不评估、不产生新告警、不发通知</b>；已在 FIRING 的事件保持原状，取消静默后恢复评估。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-warning" onclick="submitSilence()"><i class="bi bi-bell-slash me-1"></i>开始静默</button>
+            </div>
+        </div></div>
+    </div>
+
     <!-- 渠道模态框 -->
     <div class="modal fade" id="channelModal" tabindex="-1">
         <div class="modal-dialog modal-lg"><div class="modal-content">
@@ -148,11 +188,27 @@
         }
       }
 
+      let rulesCache = [];
+
+      /** 规则是否处于静默窗口内 */
+      function isRuleSilenced(ru) {
+        return !!(ru && ru.silenceUntil && new Date(ru.silenceUntil).getTime() > Date.now());
+      }
+
       function renderRules(rules) {
         const body = document.getElementById('rulesBody');
         if (!body) return;
+        rulesCache = rules || [];
         if (rules.length === 0) { body.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">暂无规则，点击右上角「新增规则」</td></tr>'; return; }
         body.innerHTML = rules.map(function (ru) {
+          const silenced = isRuleSilenced(ru);
+          const statusCell = (ru.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>')
+            + (silenced
+              ? ' <span class="badge badge-warning" title="' + escapeHtml(ru.silenceReason || '') + '">静默至 ' + fmtTime(ru.silenceUntil) + '</span>'
+              : '');
+          const silenceBtn = silenced
+            ? '<button class="btn-success-action" onclick="cancelSilence(' + ru.id + ')" title="取消静默"><i class="bi bi-bell"></i></button>'
+            : '<button class="btn-warning-action" onclick="openSilenceModal(' + ru.id + ')" title="静默（维护窗口）"><i class="bi bi-bell-slash"></i></button>';
           return '<tr>' +
             '<td><strong>' + escapeHtml(ru.ruleName) + '</strong></td>' +
             '<td>' + (ru.clusterScope === 'ALL' ? '全部集群' : escapeHtml(ru.clusterScope)) + '</td>' +
@@ -161,13 +217,65 @@
             '<td>' + ru.threshold + '</td>' +
             '<td><span class="badge ' + severityBadge(ru.severity) + '">' + ru.severity + '</span></td>' +
             '<td>' + (ru.forMinutes || 0) + ' 分</td>' +
-            '<td>' + (ru.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>') + '</td>' +
+            '<td>' + statusCell + '</td>' +
             '<td><div class="action-buttons">' +
               '<button class="btn-info-action" onclick="openRuleModal(' + ru.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+              silenceBtn +
               '<button class="btn-danger-action" onclick="deleteRule(' + ru.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
             '</div></td>' +
             '</tr>';
         }).join('');
+      }
+
+      function openSilenceModal(id) {
+        const ru = rulesCache.find(r => r.id === id);
+        if (!ru) return;
+        document.getElementById('silenceRuleId').value = id;
+        document.getElementById('silenceRuleName').textContent = ru.ruleName || '';
+        document.getElementById('silenceReason').value = '';
+        document.getElementById('silenceMinutes').value = '60';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('silenceModal')).show();
+      }
+
+      async function submitSilence() {
+        const id = document.getElementById('silenceRuleId').value;
+        const minutes = parseInt(document.getElementById('silenceMinutes').value, 10) || 60;
+        const reason = document.getElementById('silenceReason').value.trim();
+        try {
+          const res = await fetchWithTimeout('/api/alerts/rules/' + id + '/silence', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ minutes: minutes, reason: reason })
+          });
+          const data = await res.json();
+          if (data.success) {
+            showToast('已静默 ' + minutes + ' 分钟', 'success');
+            const modal = bootstrap.Modal.getInstance(document.getElementById('silenceModal'));
+            if (modal) modal.hide();
+            loadAlerts();
+          } else {
+            showToast('静默失败: ' + (data.error || ''), 'error');
+          }
+        } catch (e) {
+          showToast('请求失败: ' + e.message, 'error');
+        }
+      }
+
+      async function cancelSilence(id) {
+        const ru = rulesCache.find(r => r.id === id);
+        if (!confirm('确定取消「' + (ru ? ru.ruleName : '该规则') + '」的静默吗？\n取消后立即恢复告警评估与通知。')) return;
+        try {
+          const res = await fetchWithTimeout('/api/alerts/rules/' + id + '/silence', { method: 'DELETE' });
+          const data = await res.json();
+          if (data.success) {
+            showToast('已取消静默', 'success');
+            loadAlerts();
+          } else {
+            showToast('取消失败: ' + (data.error || ''), 'error');
+          }
+        } catch (e) {
+          showToast('请求失败: ' + e.message, 'error');
+        }
       }
 
       function renderChannels(channels) {

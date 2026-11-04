@@ -343,7 +343,7 @@ async function loadTopics() {
     try {
         await ensureClustersLoaded();
         if (!hasEnabledClusters()) {
-            showNoEnabledClusters('#topicsTable tbody', 4);
+            showNoEnabledClusters('#topicsTable tbody', 5);
             return;
         }
         showLoading();
@@ -358,12 +358,13 @@ async function loadTopics() {
 
             if (!data.data || data.data.length === 0) {
                 tbody.innerHTML = `
-                    <tr><td colspan="4" class="text-center py-5">
+                    <tr><td colspan="5" class="text-center py-5">
                         <div class="empty-state"><i class="bi bi-inbox"></i>
                             <h5>暂无Topic</h5><p class="text-muted">点击"创建Topic"按钮创建Topic</p>
                         </div>
                     </td></tr>`;
                 hideLoading();
+                updateTopicsBatchBar();
                 return;
             }
 
@@ -375,6 +376,8 @@ async function loadTopics() {
 
                 const row = tbody.insertRow();
                 row.innerHTML = `
+                    <td><input type="checkbox" class="form-check-input topic-row-check" value="${escapeHtml(topic.name)}"
+                        ${topic.internal ? 'disabled title="内部 Topic 不参与批量运维"' : 'onchange="updateTopicsBatchBar()"'}></td>
                     <td><span class="topic-name">${escapeHtml(topic.name)}</span>
                         ${topic.internal ? '<span class="badge badge-secondary ms-2">内部</span>' : ''}
                     </td>
@@ -399,6 +402,7 @@ async function loadTopics() {
                         </div>
                     </td>`;
             }
+            updateTopicsBatchBar();
         } else {
             showToast('加载失败: ' + data.error, 'error');
         }
@@ -408,6 +412,155 @@ async function loadTopics() {
         hideLoading();
         showToast('请求失败: ' + error.message, 'error');
     }
+}
+
+// ==================== Topic 批量运维 ====================
+
+/** 可参与批量操作的 Topic 复选框（内部 Topic 已禁用） */
+function topicRowChecks() {
+    return Array.from(document.querySelectorAll('#topicsTable tbody input.topic-row-check:not(:disabled)'));
+}
+
+function selectedTopicNames() {
+    return topicRowChecks().filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+}
+
+function toggleAllTopics(checked) {
+    topicRowChecks().forEach(function (cb) { cb.checked = checked; });
+    updateTopicsBatchBar();
+}
+
+function updateTopicsBatchBar() {
+    var checks = topicRowChecks();
+    var selected = checks.filter(function (cb) { return cb.checked; });
+    var bar = document.getElementById('topicsBatchBar');
+    if (bar) bar.style.display = selected.length ? 'flex' : 'none';
+    var cnt = document.getElementById('topicsSelectedCount');
+    if (cnt) cnt.textContent = selected.length;
+    var all = document.getElementById('topicsSelectAll');
+    if (all) {
+        all.checked = checks.length > 0 && selected.length === checks.length;
+        all.indeterminate = selected.length > 0 && selected.length < checks.length;
+    }
+}
+
+function clearTopicSelection() {
+    topicRowChecks().forEach(function (cb) { cb.checked = false; });
+    var all = document.getElementById('topicsSelectAll');
+    if (all) { all.checked = false; all.indeterminate = false; }
+    updateTopicsBatchBar();
+}
+
+/** 批量删除 Topic（逐个执行，返回明细） */
+async function batchDeleteTopics() {
+    var names = selectedTopicNames();
+    if (!names.length) { showToast('请先选择 Topic', 'error'); return; }
+    var preview = names.slice(0, 15).join('\n') + (names.length > 15 ? '\n...（共 ' + names.length + ' 个）' : '');
+    if (!confirm('确定删除以下 ' + names.length + ' 个 Topic？\n\n' + preview + '\n\n此操作不可恢复，将删除 Topic 及其全部消息！')) return;
+    try {
+        showLoading();
+        var res = await fetchWithTimeout('/api/kafka/' + encodeURIComponent(currentCluster) + '/topics/batch-delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topics: names })
+        }, 60000);
+        var data = await res.json();
+        hideLoading();
+        if (!data.success) { showToast('批量删除失败: ' + (data.error || ''), 'error'); return; }
+        var d = data.data || {};
+        var failed = (d.results || []).filter(function (r) { return !r.success; });
+        if (failed.length) {
+            showToast('删除完成：成功 ' + d.successCount + ' 个，失败 ' + d.failCount + ' 个', 'error');
+            alert('以下 Topic 删除失败：\n' + failed.map(function (r) { return r.topic + '：' + (r.message || '失败'); }).join('\n'));
+        } else {
+            showToast('成功删除 ' + d.successCount + ' 个 Topic', 'success');
+        }
+        loadTopics();
+    } catch (e) {
+        hideLoading();
+        showToast('请求失败: ' + e.message, 'error');
+    }
+}
+
+function openBatchPartitionModal() {
+    var names = selectedTopicNames();
+    if (!names.length) { showToast('请先选择 Topic', 'error'); return; }
+    document.getElementById('batchPartitionTopicCount').textContent = names.length;
+    document.getElementById('batchPartitionMode').value = 'INCREASE';
+    document.getElementById('batchPartitionIncrease').value = 1;
+    document.getElementById('batchPartitionTarget').value = 12;
+    var wrap = document.getElementById('batchPartitionResultWrap');
+    if (wrap) wrap.style.display = 'none';
+    var body = document.getElementById('batchPartitionResultBody');
+    if (body) body.innerHTML = '';
+    onBatchPartitionModeChange();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('batchPartitionModal')).show();
+}
+
+function onBatchPartitionModeChange() {
+    var mode = (document.getElementById('batchPartitionMode') || {}).value;
+    var inc = document.getElementById('batchPartitionIncreaseWrap');
+    var tgt = document.getElementById('batchPartitionTargetWrap');
+    if (inc) inc.style.display = mode === 'SET' ? 'none' : '';
+    if (tgt) tgt.style.display = mode === 'SET' ? '' : 'none';
+}
+
+async function submitBatchPartitions() {
+    var names = selectedTopicNames();
+    if (!names.length) { showToast('请先选择 Topic', 'error'); return; }
+    var mode = document.getElementById('batchPartitionMode').value;
+    var payload = { topics: names, mode: mode };
+    if (mode === 'SET') {
+        payload.targetCount = parseInt(document.getElementById('batchPartitionTarget').value, 10) || 0;
+        if (payload.targetCount <= 0) { showToast('请输入有效的目标分区数', 'error'); return; }
+    } else {
+        payload.increaseBy = parseInt(document.getElementById('batchPartitionIncrease').value, 10) || 0;
+        if (payload.increaseBy <= 0) { showToast('请输入有效的增加分区数', 'error'); return; }
+    }
+
+    var btn = document.getElementById('batchPartitionExecBtn');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>执行中...'; }
+    try {
+        var res = await fetchWithTimeout('/api/kafka/' + encodeURIComponent(currentCluster) + '/topics/partitions/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }, 120000);
+        var data = await res.json();
+        if (!data.success) {
+            showToast('批量扩分区失败: ' + (data.error || ''), 'error');
+            return;
+        }
+        renderBatchPartitionResults(data.data || {});
+        loadTopics();
+    } catch (e) {
+        showToast('请求失败: ' + e.message, 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-distribute-vertical me-1"></i>执行'; }
+    }
+}
+
+function renderBatchPartitionResults(d) {
+    var wrap = document.getElementById('batchPartitionResultWrap');
+    if (wrap) wrap.style.display = '';
+    var summary = document.getElementById('batchPartitionSummary');
+    if (summary) {
+        summary.textContent = '成功 ' + (d.successCount || 0) + ' 个，失败 ' + (d.failCount || 0)
+            + ' 个，跳过 ' + (d.skippedCount || 0) + ' 个';
+    }
+    var body = document.getElementById('batchPartitionResultBody');
+    if (!body) return;
+    var rows = d.results || [];
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="4" class="text-muted">无执行结果</td></tr>'; return; }
+    body.innerHTML = rows.map(function (r) {
+        var badge = r.success ? '<span class="badge badge-success">成功</span>'
+            : (r.skipped ? '<span class="badge badge-secondary">跳过</span>' : '<span class="badge badge-danger">失败</span>');
+        var range = (r.fromPartitions != null ? r.fromPartitions : '-') + ' → ' + (r.toPartitions != null ? r.toPartitions : '-');
+        return '<tr><td>' + escapeHtml(r.topic || '-') + '</td>'
+            + '<td>' + range + '</td>'
+            + '<td>' + badge + '</td>'
+            + '<td>' + escapeHtml(r.message || '') + '</td></tr>';
+    }).join('');
 }
 
 // 查看Topic详情
@@ -2081,7 +2234,9 @@ async function loadClusterConfigs(force) {
 async function doLoadClusterConfigs() {
     try {
         showLoading();
-        const response = await fetch('/api/clusters');
+        // 集群配置页（管理员）取全量含凭据；其它页面只需脱敏的启用集群做选择校验
+        const url = isClusterConfigPage() ? '/api/clusters' : '/api/clusters/enabled';
+        const response = await fetch(url);
         const data = await response.json();
 
         if (!data.success) {
@@ -2194,13 +2349,17 @@ function setCurrentClusterDisplay(name) {
 
 // ==================== 集群选择门户 ====================
 
-/** 门户页：加载全部集群（含停用）并渲染卡片 */
+/** 门户页：管理员看全部集群（含停用），普通用户仅看已启用（脱敏） */
 async function loadPortalClusters() {
     var container = document.getElementById('portalClusters');
     if (!container) return;
     try {
         showLoading();
-        var res = await fetchWithTimeout('/api/clusters');
+        // 用户权限可能尚未加载完成，先确保已知当前用户
+        if (!USER_AUTH.username) {
+            await loadCurrentUser();
+        }
+        var res = await fetchWithTimeout(can('cluster:manage') ? '/api/clusters' : '/api/clusters/enabled');
         var data = await res.json();
         hideLoading();
         if (!data.success) {
@@ -2249,9 +2408,11 @@ function renderPortalClusters() {
                 (enabled
                   ? '<button class="btn btn-primary btn-sm flex-fill" onclick="enterClusterById(' + c.id + ')"><i class="bi bi-box-arrow-in-right me-1"></i>进入监控</button>'
                   : '<button class="btn btn-outline-secondary btn-sm flex-fill" disabled><i class="bi bi-slash-circle me-1"></i>已停用</button>') +
-                '<button class="btn btn-outline-secondary btn-sm" onclick="editCluster(' + c.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
-                '<button class="btn btn-outline-secondary btn-sm" onclick="toggleClusterById(' + c.id + ')" title="' + (enabled ? '停用' : '启用') + '"><i class="bi bi-power"></i></button>' +
-                '<button class="btn btn-outline-secondary btn-sm" onclick="deleteClusterById(' + c.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+                (can('cluster:manage')
+                  ? '<button class="btn btn-outline-secondary btn-sm" onclick="editCluster(' + c.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>'
+                    + '<button class="btn btn-outline-secondary btn-sm" onclick="toggleClusterById(' + c.id + ')" title="' + (enabled ? '停用' : '启用') + '"><i class="bi bi-power"></i></button>'
+                    + '<button class="btn btn-outline-secondary btn-sm" onclick="deleteClusterById(' + c.id + ')" title="删除"><i class="bi bi-trash"></i></button>'
+                  : '') +
               '</div>' +
             '</div>' +
           '</div>' +

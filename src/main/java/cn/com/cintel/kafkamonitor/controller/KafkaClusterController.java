@@ -25,12 +25,14 @@ public class KafkaClusterController {
     }
     
     /**
-     * 获取所有启用的集群
+     * 获取所有启用的集群（脱敏，供任意已登录用户做集群选择）。
+     * <p>不返回 SASL / SSL 凭据，避免普通用户从下拉数据中拿到连接密码。
      */
     @GetMapping("/enabled")
     public ResponseEntity<Map<String, Object>> getAllEnabledClusters() {
         try {
             List<KafkaCluster> clusters = clusterService.getAllEnabledClusters();
+            clusters.forEach(KafkaClusterController::maskSensitive);
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
             response.put("data", clusters);
@@ -45,8 +47,9 @@ public class KafkaClusterController {
     }
     
     /**
-     * 获取所有集群（包括禁用的）
+     * 获取所有集群（包括禁用的，含连接凭据）——仅集群管理权限可见
      */
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
     @GetMapping
     public ResponseEntity<Map<String, Object>> getAllClusters() {
         try {
@@ -65,8 +68,9 @@ public class KafkaClusterController {
     }
     
     /**
-     * 根据集群名称获取集群
+     * 根据集群名称获取集群（含连接凭据）——仅集群管理权限可见
      */
+    @RequirePermission(PermCodes.CLUSTER_MANAGE)
     @GetMapping("/name/{clusterName}")
     public ResponseEntity<Map<String, Object>> getClusterByName(@PathVariable String clusterName) {
         try {
@@ -206,5 +210,15 @@ public class KafkaClusterController {
             response.put("error", e.getMessage());
             return ResponseEntity.internalServerError().body(response);
         }
+    }
+
+    /** 清空 SASL / SSL 凭据，仅保留可用于展示与选择的非敏感字段 */
+    private static void maskSensitive(KafkaCluster cluster) {
+        cluster.setSaslJaasConfig(null);
+        cluster.setSslTruststoreLocation(null);
+        cluster.setSslTruststorePassword(null);
+        cluster.setSslKeystoreLocation(null);
+        cluster.setSslKeystorePassword(null);
+        cluster.setSslKeyPassword(null);
     }
 }

@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +55,15 @@ public class ConsumptionStatService {
     private static final int MAX_HOUR_RANGE = 168;
     /** 天粒度最大查询跨度（保留期 7 天） */
     private static final int MAX_DAY_RANGE = 7;
+
+    /** 骤降检测默认基线窗口（小时） */
+    private static final int DEFAULT_DROP_BASELINE_HOURS = 6;
+    /** 骤降检测默认阈值（降幅 50%） */
+    private static final double DEFAULT_DROP_THRESHOLD = 0.5;
+    /** 骤降检测默认最小基线量（条/小时），低于该值不做判断，避免小流量噪声 */
+    private static final long DEFAULT_DROP_MIN_BASELINE = 100L;
+    /** 骤降检测允许的最大基线窗口（48 小时） */
+    private static final int MAX_DROP_BASELINE_HOURS = 48;
 
     private static final DateTimeFormatter HOUR_LABEL = DateTimeFormatter.ofPattern("MM-dd HH:00");
     private static final DateTimeFormatter DAY_LABEL = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -336,5 +346,147 @@ public class ConsumptionStatService {
             if (v != null) sum += v;
         }
         return sum;
+    }
+
+    // ==================================================================
+    // 生产 vs 消费对比 / 按分区拆解
+    // ==================================================================
+
+    /**
+     * 生产量 vs 消费量对比：两次查询复用同一批时间桶，返回可直接双线绘制的两条合计序列。
+     */
+    public Map<String, Object> compare(String cluster, String topic, String granularity,
+                                       Integer range, List<String> groups) {
+        ConsumptionStatResult consume = query(cluster, topic, TYPE_CONSUME, granularity, range, groups);
+        ConsumptionStatResult produce = query(cluster, topic, TYPE_PRODUCE, granularity, range, null);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("clusterName", cluster);
+        data.put("topicName", topic);
+        data.put("granularity", consume.getGranularity());
+        data.put("from", consume.getFrom());
+        data.put("to", consume.getTo());
+        data.put("buckets", consume.getBuckets());
+        data.put("consumeTotals", consume.getTotals());
+        data.put("produceTotals", produce.getTotals());
+        data.put("consumeGrandTotal", consume.getGrandTotal());
+        data.put("produceGrandTotal", produce.getGrandTotal());
+        data.put("groups", consume.getGroups());
+        return data;
+    }
+
+    /**
+     * 按分区拆解（实时快照）：各分区的起始/最新位点、存量消息数；指定消费者组时附带已提交位点与积压。
+     */
+    public Map<String, Object> partitionBreakdown(String cluster, String topic, String group) throws Exception {
+        return clusterManager.getTopicPartitionOffsets(cluster, topic, group);
+    }
+
+    /**
+     * 消费量骤降检测。
+     *
+     * <p>以「最近一个完整小时」为检测点，与其之前 {@code baselineHours} 个小时的均值比较：
+     * 降幅达到阈值、且基线量不低于最小样本量时判定为「骤降」。检测点在窗口内无记录按 0 计
+     * （消费完全停止属于最典型的骤降），但基线有效小时数不足 2 时只报「数据不足」。
+     *
+     * @param topic        仅检测指定 Topic；为空时扫描该集群统计范围内的全部 Topic
+     * @param groups       仅检测指定消费者组；为空时不过滤
+     * @param baselineHours 基线窗口小时数（1~48，默认 6）
+     * @param threshold    降幅阈值（0~1，默认 0.5 表示下降 50%）
+     * @param minBaseline  基线均值下限（条/小时，默认 100），低于该值不做判断
+     */
+    public Map<String, Object> declineReport(String cluster, String topic, List<String> groups,
+                                             Integer baselineHours, Double threshold, Long minBaseline) {
+        int hours = baselineHours == null ? DEFAULT_DROP_BASELINE_HOURS
+                : Math.max(1, Math.min(baselineHours, MAX_DROP_BASELINE_HOURS));
+        double th = threshold == null ? DEFAULT_DROP_THRESHOLD : Math.max(0.01, Math.min(threshold, 1.0));
+        long minBase = minBaseline == null ? DEFAULT_DROP_MIN_BASELINE : Math.max(0L, minBaseline);
+
+        // 检测点：最近一个完整小时（当前小时仍在累加，不参与判断）
+        LocalDateTime detectHour = LocalDateTime.now().withMinute(0).withSecond(0).withNano(0).minusHours(1);
+        LocalDateTime from = detectHour.minusHours(hours);
+        LocalDateTime to = detectHour.plusHours(1);
+
+        List<ConsumerHourlyStat> rows = consumerStatRepository
+                .findByClusterNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(cluster, from, to);
+
+        Set<String> groupFilter = (groups == null || groups.isEmpty())
+                ? null
+                : groups.stream().filter(g -> g != null && !g.isBlank()).map(String::trim).collect(Collectors.toSet());
+
+        int bucketCount = hours + 1; // 前 hours 个为基线，最后一个为检测点
+        Map<String, long[]> sums = new LinkedHashMap<>();
+        Map<String, boolean[]> covered = new HashMap<>();
+        for (ConsumerHourlyStat row : rows) {
+            if (topic != null && !topic.isBlank() && !topic.equals(row.getTopicName())) continue;
+            if (groupFilter != null && !groupFilter.contains(row.getGroupId())) continue;
+            if (row.getTopicName() == null || row.getGroupId() == null) continue;
+            int idx = (int) java.time.temporal.ChronoUnit.HOURS.between(from, row.getStatHour());
+            if (idx < 0 || idx >= bucketCount) continue;
+            String key = row.getTopicName() + '\u0001' + row.getGroupId();
+            long[] values = sums.computeIfAbsent(key, k -> new long[bucketCount]);
+            values[idx] += (row.getMsgCount() == null ? 0L : row.getMsgCount());
+            covered.computeIfAbsent(key, k -> new boolean[bucketCount])[idx] = true;
+        }
+
+        List<Map<String, Object>> all = new ArrayList<>();
+        for (Map.Entry<String, long[]> e : sums.entrySet()) {
+            String[] parts = e.getKey().split("\u0001", 2);
+            long[] values = e.getValue();
+            boolean[] cov = covered.getOrDefault(e.getKey(), new boolean[bucketCount]);
+
+            long baselineTotal = 0;
+            int coveredHours = 0;
+            for (int i = 0; i < hours; i++) {
+                baselineTotal += values[i];
+                if (cov[i]) coveredHours++;
+            }
+            long current = values[hours];
+            double baseline = baselineTotal / (double) hours;
+            double drop = baseline > 0 ? (baseline - current) / baseline : 0d;
+            if (drop < 0) drop = 0;
+
+            String status;
+            if (coveredHours < Math.min(2, hours) || baseline < minBase) {
+                status = "INSUFFICIENT";
+            } else if (drop >= th) {
+                status = "HIT";
+            } else {
+                status = "NORMAL";
+            }
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("topicName", parts.length > 0 ? parts[0] : null);
+            item.put("groupId", parts.length > 1 ? parts[1] : null);
+            item.put("current", current);
+            item.put("baseline", Math.round(baseline * 10) / 10.0);
+            item.put("dropPercent", Math.round(drop * 1000) / 10.0);
+            item.put("coveredHours", coveredHours);
+            item.put("detectCovered", cov[hours]);
+            item.put("status", status);
+            all.add(item);
+        }
+        all.sort(Comparator.comparingDouble((Map<String, Object> m) -> ((Number) m.get("dropPercent")).doubleValue())
+                .reversed()
+                .thenComparing(m -> String.valueOf(m.get("topicName")))
+                .thenComparing(m -> String.valueOf(m.get("groupId"))));
+
+        List<Map<String, Object>> hits = all.stream()
+                .filter(m -> "HIT".equals(m.get("status")))
+                .collect(Collectors.toList());
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("clusterName", cluster);
+        data.put("topicName", topic);
+        data.put("detectHour", detectHour.format(HOUR_LABEL));
+        data.put("baselineFrom", from.format(HOUR_LABEL));
+        data.put("baselineHours", hours);
+        data.put("threshold", th);
+        data.put("minBaseline", minBase);
+        data.put("hitCount", hits.size());
+        data.put("checkedCount", all.size());
+        data.put("items", hits);
+        data.put("all", all);
+        return data;
     }
 }
