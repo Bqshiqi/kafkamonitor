@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='Broker健康', activePage='broker-health', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='Broker健康', activePage='broker-health', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
         <h2><i class="bi bi-hdd-stack me-2"></i>Broker / 分区级健康</h2>

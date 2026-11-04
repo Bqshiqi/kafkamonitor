@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='Connect监控', activePage='connect', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='Connect监控', activePage='connect', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div id="connect-section">
     <div class="section-header">

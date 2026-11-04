@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:fragment="layout(title, activePage, content)">
+<html xmlns:th="http://www.thymeleaf.org" th:fragment="layout(title, activePage, content, embed)">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -95,6 +95,8 @@
         .cluster-selector select option { background: var(--sidebar-dark); color: #fff; }
         .main-content { margin-left: 260px; min-height: 100vh; padding: 30px 32px 46px; transition: margin-left 0.3s cubic-bezier(0.4,0,0.2,1); }
         .sidebar.collapsed ~ .main-content { margin-left: 68px; }
+        /* 门户内嵌视图（用户/角色/审计）：不渲染侧边栏，内容占满 */
+        body.embedded .main-content { margin-left: 0 !important; padding: 20px 24px 32px; }
         .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; }
         .page-title { font-size: 27px; font-weight: 700; color: var(--text-strong); margin: 0; letter-spacing: -0.4px; }
         .page-subtitle { color: var(--text-muted); font-size: 13.5px; margin-top: 4px; }
@@ -326,8 +328,10 @@
         }
     </style>
 </th:block>
-<body>
-    <nav class="sidebar" th:replace="~{fragments/sidebar :: sidebar(${activePage})}"></nav>
+<body th:classappend="${embed == true} ? ' embedded' : ''">
+    <th:block th:if="${embed != true}">
+        <nav class="sidebar" th:replace="~{fragments/sidebar :: sidebar(${activePage})}"></nav>
+    </th:block>
     <main class="main-content">
         <th:block th:replace="${content}"/>
     </main>

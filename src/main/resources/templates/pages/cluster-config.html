@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='集群配置', activePage='cluster-config', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='集群配置', activePage='cluster-config', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
         <h2><i class="bi bi-gear me-2"></i>Kafka 集群管理</h2>

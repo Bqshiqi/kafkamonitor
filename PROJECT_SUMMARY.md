@@ -56,7 +56,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 
 ### 告警与诊断
 - **集群选择门户**：登录后首屏（`/page/clusters`，无侧边栏），卡片列出全部集群（含停用）并选择「进入监控」，支持新建/编辑/启停/删除集群；进入后侧边栏「当前集群」显示选择结果，可「切换集群」返回门户
-- **集群配置双入口**：门户右上角「集群管理」与进入监控后侧边栏「系统管理 → 集群配置」（需 `cluster:manage`）指向同一页面，均可添加/编辑/启停/删除集群
+- **集群配置**：仅门户工具栏「集群配置」入口（需 `cluster:manage`），可添加/编辑/启停/删除集群；进入监控后不再显示该入口，需先「切换集群」返回门户
 - **集群总览**：侧边栏首项、进入集群后的默认落地页，页签 `总览 / 节点`（原「集群节点」页已并入「节点」页签；「拓扑图」页已下线）
 - **告警与通知**：告警规则引擎（定时评估 8 类指标，含阈值 + 持续时长 + 严重级别），命中生成事件并以站内通知 + Webhook（钉钉/企微/Slack）+ 邮件多渠道推送；**规则与事件均按当前集群维度展示**（集群专属 + 适用于全部集群的规则），通知渠道为全局配置；Flyway 迁移 `V10~V12` 新增 `alert_rule` / `alert_notification_config` / `alert_event` 表
   - **静默 / 维护窗口**：`alert_rule` 增加 `silence_until` / `silence_reason`（Flyway `V23`）；静默期内引擎跳过该规则（不评估、不产生事件、不发通知，已 FIRING 事件保持原状），到期自动恢复或手动取消；接口 `POST/DELETE /api/alerts/rules/{id}/silence`，需 `alert:manage`，记审计 `ALERT_RULE_SILENCE` / `ALERT_RULE_UNSILENCE`
@@ -67,7 +67,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **RBAC 角色权限**：用户可分配多个角色，权限取并集；内置 `ADMIN`（全部）/`OPERATOR`（监控 + 运维）/`VIEWER`（只读），支持自定义角色与细粒度权限点（**22 个**：集群 1 / Topic 3 / 消费者组 1 / 分区 1 / 消息 2 / Connect 1 / ACL 2 / 告警 2 / 巡检 4 / 统计 2 / 系统 3）；服务端 `@RequirePermission` 强制鉴权，未声明的 `/api` 写请求默认拒绝
 - **登录安全**：连续 5 次失败锁定 15 分钟（DB 持久化）、记录最近登录时间/IP、修改密码、管理员重置后强制改密
 - **操作审计**：`@Audit` + AOP 记录关键写操作与登录事件（用户 / 集群 / 资源 / 结果 / IP / 参数摘要脱敏），支持条件查询与 CSV 导出，默认保留 180 天
-- **系统管理页面**（侧边栏「系统管理」分组按权限显示）：集群配置 `/page/cluster-config`（`cluster:manage`）、用户管理 `/page/users`（`user:manage`）、角色权限 `/page/roles`（`role:manage`）、审计日志 `/page/audit`（`audit:view`）
+- **系统管理页面**（入口只在集群门户工具栏，按权限显隐）：集群配置 `/page/cluster-config`（`cluster:manage`，跳转独立页）；用户管理 `/page/users`（`user:manage`）、角色权限 `/page/roles`（`role:manage`）、审计日志 `/page/audit`（`audit:view`）在门户内以 iframe 内嵌视图打开（`?embed=1`），不跳转、不渲染侧边栏，直达 URL 会重定向回门户；监控侧边栏不再包含系统管理分组
   - **集群配置接口收口**：`GET /api/clusters`、`GET /api/clusters/name/{name}` 需 `cluster:manage`（含连接凭据）；`GET /api/clusters/enabled` 登录可读但返回前清空 SASL JAAS / SSL 证书与密码，供普通用户做集群选择
 - Flyway 迁移 `V14`（`sys_role` / `sys_permission` / `sys_role_permission` / `sys_user_role` + 用户安全字段）、`V15`（`audit_log`）
 
@@ -135,7 +135,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - 登录/注销（BCrypt 加密），Session JDBC 存储
 
 ### 界面交互
-- **侧边栏 5 组 19 项**：概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理（按权限显隐）
+- **侧边栏 4 组 15 项**：概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检（系统管理只在门户提供）
 - **侧边栏可折叠**：折叠后仅显示图标，鼠标悬停显示名称
 - **侧边栏固定且滚动位置跨页面保持**：固定于视口左侧，内容整栏滚动（品牌区与底部「当前集群 / 用户信息」一起滚），滚动位置存 `sessionStorage`，点击菜单跳转后原样还原
 - **多集群切换**：侧边栏「当前集群 + 切换集群」返回集群门户重新选择

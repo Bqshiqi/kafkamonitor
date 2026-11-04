@@ -114,6 +114,7 @@ async function initPage() {
     // 集群选择门户：只需加载集群列表，无需已选集群
     if (isPortalPage()) {
         loadPortalClusters();
+        initPortalViewFromUrl();
         return;
     }
 
@@ -2129,9 +2130,10 @@ function canAny(perms) {
 
 /** 根据权限显隐界面元素（[data-perm]）。服务端仍会强制校验。 */
 function applyPermissionUI() {
-    var section = document.getElementById('navSystemSection');
-    if (section) {
-        section.style.display = canAny(['user:manage', 'role:manage', 'audit:view']) ? '' : 'none';
+    // 门户页顶部平铺的系统管理入口：四项均无权限时整组隐藏（避免空白占位）
+    var portalAdmin = document.getElementById('portalAdminActions');
+    if (portalAdmin) {
+        portalAdmin.style.display = canAny(['cluster:manage', 'user:manage', 'role:manage', 'audit:view']) ? 'flex' : 'none';
     }
     document.querySelectorAll('[data-perm]').forEach(function (el) {
         el.style.display = can(el.getAttribute('data-perm')) ? '' : 'none';
@@ -2348,6 +2350,66 @@ function setCurrentClusterDisplay(name) {
 }
 
 // ==================== 集群选择门户 ====================
+
+// ==================== 门户内嵌系统管理视图 ====================
+
+/** 可在门户内嵌显示的系统管理页（不跳转独立页面） */
+var PORTAL_VIEWS = {
+    users: { title: '用户管理', icon: 'bi-person-gear', url: '/page/users?embed=1' },
+    roles: { title: '角色权限', icon: 'bi-shield-lock', url: '/page/roles?embed=1' },
+    audit: { title: '审计日志', icon: 'bi-journal-text', url: '/page/audit?embed=1' }
+};
+
+/** 在门户内打开系统管理视图（隐藏集群列表，iframe 内嵌对应页面） */
+function openPortalView(view) {
+    var cfg = PORTAL_VIEWS[view];
+    if (!cfg) return;
+    var wrap = document.getElementById('portalEmbedWrap');
+    var frame = document.getElementById('portalEmbedFrame');
+    if (!wrap || !frame) return;
+
+    var main = document.getElementById('portalMain');
+    var header = document.getElementById('portalSectionHeader');
+    if (main) main.style.display = 'none';
+    if (header) header.style.display = 'none';
+
+    var title = document.getElementById('portalViewTitle');
+    if (title) title.textContent = cfg.title;
+    var icon = document.getElementById('portalViewIcon');
+    if (icon) icon.className = 'bi ' + cfg.icon + ' me-2';
+
+    wrap.style.display = '';
+    frame.src = cfg.url;
+    try {
+        history.replaceState({ portalView: view }, '', '/page/clusters?view=' + view);
+    } catch (e) {
+        // ignore
+    }
+    window.scrollTo(0, 0);
+}
+
+/** 关闭内嵌视图，回到集群列表 */
+function closePortalView() {
+    var frame = document.getElementById('portalEmbedFrame');
+    if (frame) frame.src = 'about:blank';
+    var wrap = document.getElementById('portalEmbedWrap');
+    if (wrap) wrap.style.display = 'none';
+    var main = document.getElementById('portalMain');
+    if (main) main.style.display = '';
+    var header = document.getElementById('portalSectionHeader');
+    if (header) header.style.display = '';
+    try {
+        history.replaceState(null, '', '/page/clusters');
+    } catch (e) {
+        // ignore
+    }
+}
+
+/** 刷新/直连 ?view=users 时恢复内嵌视图 */
+function initPortalViewFromUrl() {
+    var view = new URLSearchParams(window.location.search).get('view');
+    if (view && PORTAL_VIEWS[view]) openPortalView(view);
+}
 
 /** 门户页：管理员看全部集群（含停用），普通用户仅看已启用（脱敏） */
 async function loadPortalClusters() {

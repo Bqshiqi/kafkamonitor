@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='角色权限', activePage='roles', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='角色权限', activePage='roles', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
         <h2><i class="bi bi-shield-lock me-2"></i>角色权限</h2>

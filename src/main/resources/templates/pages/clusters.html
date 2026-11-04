@@ -1,28 +1,48 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='选择集群', activePage='clusters', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='选择集群', activePage='clusters', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
-    <div class="section-header">
+    <div class="section-header" id="portalSectionHeader">
         <h2><i class="bi bi-grid-3x3-gap me-2"></i>选择集群</h2>
         <div class="section-actions">
             <span class="text-muted me-2" id="portalSummary" style="font-size:13px;"></span>
             <span class="text-muted me-2" style="font-size:13px;"><i class="bi bi-person-circle me-1"></i><span id="portalUser">-</span></span>
             <button class="btn btn-outline-secondary" onclick="loadPortalClusters()"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
-            <button class="btn btn-outline-secondary" data-perm="cluster:manage" onclick="location.href='/page/cluster-config'"><i class="bi bi-gear"></i> 集群管理</button>
+            <div id="portalAdminActions" class="d-flex flex-wrap align-items-center gap-2" style="display:none;">
+                <a class="btn btn-outline-secondary" data-perm="cluster:manage" href="/page/cluster-config" style="display:none;"><i class="bi bi-gear"></i> 集群配置</a>
+                <a class="btn btn-outline-secondary" data-perm="user:manage" href="/page/clusters?view=users" onclick="openPortalView('users'); return false;" style="display:none;"><i class="bi bi-person-gear"></i> 用户管理</a>
+                <a class="btn btn-outline-secondary" data-perm="role:manage" href="/page/clusters?view=roles" onclick="openPortalView('roles'); return false;" style="display:none;"><i class="bi bi-shield-lock"></i> 角色权限</a>
+                <a class="btn btn-outline-secondary" data-perm="audit:view" href="/page/clusters?view=audit" onclick="openPortalView('audit'); return false;" style="display:none;"><i class="bi bi-journal-text"></i> 审计日志</a>
+            </div>
             <button class="btn btn-primary" data-perm="cluster:manage" data-bs-toggle="modal" data-bs-target="#addClusterModal" onclick="prepareAddCluster()"><i class="bi bi-plus-lg me-1"></i>新建集群</button>
             <button class="btn btn-outline-secondary" onclick="logout()"><i class="bi bi-box-arrow-right"></i> 退出登录</button>
         </div>
     </div>
 
-    <div class="portal-hero">
-        <div class="portal-hero-icon"><i class="bi bi-diagram-3"></i></div>
-        <div>
-            <h4>请选择一个集群进入监控</h4>
-            <p>进入后，系统仅展示所选集群的监控数据（节点 / Topic / 消费者组 / 拓扑 / 告警等）；需要切换时点击侧边栏「切换集群」返回本页。</p>
+    <div id="portalMain">
+        <div class="portal-hero">
+            <div class="portal-hero-icon"><i class="bi bi-diagram-3"></i></div>
+            <div>
+                <h4>请选择一个集群进入监控</h4>
+                <p>进入后，系统仅展示所选集群的监控数据（节点 / Topic / 消费者组 / 拓扑 / 告警等）；需要切换时点击侧边栏「切换集群」返回本页。</p>
+            </div>
         </div>
+
+        <div id="portalClusters" class="row g-4"></div>
     </div>
 
-    <div id="portalClusters" class="row g-4"></div>
+    <!-- 系统管理内嵌视图（用户管理 / 角色权限 / 审计日志），不跳转独立页面 -->
+    <div id="portalEmbedWrap" style="display:none;">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-3">
+                <button class="btn btn-outline-secondary" onclick="closePortalView()"><i class="bi bi-arrow-left"></i> 返回集群列表</button>
+                <h4 class="mb-0"><i id="portalViewIcon" class="bi bi-person-gear me-2"></i><span id="portalViewTitle">系统管理</span></h4>
+            </div>
+            <button class="btn btn-outline-secondary" onclick="logout()"><i class="bi bi-box-arrow-right"></i> 退出登录</button>
+        </div>
+        <iframe id="portalEmbedFrame" title="系统管理"
+                style="width:100%;height:calc(100vh - 150px);border:0;background:transparent;display:block;"></iframe>
+    </div>
 
     <style>
         /* 集群选择门户：不展示侧边栏，内容区占满整宽 */

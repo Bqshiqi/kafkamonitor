@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='巡检报告', activePage='inspection-report', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='巡检报告', activePage='inspection-report', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
         <h2><i class="bi bi-clipboard2-check me-2"></i>巡检报告</h2>

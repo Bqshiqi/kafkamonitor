@@ -3,7 +3,9 @@ package cn.com.cintel.kafkamonitor.controller;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @Controller
 public class PageController {
@@ -131,24 +133,30 @@ public class PageController {
         return "pages/consumption-stat";
     }
 
-    /** 系统管理：用户管理（需 user:manage） */
+    /** 系统管理：用户管理（需 user:manage）。仅门户内嵌渲染，直达时回到门户对应视图 */
     @GetMapping("/page/users")
     @RequirePermission(PermCodes.USER_MANAGE)
-    public String usersPage() {
+    public String usersPage(@RequestParam(value = "embed", required = false) String embed, Model model) {
+        if (!"1".equals(embed)) return "redirect:/page/clusters?view=users";
+        model.addAttribute("embed", true);
         return "pages/users";
     }
 
-    /** 系统管理：角色权限（需 role:manage） */
+    /** 系统管理：角色权限（需 role:manage）。仅门户内嵌渲染，直达时回到门户对应视图 */
     @GetMapping("/page/roles")
     @RequirePermission(PermCodes.ROLE_MANAGE)
-    public String rolesPage() {
+    public String rolesPage(@RequestParam(value = "embed", required = false) String embed, Model model) {
+        if (!"1".equals(embed)) return "redirect:/page/clusters?view=roles";
+        model.addAttribute("embed", true);
         return "pages/roles";
     }
 
-    /** 系统管理：审计日志（需 audit:view） */
+    /** 系统管理：审计日志（需 audit:view）。仅门户内嵌渲染，直达时回到门户对应视图 */
     @GetMapping("/page/audit")
     @RequirePermission(PermCodes.AUDIT_VIEW)
-    public String auditPage() {
+    public String auditPage(@RequestParam(value = "embed", required = false) String embed, Model model) {
+        if (!"1".equals(embed)) return "redirect:/page/clusters?view=audit";
+        model.addAttribute("embed", true);
         return "pages/audit";
     }
 }

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='消费量统计', activePage='consumption-stat', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='消费量统计', activePage='consumption-stat', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
         <h2><i class="bi bi-graph-up-arrow me-2"></i>消费量统计</h2>

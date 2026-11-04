@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='重平衡监控', activePage='rebalance', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='重平衡监控', activePage='rebalance', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div class="section-header">
         <h2><i class="bi bi-arrow-repeat me-2"></i>消费者组重平衡监控</h2>

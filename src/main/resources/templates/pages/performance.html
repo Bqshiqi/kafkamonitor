@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: layout(title='性能监控', activePage='performance', content=~{::page-content})}">
+      th:replace="~{fragments/layout :: layout(title='性能监控', activePage='performance', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
     <div id="performance-section">
     <div class="section-header">
