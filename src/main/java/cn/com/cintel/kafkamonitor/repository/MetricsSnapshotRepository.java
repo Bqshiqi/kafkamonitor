@@ -20,6 +20,13 @@ public interface MetricsSnapshotRepository extends JpaRepository<MetricsSnapshot
     MetricsSnapshot findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(
             String clusterName, String metricType, String metricKey);
 
+    /**
+     * 获取指定集群、指标类型下「值大于给定值」的记录（按时间升序）。
+     * <p>用于重平衡、告警窗口等稀疏事件统计，避免把全量采样点拉进内存。
+     */
+    List<MetricsSnapshot> findByClusterNameAndMetricTypeAndMetricValueGreaterThanAndRecordedAtBetweenOrderByRecordedAtAsc(
+            String clusterName, String metricType, Double metricValue, LocalDateTime start, LocalDateTime end);
+
     /** 获取某时间范围内的所有指标键（去重） */
     @Query("SELECT DISTINCT m.metricKey FROM MetricsSnapshot m WHERE m.clusterName = :name " +
            "AND m.metricType = :type AND m.recordedAt BETWEEN :start AND :end")

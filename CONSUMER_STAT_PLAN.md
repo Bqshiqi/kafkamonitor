@@ -1,6 +1,6 @@
 # Kafka Monitor — 消费/生产量统计需求规划
 
-> 状态：需求已定稿；**P0 已落地**（批量 OffsetFetch + 统计范围配置 + 5 分钟采集任务 + 页面 + 权限）；**P1 主要项已完成**（生产/消费对比图、分区拆解接口与页面）；**P2 已完成消费量骤降检测**（页面检测，未接入告警规则引擎）
+> 状态：需求已定稿；**P0 已落地**（批量 OffsetFetch + 统计范围配置 + 5 分钟采集任务 + 页面 + 权限）；**P1 主要项已完成**（生产/消费对比图、分区拆解接口与页面）；**P2 已完成消费量骤降检测**（页面检测 + 告警规则 `CONSUMPTION_DROP` 接入）
 > 版本：v1.2（需求定稿：保留期 / 默认范围 / 采集频率 / 统计维度 / 生产量口径均已确认）
 > 适用项目：kafkamonitor（Spring Boot + Thymeleaf + Bootstrap 5 + Chart.js）
 
@@ -355,7 +355,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 | **P0（MVP）** | 批量 OffsetFetch 优化 + 统计范围配置（含页面弹窗）+ 消费/生产小时采集落库（5 分钟任务）+ 查询接口 + 页面表格与筛选 + RBAC | ✅ 已完成 |
 | **P1** | 生产 vs 消费对比图（`GET /api/consumption/compare` + 页面双线图/差值明细）+ 消费侧按分区拆解（`GET /api/consumption/partitions` + 页面弹窗） | ✅ 已完成 |
 | **P1（剩余）** | 表格形态切换（行/列转置） | ⬜ 待开发 |
-| **P2** | 消费量骤降检测（`GET /api/consumption/drops` + 页面弹窗：最近完整小时 vs 前 N 小时均值） | ✅ 已完成（页面检测；未接入告警规则引擎） |
+| **P2** | 消费量骤降检测（`GET /api/consumption/drops` + 页面弹窗：最近完整小时 vs 前 N 小时均值） | ✅ 已完成（页面检测 + 告警规则 `CONSUMPTION_DROP` 接入） |
 | **P2（剩余）** | 采集周期 / 保留期页面可配 | ⬜ 待开发 |
 
 > P0 落地的具体文件、行为与偏离见 §13。
@@ -441,4 +441,4 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 ---
 
-*需求已定稿；P0（配置 + 5 分钟采集 + 页面 + 权限）与 P1 主要项（生产/消费对比、分区拆解）已落地，P2 已落地消费量骤降检测（页面侧）；剩余：表格形态转置、采集周期/保留期页面可配、骤降接入告警规则引擎。*
+*需求已定稿；P0（配置 + 5 分钟采集 + 页面 + 权限）、P1 主要项（生产/消费对比、分区拆解）与 P2 消费量骤降检测（页面 + 告警规则）均已落地；剩余：表格形态转置、采集周期/保留期页面可配。*

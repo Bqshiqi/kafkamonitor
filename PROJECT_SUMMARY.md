@@ -60,6 +60,9 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 - **集群总览**：侧边栏首项、进入集群后的默认落地页，页签 `总览 / 节点`（原「集群节点」页已并入「节点」页签；「拓扑图」页已下线）
 - **告警与通知**：告警规则引擎（定时评估 8 类指标，含阈值 + 持续时长 + 严重级别），命中生成事件并以站内通知 + Webhook（钉钉/企微/Slack）+ 邮件多渠道推送；**规则与事件均按当前集群维度展示**（集群专属 + 适用于全部集群的规则），通知渠道为全局配置；Flyway 迁移 `V10~V12` 新增 `alert_rule` / `alert_notification_config` / `alert_event` 表
   - **静默 / 维护窗口**：`alert_rule` 增加 `silence_until` / `silence_reason`（Flyway `V23`）；静默期内引擎跳过该规则（不评估、不产生事件、不发通知，已 FIRING 事件保持原状），到期自动恢复或手动取消；接口 `POST/DELETE /api/alerts/rules/{id}/silence`，需 `alert:manage`，记审计 `ALERT_RULE_SILENCE` / `ALERT_RULE_UNSILENCE`
+  - **消费量骤降指标**：`CONSUMPTION_DROP`（阈值=降幅百分比），复用消费统计的骤降检测（最近完整小时 vs 前 6 小时均值，最小基线 100 条/时），事件带 Topic / 消费组
+  - **聚合与抑制**（Flyway `V24`）：事件按 `规则|集群|Topic|消费组` 聚合去重、累计 `occurrence_count`，通知 30 分钟冷却合并；规则 `suppress_related=true` 触发期间，同集群其它规则事件只记录、不外发（`suppressed=true`）
+  - **预置规则**（Flyway `V25`）：离线分区 / Broker 离线（严重级并开启抑制）、副本不足、积压过高、消费量骤降、请求延迟、长时间重平衡共 7 条，仅在不存在同名规则时插入
 - **Broker/分区级健康**：`getClusterHealth` 经 AdminClient `describeTopics` 实时计算总分区、副本不足分区、离线分区、ISR 比例、控制器、Leader 分布，并每 5 分钟落库时序
 - **消费者组重平衡监控**：`/{cluster}/consumer-groups/rebalance` 概览（状态/成员数/分配分区数/总积压），支持查看单个组重平衡趋势与成员/分区分配明细
 

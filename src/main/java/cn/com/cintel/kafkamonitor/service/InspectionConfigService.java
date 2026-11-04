@@ -50,6 +50,7 @@ public class InspectionConfigService {
     private static final String UNIT_MS = "ms";
     private static final String UNIT_CNT = " 个";
     private static final String UNIT_MSG = " 条";
+    private static final String UNIT_RATE = " 次/分";
 
     /** 巡检项目录定义 */
     private record DefaultItem(String code, String name, String category, String categoryName,
@@ -81,6 +82,12 @@ public class InspectionConfigService {
             new DefaultItem("CLUSTER_ACTIVE_ALERTS", "活跃告警事件数", CAT_CLUSTER, "集群与 Broker",
                     SEV_WARN, "前往告警中心查看并处理", UNIT_MSG,
                     InspectionThreshold.upper(0, 3, true)),
+            new DefaultItem("CLUSTER_CONN_COUNT", "集群连接数", CAT_CLUSTER, "集群与 Broker",
+                    SEV_WARN, "排查异常客户端连接泄漏与客户端重复创建", UNIT_CNT,
+                    InspectionThreshold.upper(1000, 3000, true)),
+            new DefaultItem("CLUSTER_REASSIGNMENT_ACTIVE", "重分配中的分区数", CAT_CLUSTER, "集群与 Broker",
+                    SEV_WARN, "等待分区重分配完成，期间不要叠加新的迁移任务", UNIT_CNT,
+                    InspectionThreshold.upper(0, 10, false)),
 
             new DefaultItem("TOPIC_SINGLE_REPLICA", "单副本 Topic 数量", CAT_TOPIC, "Topic 与副本",
                     SEV_WARN, "建议将关键 Topic 副本因子调整为 ≥2", UNIT_CNT,
@@ -97,6 +104,9 @@ public class InspectionConfigService {
             new DefaultItem("TOPIC_PARTITION_BALANCE", "分区分布均衡性", CAT_TOPIC, "Topic 与副本",
                     SEV_INFO, "可通过分区重分配工具均衡 Leader 分布", UNIT_PCT,
                     InspectionThreshold.upper(20, 50, true)),
+            new DefaultItem("TOPIC_UNCLEAN_LEADER", "开启 unclean 选举的 Topic 数", CAT_TOPIC, "Topic 与副本",
+                    SEV_CRITICAL, "关闭 unclean.leader.election.enable，避免 ISR 不足时选出落后副本导致静默丢消息", UNIT_CNT,
+                    InspectionThreshold.upper(0, 0, true)),
 
             new DefaultItem("GROUP_TOTAL_LAG", "消费组总积压量", CAT_GROUP, "消费组与积压",
                     SEV_WARN, "关注积压趋势，必要时扩容消费者", UNIT_MSG,
@@ -113,6 +123,9 @@ public class InspectionConfigService {
             new DefaultItem("GROUP_CONSUME_SLOW", "消费速率是否落后于生产", CAT_GROUP, "消费组与积压",
                     SEV_WARN, "关注消费滞后，必要时扩容消费者提升吞吐", UNIT_PCT,
                     InspectionThreshold.lower(50, 20, true)),
+            new DefaultItem("GROUP_REBALANCE_RECENT", "近 6 小时出现重平衡的消费组数", CAT_GROUP, "消费组与积压",
+                    SEV_WARN, "排查消费者实例是否频繁启停、会话超时或长时间 GC 停顿", UNIT_CNT,
+                    InspectionThreshold.upper(0, 3, false)),
 
             new DefaultItem("PERF_REQUEST_LATENCY_AVG", "请求平均延迟", CAT_PERF, "性能与稳定性",
                     SEV_WARN, "关注指标变化趋势，必要时排查集群负载", UNIT_MS,
@@ -128,7 +141,13 @@ public class InspectionConfigService {
                     InspectionThreshold.upper(30, 60, true)),
             new DefaultItem("PERF_CONSUME_RATE", "消费速率突降", CAT_PERF, "性能与稳定性",
                     SEV_INFO, "确认下游消费端是否存在异常", UNIT_PCT,
-                    InspectionThreshold.upper(30, 60, true))
+                    InspectionThreshold.upper(30, 60, true)),
+            new DefaultItem("PERF_IO_WAIT", "IO 等待比例", CAT_PERF, "性能与稳定性",
+                    SEV_WARN, "关注磁盘 IO 瓶颈，排查大流量写入或磁盘老化", UNIT_PCT,
+                    InspectionThreshold.upper(30, 60, true)),
+            new DefaultItem("PERF_CONN_RATE", "连接创建速率", CAT_PERF, "性能与稳定性",
+                    SEV_WARN, "频繁建连多为客户端未复用连接，或 Broker 侧超时主动断开", UNIT_RATE,
+                    InspectionThreshold.upper(50, 200, true))
     );
 
     private final InspectionItemConfigRepository configRepository;

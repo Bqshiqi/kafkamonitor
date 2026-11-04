@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -86,6 +87,9 @@ public class InspectionService {
 
     /** 速率突降所取历史窗口（小时） */
     private static final int RATE_WINDOW_HOURS = 2;
+
+    /** 重平衡事件统计窗口（小时）：指标仅保留 24 小时，取 6 小时兼顾成本与召回 */
+    private static final int REBALANCE_WINDOW_HOURS = 6;
 
     private static final DateTimeFormatter REPORT_NO_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
@@ -515,6 +519,24 @@ public class InspectionService {
                     "当前存在 " + ctx.activeAlerts + " 条未恢复告警",
                     "当前存在 " + ctx.activeAlerts + " 条未恢复告警", null);
         }
+
+        // 客户端连接数（指标 perf_conn_count，由 MetricsCollectorService 采集）
+        ictx.addNum(cat, "CLUSTER_CONN_COUNT", " 个",
+                latestMetric(ctx.cluster, "perf_conn_count", "cluster"),
+                "连接数正常", "客户端连接数偏高，关注连接泄漏",
+                "客户端连接数偏高，关注连接泄漏", "未采集到连接数指标");
+
+        // 分区重分配进行中
+        try {
+            int reassigning = clusterManager.listPartitionReassignments(ctx.cluster).size();
+            ictx.addNum(cat, "CLUSTER_REASSIGNMENT_ACTIVE", " 个", (double) reassigning,
+                    "无进行中的分区重分配",
+                    "有 " + reassigning + " 个分区正在重分配",
+                    "有 " + reassigning + " 个分区正在重分配", null);
+        } catch (Exception e) {
+            ictx.add(cat, "CLUSTER_REASSIGNMENT_ACTIVE", "-", null, null, null, null,
+                    "未获取到分区重分配状态");
+        }
     }
 
     // ==================================================================
@@ -536,8 +558,8 @@ public class InspectionService {
                     "存在 " + single + " 个单副本 Topic，存在单点故障风险", null);
         }
 
-        // 2. RF < min.insync.replicas
-        checkRfAgainstMinIsr(ctx, ictx, topics);
+        // 2. Topic 配置级风险（RF < min.insync.replicas、unclean 选举），一次遍历同取两项
+        checkTopicConfigRisks(ctx, ictx, topics);
 
         // 3. 内部 Topic 健康
         if (ctx.partitionIssues == null) {
@@ -563,7 +585,8 @@ public class InspectionService {
             } else {
                 long idle = topics.stream().filter(t -> {
                     Double r = rateMap.get(str(t.get("name")));
-                    return r == null || r <= 0.0;
+                    // 窗口内无采样点的 Topic 视为「数据未知」，不计入无流量，避免新建 Topic 与刚重启采集时误报
+                    return r != null && r <= 0.0;
                 }).count();
                 ictx.addNum(cat, "TOPIC_NO_TRAFFIC", " 个", (double) idle,
                         "所有业务 Topic 均有流量", null,
@@ -600,27 +623,38 @@ public class InspectionService {
         }
     }
 
-    /** RF < min.insync.replicas 检查（需逐个读取 Topic 配置，受上限保护） */
-    private void checkRfAgainstMinIsr(InspectionContext ctx, ItemCtx ictx, List<Map<String, Object>> topics) {
+    /**
+     * Topic 配置级风险检查：RF &lt; min.insync.replicas、开启 unclean 选举。
+     *
+     * <p>两项检查共用一次 {@code getTopicDetail} 遍历（读取配置开销大），并受
+     * {@link #MAX_RF_CONFIG_CHECK} 上限保护，避免巡检耗时失控。
+     */
+    private void checkTopicConfigRisks(InspectionContext ctx, ItemCtx ictx, List<Map<String, Object>> topics) {
         String cat = CAT_TOPIC;
         String code = "TOPIC_RF_LT_MIN_ISR";
+        String uncleanCode = "TOPIC_UNCLEAN_LEADER";
 
         if (topics == null) {
             ictx.add(cat, code, "-", null, null, null, null, "未获取到 Topic 列表");
+            ictx.add(cat, uncleanCode, "-", null, null, null, null, "未获取到 Topic 列表");
             return;
         }
         if (topics.isEmpty()) {
             ictx.addDirect(cat, code, "无业务 Topic", PASS, "无业务 Topic", null, null, null);
+            ictx.addDirect(cat, uncleanCode, "无业务 Topic", PASS, "无业务 Topic", null, null, null);
             return;
         }
         if (topics.size() > MAX_RF_CONFIG_CHECK) {
-            ictx.addDirect(cat, code,
-                    "共 " + topics.size() + " 个 Topic（超过检查上限 " + MAX_RF_CONFIG_CHECK + "）", COLLECT_FAILED,
+            String skipped = "共 " + topics.size() + " 个 Topic（超过检查上限 " + MAX_RF_CONFIG_CHECK + "）";
+            ictx.addDirect(cat, code, skipped, COLLECT_FAILED,
                     null, null, null, "Topic 数量过多，为控制巡检耗时暂跳过配置级副本检查");
+            ictx.addDirect(cat, uncleanCode, skipped, COLLECT_FAILED,
+                    null, null, null, "Topic 数量过多，为控制巡检耗时暂跳过配置级选举检查");
             return;
         }
 
         List<String> risky = new ArrayList<>();
+        List<String> unclean = new ArrayList<>();
         int checked = 0;
         int failed = 0;
         for (Map<String, Object> t : topics) {
@@ -629,12 +663,16 @@ public class InspectionService {
             int rf = intVal(t.get("replicationFactor"), 1);
             try {
                 TopicInfo detail = clusterManager.getTopicDetail(ctx.cluster, topicName);
-                String mis = (detail != null && detail.getConfigs() != null)
-                        ? detail.getConfigs().get("min.insync.replicas") : null;
+                Map<String, String> configs = detail != null ? detail.getConfigs() : null;
+                String mis = configs != null ? configs.get("min.insync.replicas") : null;
+                String uncleanCfg = configs != null ? configs.get("unclean.leader.election.enable") : null;
                 int minIsr = parseInt(mis, 1);
                 checked++;
                 if (rf < minIsr) {
                     risky.add(topicName + "(RF=" + rf + "<min.ISR=" + minIsr + ")");
+                }
+                if (uncleanCfg != null && "true".equalsIgnoreCase(uncleanCfg.trim())) {
+                    unclean.add(topicName);
                 }
             } catch (Exception e) {
                 failed++;
@@ -643,13 +681,20 @@ public class InspectionService {
 
         if (checked == 0) {
             ictx.addDirect(cat, code, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");
+            ictx.addDirect(cat, uncleanCode, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");
             return;
         }
-        String metric = risky.size() + " 个" + (failed > 0 ? ("（" + failed + " 个读取失败）") : "");
+        String suffix = failed > 0 ? ("（" + failed + " 个读取失败）") : "";
         String riskyMsg = "存在 " + risky.size() + " 个 Topic 的副本因子低于 min.insync.replicas，可能导致写入不可用："
                 + head(risky, 3);
-        ictx.add(cat, code, metric, (double) risky.size(),
+        ictx.add(cat, code, risky.size() + " 个" + suffix, (double) risky.size(),
                 "所有 Topic 的副本因子均不小于 min.insync.replicas", riskyMsg, riskyMsg, null);
+
+        String uncleanMsg = "存在 " + unclean.size()
+                + " 个 Topic 开启了 unclean.leader.election.enable，ISR 不足时会选出落后副本并丢失消息："
+                + head(unclean, 3);
+        ictx.add(cat, uncleanCode, unclean.size() + " 个" + suffix, (double) unclean.size(),
+                "所有 Topic 均已关闭 unclean 选举", uncleanMsg, uncleanMsg, null);
     }
 
     // ==================================================================
@@ -725,6 +770,18 @@ public class InspectionService {
                     ratio,
                     "消费能力充足", "消费速率明显落后于生产速率", "消费速率明显落后于生产速率", null);
         }
+
+        // 6. 近期是否发生过重平衡（稀疏事件统计，弥补「瞬时 state 抓不到重平衡」的盲区）
+        Integer recentRebalance = recentRebalanceGroups(ctx.cluster);
+        if (recentRebalance == null) {
+            ictx.add(cat, "GROUP_REBALANCE_RECENT", "-", null, null, null, null,
+                    "未采集到重平衡事件数据");
+        } else {
+            ictx.addNum(cat, "GROUP_REBALANCE_RECENT", " 个", (double) recentRebalance,
+                    "近 " + REBALANCE_WINDOW_HOURS + " 小时未发生重平衡",
+                    "近 " + REBALANCE_WINDOW_HOURS + " 小时有 " + recentRebalance + " 个消费组发生重平衡",
+                    "近 " + REBALANCE_WINDOW_HOURS + " 小时有 " + recentRebalance + " 个消费组发生重平衡", null);
+        }
     }
 
     // ==================================================================
@@ -752,6 +809,19 @@ public class InspectionService {
 
         addRateDrop(ctx, ictx, cat, "PERF_PRODUCE_RATE", "produce_rate_total");
         addRateDrop(ctx, ictx, cat, "PERF_CONSUME_RATE", "consume_rate_total");
+
+        // IO 等待比例（指标 perf_io_wait_ratio 为 0~1 比例值）
+        Double ioWait = latestMetric(ctx.cluster, "perf_io_wait_ratio", "cluster");
+        Double ioWaitPct = ioWait == null ? null : ioWait * 100;
+        ictx.addNum(cat, "PERF_IO_WAIT", "%", ioWaitPct,
+                "IO 等待比例正常", "IO 等待比例偏高，关注磁盘 IO 瓶颈", "IO 等待比例偏高，关注磁盘 IO 瓶颈",
+                "确认指标采集任务是否运行");
+
+        // 连接创建速率（频繁建连多为客户端未复用连接或 Broker 侧超时断开）
+        ictx.addNum(cat, "PERF_CONN_RATE", " 次/分",
+                latestMetric(ctx.cluster, "perf_conn_rate", "cluster"),
+                "连接创建速率正常", "连接创建速率偏高，可能存在客户端频繁重连",
+                "连接创建速率偏高，可能存在客户端频繁重连", "确认指标采集任务是否运行");
     }
 
     /** 速率突降项：与历史窗口内峰值比较的下降幅度 */
@@ -936,6 +1006,32 @@ public class InspectionService {
             return Math.max(0.0, (peak - cur) * 100.0 / peak);
         } catch (Exception e) {
             log.debug("计算速率突降 {} 失败: {}", type, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 近 {@link #REBALANCE_WINDOW_HOURS} 小时出现重平衡的消费组数。
+     *
+     * <p>只查询「值 &gt; 0」的稀疏样本（rebalance_count 每 30 秒采样一次），
+     * 避免把窗口内所有采样点拉进内存。
+     *
+     * @return null 表示查询失败
+     */
+    private Integer recentRebalanceGroups(String cluster) {
+        try {
+            LocalDateTime end = LocalDateTime.now();
+            LocalDateTime start = end.minusHours(REBALANCE_WINDOW_HOURS);
+            List<MetricsSnapshot> rows = metricsSnapshotRepository
+                    .findByClusterNameAndMetricTypeAndMetricValueGreaterThanAndRecordedAtBetweenOrderByRecordedAtAsc(
+                            cluster, "rebalance_count", 0.0, start, end);
+            return (int) rows.stream()
+                    .map(MetricsSnapshot::getMetricKey)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .count();
+        } catch (Exception e) {
+            log.debug("统计近 {} 小时重平衡消费组失败: {}", REBALANCE_WINDOW_HOURS, e.getMessage());
             return null;
         }
     }

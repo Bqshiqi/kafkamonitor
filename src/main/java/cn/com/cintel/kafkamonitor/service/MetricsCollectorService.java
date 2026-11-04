@@ -2,10 +2,8 @@ package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.dto.BrokerInfo;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
-import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
-import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import org.slf4j.Logger;
@@ -32,7 +30,6 @@ public class MetricsCollectorService {
 
     private final KafkaClusterRepository clusterRepository;
     private final KafkaClusterManager clusterManager;
-    private final BrokerNodeRepository brokerNodeRepository;
     private final MetricsSnapshotRepository repository;
 
     /**
@@ -44,11 +41,9 @@ public class MetricsCollectorService {
 
     public MetricsCollectorService(KafkaClusterRepository clusterRepository,
                                    KafkaClusterManager clusterManager,
-                                   BrokerNodeRepository brokerNodeRepository,
                                    MetricsSnapshotRepository repository) {
         this.clusterRepository = clusterRepository;
         this.clusterManager = clusterManager;
-        this.brokerNodeRepository = brokerNodeRepository;
         this.repository = repository;
     }
 
@@ -132,14 +127,12 @@ public class MetricsCollectorService {
             log.debug("消费者组 Lag 采集失败: {}", e.getMessage());
         }
 
-        // 3. 磁盘使用率（从 broker_node 表估算活跃节点比例）
+        // 3. 磁盘使用率（Kafka 日志目录真实使用率，取 Broker 最大值）
+        // 注意：此处不可再用「在线 Broker 比例」冒充磁盘使用率，否则健康集群会恒为 100% 而被判失败
         try {
-            List<BrokerNode> nodes = brokerNodeRepository.findByClusterName(clusterName);
-            double total = nodes.size();
-            double online = nodes.stream().filter(n -> "online".equals(n.getStatus())).count();
-            if (total > 0) {
-                saveMetric(clusterName, "disk_usage", "cluster",
-                        Math.round(online / total * 100 * 10.0) / 10.0, now);
+            Double disk = clusterManager.getDiskUsagePercent(clusterName);
+            if (disk != null) {
+                saveMetric(clusterName, "disk_usage", "cluster", disk, now);
             }
         } catch (Exception e) {
             log.debug("磁盘使用率采集失败: {}", e.getMessage());

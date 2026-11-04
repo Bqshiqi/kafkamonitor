@@ -328,21 +328,27 @@ INSERT IGNORE INTO inspection_item_config
     ('CLUSTER_ISR_RATIO',        'ISR 比例',                        'CLUSTER', '集群与 Broker', 1, '警告', 1, '{"dir":"lower","pass":99,"warn":95,"failEnabled":true}',   '关注 ISR 收缩，排查慢副本与网络抖动'),
     ('CLUSTER_DISK_USAGE',       '磁盘使用率',                      'CLUSTER', '集群与 Broker', 1, '警告', 1, '{"dir":"upper","pass":80,"warn":90,"failEnabled":true}',   '关注 Broker 磁盘容量，必要时清理或扩容'),
     ('CLUSTER_ACTIVE_ALERTS',    '活跃告警事件数',                  'CLUSTER', '集群与 Broker', 1, '警告', 1, '{"dir":"upper","pass":0,"warn":3,"failEnabled":true}',     '前往告警中心查看并处理'),
+    ('CLUSTER_CONN_COUNT',       '集群连接数',                      'CLUSTER', '集群与 Broker', 1, '警告', 1, '{"dir":"upper","pass":1000,"warn":3000,"failEnabled":true}', '排查异常客户端连接泄漏与客户端重复创建'),
+    ('CLUSTER_REASSIGNMENT_ACTIVE','重分配中的分区数',               'CLUSTER', '集群与 Broker', 1, '警告', 1, '{"dir":"upper","pass":0,"warn":10,"failEnabled":false}',    '等待分区重分配完成，期间不要叠加新的迁移任务'),
     ('TOPIC_SINGLE_REPLICA',     '单副本 Topic 数量',               'TOPIC',   'Topic 与副本',  1, '警告', 1, '{"dir":"upper","pass":0,"warn":5,"failEnabled":true}',     '建议将关键 Topic 副本因子调整为 ≥2'),
     ('TOPIC_RF_LT_MIN_ISR',      'RF < min.insync.replicas 的 Topic','TOPIC',  'Topic 与副本',  1, '严重', 1, '{"dir":"upper","pass":0,"warn":0,"failEnabled":true}',     '提高副本因子或下调 min.insync.replicas'),
     ('TOPIC_INTERNAL_HEALTH',    '内部 Topic 健康',                 'TOPIC',   'Topic 与副本',  1, '警告', 1, '{"dir":"upper","pass":0,"warn":0,"failEnabled":false}',    '内部 Topic 异常会影响消费位点，建议优先处理'),
     ('TOPIC_NO_TRAFFIC',         '无流量 Topic 数量',               'TOPIC',   'Topic 与副本',  1, '提示', 1, '{"dir":"upper","pass":0,"warn":0,"failEnabled":false}',    '确认是否为废弃 Topic，可考虑清理'),
     ('TOPIC_PARTITION_BALANCE',  '分区分布均衡性',                  'TOPIC',   'Topic 与副本',  1, '提示', 1, '{"dir":"upper","pass":20,"warn":50,"failEnabled":true}',   '可通过分区重分配工具均衡 Leader 分布'),
+    ('TOPIC_UNCLEAN_LEADER',     '开启 unclean 选举的 Topic 数',     'TOPIC',   'Topic 与副本',  1, '严重', 1, '{"dir":"upper","pass":0,"warn":0,"failEnabled":true}',     '关闭 unclean.leader.election.enable，避免 ISR 不足时选出落后副本导致静默丢消息'),
     ('GROUP_TOTAL_LAG',          '消费组总积压量',                  'GROUP',   '消费组与积压',  1, '警告', 1, '{"dir":"upper","pass":0,"warn":10000,"failEnabled":true}',  '关注积压趋势，必要时扩容消费者'),
     ('GROUP_TOP_LAG',            '单组最大积压量',                  'GROUP',   '消费组与积压',  1, '警告', 1, '{"dir":"upper","pass":1000,"warn":10000,"failEnabled":true}','检查该消费组的消费能力与业务处理耗时'),
     ('GROUP_REBALANCE_ACTIVE',   '非 Stable 状态消费组数',          'GROUP',   '消费组与积压',  1, '警告', 1, '{"dir":"upper","pass":0,"warn":0,"failEnabled":false}',    '排查是否存在频繁重平衡或消费者异常退出'),
     ('GROUP_NO_CONSUMER_LAG',    '无消费者但有积压的组数',          'GROUP',   '消费组与积压',  1, '严重', 1, '{"dir":"upper","pass":0,"warn":0,"failEnabled":true}',     '确认消费者是否下线，必要时恢复消费者实例'),
     ('GROUP_CONSUME_SLOW',       '消费速率是否落后于生产',          'GROUP',   '消费组与积压',  1, '警告', 1, '{"dir":"lower","pass":50,"warn":20,"failEnabled":true}',   '关注消费滞后，必要时扩容消费者提升吞吐'),
+    ('GROUP_REBALANCE_RECENT',   '近 6 小时出现重平衡的消费组数',    'GROUP',   '消费组与积压',  1, '警告', 1, '{"dir":"upper","pass":0,"warn":3,"failEnabled":false}',   '排查消费者实例是否频繁启停、会话超时或长时间 GC 停顿'),
     ('PERF_REQUEST_LATENCY_AVG', '请求平均延迟',                    'PERF',    '性能与稳定性',  1, '警告', 1, '{"dir":"upper","pass":50,"warn":200,"failEnabled":true}',   '关注指标变化趋势，必要时排查集群负载'),
     ('PERF_REQUEST_LATENCY_MAX', '请求最大延迟',                    'PERF',    '性能与稳定性',  1, '警告', 1, '{"dir":"upper","pass":200,"warn":1000,"failEnabled":true}', '关注指标变化趋势，必要时排查集群负载'),
     ('PERF_NETWORK_IO',          '网络 IO 比例',                    'PERF',    '性能与稳定性',  1, '提示', 1, '{"dir":"upper","pass":70,"warn":90,"failEnabled":true}',   '关注网络带宽使用情况'),
     ('PERF_PRODUCE_RATE',        '生产速率突降',                    'PERF',    '性能与稳定性',  1, '提示', 1, '{"dir":"upper","pass":30,"warn":60,"failEnabled":true}',   '确认上游生产端是否存在异常'),
-    ('PERF_CONSUME_RATE',        '消费速率突降',                    'PERF',    '性能与稳定性',  1, '提示', 1, '{"dir":"upper","pass":30,"warn":60,"failEnabled":true}',   '确认下游消费端是否存在异常');
+    ('PERF_CONSUME_RATE',        '消费速率突降',                    'PERF',    '性能与稳定性',  1, '提示', 1, '{"dir":"upper","pass":30,"warn":60,"failEnabled":true}',   '确认下游消费端是否存在异常'),
+    ('PERF_IO_WAIT',             'IO 等待比例',                      'PERF',    '性能与稳定性',  1, '警告', 1, '{"dir":"upper","pass":30,"warn":60,"failEnabled":true}',   '关注磁盘 IO 瓶颈，排查大流量写入或磁盘老化'),
+    ('PERF_CONN_RATE',           '连接创建速率',                     'PERF',    '性能与稳定性',  1, '警告', 1, '{"dir":"upper","pass":50,"warn":200,"failEnabled":true}',  '频繁建连多为客户端未复用连接，或 Broker 侧超时主动断开');
 
 -- ==================== V18: 巡检报告权限 ====================
 INSERT IGNORE INTO sys_permission (perm_code, perm_name, perm_group) VALUES

@@ -79,6 +79,12 @@ public class KafkaClusterManager {
     /** 分区问题明细缓存（key: 集群名） */
     private final Map<String, CachedValue<List<Map<String, Object>>>> partitionIssuesCache = new ConcurrentHashMap<>();
 
+    /** 磁盘使用率缓存有效期（毫秒）：describeLogDirs 较重，指标采集每 30 秒一次，按 5 分钟结果复用 */
+    private static final long DISK_USAGE_CACHE_MS = 300_000L;
+
+    /** 磁盘使用率缓存（key: 集群名，百分比） */
+    private final Map<String, CachedValue<Double>> diskUsageCache = new ConcurrentHashMap<>();
+
     /** 通用 TTL 缓存条目 */
     private static class CachedValue<T> {
         final T data;
@@ -333,6 +339,57 @@ public class KafkaClusterManager {
             clusterHealthCache.put(clusterName, new CachedValue<>(data, nowMs + CLUSTER_HEALTH_CACHE_MS));
         }
         return data;
+    }
+
+    /**
+     * 获取集群 Kafka 日志目录所在磁盘的使用率（取所有 Broker、所有日志目录中的最高值）。
+     *
+     * <p>通过 {@code AdminClient#describeLogDirs} 读取每个日志目录的 totalBytes / usableBytes，
+     * 使用率 = (total − usable) / total × 100。统计范围是 Kafka 数据目录所在分区，不含整机其他磁盘；
+     * 无权限、Broker 版本过低或调用异常时返回 null，由调用方按「采集失败」处理。
+     *
+     * @return 使用率百分比（0~100，保留 1 位小数）；null 表示未获取到
+     */
+    public Double getDiskUsagePercent(String clusterName) {
+        long nowMs = System.currentTimeMillis();
+        CachedValue<Double> cached = diskUsageCache.get(clusterName);
+        if (cached != null && cached.expireAt > nowMs) {
+            return cached.data;
+        }
+        Double pct = computeDiskUsagePercent(clusterName);
+        if (pct != null) {
+            diskUsageCache.put(clusterName, new CachedValue<>(pct, nowMs + DISK_USAGE_CACHE_MS));
+        }
+        return pct;
+    }
+
+    /** 实际计算磁盘使用率（无缓存） */
+    private Double computeDiskUsagePercent(String clusterName) {
+        try {
+            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Collection<Node> nodes = adminClient.describeCluster().nodes().get(10, TimeUnit.SECONDS);
+            if (nodes == null || nodes.isEmpty()) return null;
+            List<Integer> brokerIds = nodes.stream().map(Node::id).collect(Collectors.toList());
+            Map<Integer, Map<String, LogDirDescription>> all =
+                    adminClient.describeLogDirs(brokerIds).allDescriptions().get(10, TimeUnit.SECONDS);
+            if (all == null || all.isEmpty()) return null;
+
+            double max = -1;
+            for (Map<String, LogDirDescription> dirs : all.values()) {
+                if (dirs == null) continue;
+                for (LogDirDescription d : dirs.values()) {
+                    if (d == null || d.totalBytes().isEmpty() || d.usableBytes().isEmpty()) continue;
+                    long total = d.totalBytes().getAsLong();
+                    long usable = d.usableBytes().getAsLong();
+                    if (total <= 0 || usable < 0) continue;
+                    max = Math.max(max, (total - usable) * 100.0 / total);
+                }
+            }
+            return max < 0 ? null : Math.round(max * 10.0) / 10.0;
+        } catch (Exception e) {
+            log.debug("获取集群 {} 磁盘使用率失败: {}", clusterName, e.getMessage());
+            return null;
+        }
     }
 
     /** 实际计算集群分区级健康指标（无缓存） */

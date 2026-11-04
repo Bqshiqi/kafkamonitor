@@ -30,6 +30,12 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
     Optional<AlertEvent> findFirstByRuleIdAndClusterNameAndStatusOrderByLastFiredAtDesc(
             Long ruleId, String clusterName, String status);
 
+    /** 按聚合键查找触发中的事件（聚合去重） */
+    Optional<AlertEvent> findFirstByAggKeyAndStatusOrderByLastFiredAtDesc(String aggKey, String status);
+
+    /** 某规则在指定集群下指定状态的全部事件（用于恢复不再命中的聚合目标） */
+    List<AlertEvent> findByRuleIdAndClusterNameAndStatus(Long ruleId, String clusterName, String status);
+
     /** 清理已恢复且较久远的事件 */
     @Query("DELETE FROM AlertEvent e WHERE e.status = 'RESOLVED' AND e.resolvedAt < :before")
     void deleteResolvedBefore(@Param("before") java.time.LocalDateTime before);

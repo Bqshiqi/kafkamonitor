@@ -35,6 +35,18 @@ public class AlertEvent {
     @Column(name = "metric_type", length = 50)
     private String metricType;
 
+    /** 聚合键：ruleId|cluster|topic|group，同一键在 FIRING 期间只保留一条事件 */
+    @Column(name = "agg_key", length = 320)
+    private String aggKey;
+
+    /** 目标 Topic（消费量骤降等按 Topic 评估的指标） */
+    @Column(name = "topic_name", length = 200)
+    private String topicName;
+
+    /** 目标消费组（消费量骤降等按消费组评估的指标） */
+    @Column(name = "group_id", length = 200)
+    private String groupId;
+
     @Column(name = "severity", length = 20)
     private String severity;
 
@@ -63,6 +75,21 @@ public class AlertEvent {
     @Column(name = "read_flag")
     @Builder.Default
     private Boolean readFlag = false;
+
+    /** 聚合命中次数（同一聚合键在 FIRING 期间累计） */
+    @Column(name = "occurrence_count")
+    @Builder.Default
+    private Integer occurrenceCount = 1;
+
+    /** 当前是否被抑制通知（存在更高优先级的根源告警） */
+    @Column(name = "suppressed")
+    @Builder.Default
+    private Boolean suppressed = false;
+
+    /** 累计被抑制次数 */
+    @Column(name = "suppressed_count")
+    @Builder.Default
+    private Integer suppressedCount = 0;
 
     @Column(name = "first_fired_at")
     private LocalDateTime firstFiredAt;

@@ -65,7 +65,7 @@
                 <div class="row">
                     <div class="col-md-6 mb-3"><label class="form-label">规则名称 <span class="text-danger">*</span></label><input type="text" class="form-control" id="ruleName" placeholder="例如：消费积压过高"></div>
                     <div class="col-md-6 mb-3"><label class="form-label">适用集群</label><select class="form-select" id="ruleCluster"><option value="ALL">全部集群</option></select></div>
-                    <div class="col-md-6 mb-3"><label class="form-label">监控指标 <span class="text-danger">*</span></label><select class="form-select" id="ruleMetric"></select></div>
+                    <div class="col-md-6 mb-3"><label class="form-label">监控指标 <span class="text-danger">*</span></label><select class="form-select" id="ruleMetric" onchange="onRuleMetricChange()"></select></div>
                     <div class="col-md-3 mb-3"><label class="form-label">条件</label><select class="form-select" id="ruleCond">
                         <option value="GT">&gt; 大于</option><option value="GTE">≥ 大于等于</option><option value="LT">&lt; 小于</option><option value="LTE">≤ 小于等于</option><option value="EQ">= 等于</option></select></div>
                     <div class="col-md-3 mb-3"><label class="form-label">阈值 <span class="text-danger">*</span></label><input type="number" step="any" class="form-control" id="ruleThreshold" value="0"></div>
@@ -74,7 +74,13 @@
                     <div class="col-md-4 mb-3"><label class="form-label">持续(分钟)</label><input type="number" class="form-control" id="ruleFor" value="1" min="0"></div>
                     <div class="col-md-4 mb-3"><label class="form-label">通知渠道</label><select class="form-select" id="ruleChannels"><option value="ALL">全部启用渠道</option></select></div>
                     <div class="col-12 mb-3"><label class="form-label">备注</label><input type="text" class="form-control" id="ruleDesc" placeholder="可选"></div>
-                    <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="ruleEnabled" checked><label class="form-check-label" for="ruleEnabled">启用此规则</label></div></div>
+                    <div class="col-12 mb-3" id="ruleMetricHintWrap" style="display:none;">
+                        <div class="alert alert-info py-2 mb-0" style="font-size:12px;">
+                            消费量骤降：阈值为<b>降幅百分比</b>（50 = 下降 50%），条件建议使用「≥」。检测口径为最近一个完整小时对比前 6 小时均值，基线低于 100 条/小时不做判定；同一 Topic + 消费组按聚合键合并为一条事件。
+                        </div>
+                    </div>
+                    <div class="col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="ruleEnabled" checked><label class="form-check-label" for="ruleEnabled">启用此规则</label></div></div>
+                    <div class="col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="ruleSuppressRelated"><label class="form-check-label" for="ruleSuppressRelated" title="本规则触发期间，同集群其它规则只记录事件、不发送外部通知">抑制同集群其它告警通知</label></div></div>
                 </div>
             </div>
             <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-primary" onclick="saveRule()"><i class="bi bi-check-lg me-1"></i>保存</button></div>
@@ -150,8 +156,24 @@
         ['BROKER_OFFLINE_COUNT', '离线Broker数'],
         ['DISK_USAGE', '节点在线占比(%)'],
         ['PERF_LATENCY_AVG', '平均请求延迟(ms)'],
-        ['ONLINE_RATIO', 'Broker在线率(%)']
+        ['ONLINE_RATIO', 'Broker在线率(%)'],
+        ['CONSUMPTION_DROP', '消费量骤降(%)']
       ];
+
+      const METRIC_LABELS = Object.fromEntries(METRIC_OPTIONS);
+      function metricLabel(type) { return METRIC_LABELS[type] || type; }
+
+      function onRuleMetricChange() {
+        const isDrop = document.getElementById('ruleMetric').value === 'CONSUMPTION_DROP';
+        const hint = document.getElementById('ruleMetricHintWrap');
+        if (hint) hint.style.display = isDrop ? '' : 'none';
+        if (isDrop) {
+          const cond = document.getElementById('ruleCond');
+          if (cond && (cond.value === 'LT' || cond.value === 'LTE' || cond.value === 'EQ')) cond.value = 'GTE';
+          const th = document.getElementById('ruleThreshold');
+          if (th && (!th.value || parseFloat(th.value) === 0)) th.value = 50;
+        }
+      }
 
       async function loadAlerts() {
         try {
@@ -209,10 +231,13 @@
           const silenceBtn = silenced
             ? '<button class="btn-success-action" onclick="cancelSilence(' + ru.id + ')" title="取消静默"><i class="bi bi-bell"></i></button>'
             : '<button class="btn-warning-action" onclick="openSilenceModal(' + ru.id + ')" title="静默（维护窗口）"><i class="bi bi-bell-slash"></i></button>';
+          const suppressIcon = ru.suppressRelated
+            ? ' <i class="bi bi-shield-slash text-warning" title="触发时抑制同集群其它告警通知"></i>'
+            : '';
           return '<tr>' +
-            '<td><strong>' + escapeHtml(ru.ruleName) + '</strong></td>' +
+            '<td><strong>' + escapeHtml(ru.ruleName) + '</strong>' + suppressIcon + '</td>' +
             '<td>' + (ru.clusterScope === 'ALL' ? '全部集群' : escapeHtml(ru.clusterScope)) + '</td>' +
-            '<td><code>' + escapeHtml(ru.metricType) + '</code></td>' +
+            '<td title="' + escapeHtml(ru.metricType) + '">' + escapeHtml(metricLabel(ru.metricType)) + '</td>' +
             '<td>' + condText(ru.conditionOp) + '</td>' +
             '<td>' + ru.threshold + '</td>' +
             '<td><span class="badge ' + severityBadge(ru.severity) + '">' + ru.severity + '</span></td>' +
@@ -314,12 +339,20 @@
         body.innerHTML = events.map(function (ev) {
           const unread = !ev.readFlag;
           const rowStyle = unread ? ' style="background:rgba(239,68,68,0.05);"' : '';
+          const target = ev.topicName
+            ? '<div class="text-muted" style="font-size:11px;">' + escapeHtml(ev.topicName)
+              + (ev.groupId ? ' / ' + escapeHtml(ev.groupId) : '') + '</div>'
+            : '';
+          const aggInfo = (ev.occurrenceCount && ev.occurrenceCount > 1)
+            ? '<div class="text-muted" style="font-size:11px;">已聚合 ' + ev.occurrenceCount + ' 次</div>'
+            : '';
           return '<tr' + rowStyle + '>' +
             '<td><span class="badge ' + severityBadge(ev.severity) + '">' + ev.severity + '</span>' +
-              (unread ? ' <span class="badge badge-danger">未读</span>' : '') + '</td>' +
+              (unread ? ' <span class="badge badge-danger">未读</span>' : '') +
+              (ev.suppressed ? ' <span class="badge badge-secondary" title="存在更高优先级的根源告警，本事件未外发通知">已抑制</span>' : '') + '</td>' +
             '<td>' + escapeHtml(ev.ruleName || '-') + '</td>' +
-            '<td>' + escapeHtml(ev.clusterName || '-') + '</td>' +
-            '<td>' + (ev.metricValue != null ? ev.metricValue : '-') + ' / ' + (ev.threshold != null ? ev.threshold : '-') + '</td>' +
+            '<td>' + escapeHtml(ev.clusterName || '-') + target + '</td>' +
+            '<td>' + (ev.metricValue != null ? ev.metricValue : '-') + ' / ' + (ev.threshold != null ? ev.threshold : '-') + aggInfo + '</td>' +
             '<td style="max-width:280px;"><span class="message-value" style="max-width:280px;">' + escapeHtml(ev.message || '') + '</span></td>' +
             '<td>' + fmtTime(ev.firstFiredAt) + '</td>' +
             '<td>' + fmtTime(ev.lastFiredAt) + '</td>' +
@@ -357,6 +390,7 @@
           document.getElementById('ruleChannels').value = ru.channelIds || 'ALL';
           document.getElementById('ruleDesc').value = ru.description || '';
           document.getElementById('ruleEnabled').checked = ru.enabled !== false;
+          document.getElementById('ruleSuppressRelated').checked = !!ru.suppressRelated;
         } else {
           document.getElementById('ruleModalTitle').innerHTML = '<i class="bi bi-plus-lg me-2"></i>新增规则';
           document.getElementById('ruleId').value = '';
@@ -370,7 +404,9 @@
           document.getElementById('ruleChannels').value = 'ALL';
           document.getElementById('ruleDesc').value = '';
           document.getElementById('ruleEnabled').checked = true;
+          document.getElementById('ruleSuppressRelated').checked = false;
         }
+        onRuleMetricChange();
         new bootstrap.Modal(document.getElementById('ruleModal')).show();
       }
 
@@ -404,7 +440,8 @@
           forMinutes: parseInt(document.getElementById('ruleFor').value) || 0,
           channelIds: document.getElementById('ruleChannels').value,
           description: document.getElementById('ruleDesc').value,
-          enabled: document.getElementById('ruleEnabled').checked
+          enabled: document.getElementById('ruleEnabled').checked,
+          suppressRelated: document.getElementById('ruleSuppressRelated').checked
         };
         if (!payload.ruleName) { showToast('请输入规则名称', 'error'); return; }
         try {

@@ -76,6 +76,14 @@ public class AlertRule {
     @Column(name = "silence_reason", length = 200)
     private String silenceReason;
 
+    /**
+     * 抑制关联告警：本规则命中（FIRING）期间，同一集群内其它规则产生的事件只记录、不发送外部通知。
+     * 用于「根源告警」抑制由它引发的派生告警，避免告警风暴。
+     */
+    @Column(name = "suppress_related")
+    @Builder.Default
+    private Boolean suppressRelated = false;
+
     /** 备注 */
     @Column(name = "description", length = 500)
     private String description;

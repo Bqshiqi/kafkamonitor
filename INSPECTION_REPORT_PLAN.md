@@ -117,8 +117,10 @@
 | CLUSTER_UNDER_REPLICATED | 副本不足分区数 | `/api/kafka/{c}/health/partitions` | =0 PASS；1~10 WARN；>10 FAIL | 警告 |
 | CLUSTER_OFFLINE_PARTITION | 离线分区数 | 同上 | =0 PASS；>0 FAIL | 严重 |
 | CLUSTER_ISR_RATIO | ISR 比例 | `/api/kafka/{c}/health/cluster` | ≥99% PASS；≥95% WARN；<95% FAIL | 警告 |
-| CLUSTER_DISK_USAGE | 磁盘使用率 | metrics `disk_usage` | <80% PASS；<90% WARN；≥90% FAIL | 警告 |
+| CLUSTER_DISK_USAGE | 磁盘使用率 | AdminClient `describeLogDirs`（Kafka 数据目录，取 Broker 最大值）→ metrics `disk_usage` | <80% PASS；<90% WARN；≥90% FAIL | 警告 |
 | CLUSTER_ACTIVE_ALERTS | 活跃告警事件数（可用性参考项） | `/api/alerts/events?cluster={c}&status=FIRING` | =0 PASS；1~3 WARN；>3 FAIL | 警告 |
+| CLUSTER_CONN_COUNT | 集群连接数 | metrics `perf_conn_count` | ≤1000 PASS；≤3000 WARN；>3000 FAIL | 警告 |
+| CLUSTER_REASSIGNMENT_ACTIVE | 重分配中的分区数 | AdminClient `listPartitionReassignments` | =0 PASS；≤10 WARN；>10 WARN | 警告 |
 
 ### 5.2 维度二：Topic 与副本（可用性，权重 20%）
 
@@ -129,6 +131,7 @@
 | TOPIC_INTERNAL_HEALTH | 内部 Topic 健康（`__consumer_offsets` 等） | Topic 详情 | 正常 PASS；异常 WARN | 警告 |
 | TOPIC_NO_TRAFFIC | 无流量 Topic 数量 | metrics `topic_msg_rate` | =0 PASS；>0 WARN（清理建议） | 提示 |
 | TOPIC_PARTITION_BALANCE | 分区分布均衡性（Broker 间分区数偏差） | Broker 分区统计 | 偏差 ≤20% PASS；≤50% WARN；>50% FAIL | 提示 |
+| TOPIC_UNCLEAN_LEADER | 开启 unclean 选举的 Topic 数 | Topic 详情 `unclean.leader.election.enable` | =0 PASS；>0 FAIL | 严重 |
 
 ### 5.3 维度三：消费组与积压（可用性，权重 25%）
 
@@ -139,6 +142,7 @@
 | GROUP_REBALANCE_ACTIVE | 非 Stable 状态消费组数 | `consumer-groups/rebalance` | =0 PASS；>0 WARN | 警告 |
 | GROUP_NO_CONSUMER_LAG | 无消费者但有积压的组数 | 消费组列表 | =0 PASS；>0 FAIL | 严重 |
 | GROUP_CONSUME_SLOW | 消费速率 < 生产速率的组数 | metrics 速率 | =0 PASS；>0 WARN | 警告 |
+| GROUP_REBALANCE_RECENT | 近 6 小时出现重平衡的消费组数 | metrics `rebalance_count`（仅统计值>0 的稀疏样本） | =0 PASS；≤3 WARN；>3 WARN | 警告 |
 
 ### 5.4 维度四：性能与稳定性（性能，权重 25%）
 
@@ -149,6 +153,8 @@
 | PERF_NETWORK_IO | 网络 IO 比例 | 同上 | ≤70% PASS；≤90% WARN；>90% FAIL | 提示 |
 | PERF_PRODUCE_RATE | 生产速率突降 | metrics `produce_rate_total` | 环比下降 ≤30% PASS；≤60% WARN；>60% FAIL | 提示 |
 | PERF_CONSUME_RATE | 消费速率突降 | metrics `consume_rate_total` | 同上 | 提示 |
+| PERF_IO_WAIT | IO 等待比例 | metrics `perf_io_wait_ratio` | ≤30% PASS；≤60% WARN；>60% FAIL | 警告 |
+| PERF_CONN_RATE | 连接创建速率 | metrics `perf_conn_rate` | ≤50 次/分 PASS；≤200 WARN；>200 FAIL | 警告 |
 
 ---
 
