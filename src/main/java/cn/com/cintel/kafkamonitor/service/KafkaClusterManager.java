@@ -1066,6 +1066,42 @@ public class KafkaClusterManager {
     // ==================== Topic 配置编辑（incrementalAlterConfigs） ====================
 
     /**
+     * 批量读取多个 Topic 的配置（1 次 describeConfigs）。
+     *
+     * <p>供巡检的配置级检查使用：原实现逐个 Topic 调 {@link #getTopicDetail}，
+     * 50 个 Topic 会产生 100+ 次往返；此处合并为一次请求。
+     *
+     * @param topicNames 待读取的 Topic 名称
+     * @return topicName → (配置项 → 值)；读取失败的 Topic 不会出现在结果中
+     */
+    public Map<String, Map<String, String>> getTopicsConfigs(String clusterName, Collection<String> topicNames) {
+        Map<String, Map<String, String>> result = new HashMap<>();
+        if (topicNames == null || topicNames.isEmpty()) {
+            return result;
+        }
+        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        List<ConfigResource> resources = topicNames.stream()
+                .map(name -> new ConfigResource(ConfigResource.Type.TOPIC, name))
+                .collect(Collectors.toList());
+        try {
+            Map<ConfigResource, Config> configs = adminClient
+                    .describeConfigs(resources, new DescribeConfigsOptions().includeSynonyms(false).timeoutMs(15_000))
+                    .all().get(20, TimeUnit.SECONDS);
+            for (Map.Entry<ConfigResource, Config> e : configs.entrySet()) {
+                if (e.getValue() == null) continue;
+                Map<String, String> kv = new HashMap<>();
+                for (ConfigEntry ce : e.getValue().entries()) {
+                    kv.put(ce.name(), ce.value());
+                }
+                result.put(e.getKey().name(), kv);
+            }
+        } catch (Exception e) {
+            log.debug("批量获取 Topic 配置失败: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    /**
      * 读取 Topic 配置明细（含来源 / 是否默认值 / 只读 / 敏感），供配置编辑弹窗使用。
      */
     public Map<String, Object> getTopicConfigEntries(String clusterName, String topicName) throws Exception {
@@ -2248,28 +2284,21 @@ public class KafkaClusterManager {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
         try {
             List<TopicInfo> topics = listTopics(clusterName, false);
+            // 汇总所有 Topic 的分区后一次 listOffsets：
+            // 原实现按 Topic 逐个调用（Topic 上百时单轮采集即超过 1 分钟周期，采集持续滞后）
+            Map<TopicPartition, OffsetSpec> specs = new HashMap<>();
             for (TopicInfo topic : topics) {
-                String topicName = topic.getName();
-                try {
-                    // 收集该 topic 的所有分区
-                    List<TopicPartition> partitions = new ArrayList<>();
-                    if (topic.getPartitions() != null) {
-                        for (var p : topic.getPartitions()) {
-                            partitions.add(new TopicPartition(topicName, p.getPartition()));
-                        }
-                    }
-                    if (partitions.isEmpty()) {
-                        continue;
-                    }
-                    Map<TopicPartition, OffsetSpec> specs = partitions.stream()
-                            .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest()));
-                    Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> offsets =
-                            adminClient.listOffsets(specs).all().get(10, TimeUnit.SECONDS);
-                    long total = offsets.values().stream().mapToLong(ListOffsetsResult.ListOffsetsResultInfo::offset).sum();
-                    result.put(topicName, total);
-                } catch (Exception e) {
-                    log.debug("获取 Topic {} end offset 失败: {}", topicName, e.getMessage());
+                if (topic.getPartitions() == null) continue;
+                for (TopicInfo.PartitionInfo p : topic.getPartitions()) {
+                    specs.put(new TopicPartition(topic.getName(), p.getPartition()), OffsetSpec.latest());
                 }
+            }
+            if (specs.isEmpty()) return result;
+
+            Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> offsets =
+                    adminClient.listOffsets(specs).all().get(30, TimeUnit.SECONDS);
+            for (Map.Entry<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> e : offsets.entrySet()) {
+                result.merge(e.getKey().topic(), e.getValue().offset(), Long::sum);
             }
         } catch (Exception e) {
             log.debug("获取 Topic end offsets 失败: {}", e.getMessage());

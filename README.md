@@ -85,7 +85,7 @@
 ```sql
 CREATE DATABASE IF NOT EXISTS kafka_monitor DEFAULT CHARSET utf8mb4;
 ```
-编辑 `application.properties` 中的数据库连接信息。建表与种子数据（角色 / 权限 / 巡检项默认值等）由 **Flyway 启动时自动迁移**（`db/migration`，当前至 `V26`）；如需手工建库，可执行项目根目录的 `database_init.sql`（内容与迁移脚本等价，二者需保持同步）。
+编辑 `application.properties` 中的数据库连接信息。建表与种子数据（角色 / 权限 / 巡检项默认值等）由 **Flyway 启动时自动迁移**（`db/migration`，当前至 `V27`）；如需手工建库，可执行项目根目录的 `database_init.sql`（内容与迁移脚本等价，二者需保持同步）。
 
 ### 2. 运行
 ```bash

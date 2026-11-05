@@ -87,6 +87,30 @@ public class AlertEngineService {
         this.consumptionStatService = consumptionStatService;
     }
 
+    /**
+     * 已恢复告警事件的保留天数（与「清理已恢复事件」手动接口口径一致）。
+     */
+    private static final int RESOLVED_EVENT_RETENTION_DAYS = 7;
+
+    /**
+     * 每天清理已恢复且超过保留期的告警事件。
+     *
+     * <p>原先只有手动接口可触发（且因缺少 {@code @Modifying} 一直失败），
+     * 事件表长期只增不减，列表查询会越来越慢，故改为每日自动清理。
+     */
+    @Scheduled(cron = "0 40 3 * * ?")
+    public void cleanupResolvedEvents() {
+        try {
+            int deleted = alertEventRepository.deleteResolvedBefore(
+                    LocalDateTime.now().minusDays(RESOLVED_EVENT_RETENTION_DAYS));
+            if (deleted > 0) {
+                log.info("清理已恢复告警事件 {} 条（保留 {} 天）", deleted, RESOLVED_EVENT_RETENTION_DAYS);
+            }
+        } catch (Exception e) {
+            log.warn("清理已恢复告警事件失败: {}", e.getMessage());
+        }
+    }
+
     @Scheduled(fixedDelay = 60000, initialDelay = 25000)
     public void evaluate() {
         List<AlertRule> rules = alertRuleRepository.findByEnabledTrue();

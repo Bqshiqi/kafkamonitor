@@ -122,7 +122,8 @@ CREATE TABLE IF NOT EXISTS metrics_snapshot (
     metric_value DOUBLE NOT NULL COMMENT '指标值',
     recorded_at DATETIME NOT NULL COMMENT '采集时间',
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    INDEX idx_metrics_time (cluster_name, metric_type, recorded_at)
+    INDEX idx_metrics_time (cluster_name, metric_type, recorded_at),
+    INDEX idx_metrics_recorded_at (recorded_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='监控指标快照表';
 
 -- ==================== V8: Kafka Connect 实例表 ====================

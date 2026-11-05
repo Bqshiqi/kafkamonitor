@@ -36,11 +36,23 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
     /** 某规则在指定集群下指定状态的全部事件（用于恢复不再命中的聚合目标） */
     List<AlertEvent> findByRuleIdAndClusterNameAndStatus(Long ruleId, String clusterName, String status);
 
-    /** 清理已恢复且较久远的事件 */
+    /**
+     * 清理已恢复且较久远的事件。
+     *
+     * <p>注意：{@code @Query} 写 DML 必须配 {@code @Modifying}，否则 Spring Data 会按 SELECT
+     * 执行并抛「Expecting a SELECT query」，此前该清理接口一直不可用。
+     *
+     * @return 实际删除行数
+     */
+    @Modifying
+    @Transactional
     @Query("DELETE FROM AlertEvent e WHERE e.status = 'RESOLVED' AND e.resolvedAt < :before")
-    void deleteResolvedBefore(@Param("before") java.time.LocalDateTime before);
+    int deleteResolvedBefore(@Param("before") java.time.LocalDateTime before);
 
     List<AlertEvent> findByStatus(String status, Pageable pageable);
+
+    /** 某集群指定状态下的事件（分页 + 排序下推到数据库，避免全表加载后内存排序） */
+    List<AlertEvent> findByClusterNameAndStatus(String clusterName, String status, Pageable pageable);
 
     // ==================== 已读（系统内通知） ====================
 

@@ -5,7 +5,6 @@ import cn.com.cintel.kafkamonitor.dto.InspectionItemConfigView;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportSummary;
-import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.InspectionItem;
 import cn.com.cintel.kafkamonitor.entity.InspectionReport;
@@ -22,7 +21,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -100,6 +101,7 @@ public class InspectionService {
     private final InspectionReportRepository inspectionReportRepository;
     private final InspectionItemRepository inspectionItemRepository;
     private final InspectionConfigService configService;
+    private final TransactionTemplate transactionTemplate;
 
     public InspectionService(KafkaClusterManager clusterManager,
                              BrokerNodeRepository brokerNodeRepository,
@@ -107,7 +109,8 @@ public class InspectionService {
                              AlertEventRepository alertEventRepository,
                              InspectionReportRepository inspectionReportRepository,
                              InspectionItemRepository inspectionItemRepository,
-                             InspectionConfigService configService) {
+                             InspectionConfigService configService,
+                             PlatformTransactionManager transactionManager) {
         this.clusterManager = clusterManager;
         this.brokerNodeRepository = brokerNodeRepository;
         this.metricsSnapshotRepository = metricsSnapshotRepository;
@@ -115,6 +118,8 @@ public class InspectionService {
         this.inspectionReportRepository = inspectionReportRepository;
         this.inspectionItemRepository = inspectionItemRepository;
         this.configService = configService;
+        // 报告与明细必须同一事务：避免「主表已提交、明细写失败」产生无明细的空报告
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     // ==================================================================
@@ -226,56 +231,64 @@ public class InspectionService {
     // 落库与查询
     // ==================================================================
 
-    /** 将巡检结果落库归档（失败仅记录日志，不影响巡检结果返回） */
+    /**
+     * 将巡检结果落库归档（同一事务写入报告与明细）。
+     *
+     * <p>失败时整批回滚并记录 error 日志，不影响巡检结果返回；不会残留「有报告、无明细」的脏数据。
+     */
     private void persist(InspectionReportResult r, String createdBy) {
         try {
-            InspectionReport entity = InspectionReport.builder()
-                    .reportNo(r.getReportNo())
-                    .clusterName(r.getClusterName())
-                    .score(r.getScore())
-                    .grade(r.getGrade())
-                    .gradeName(r.getGradeName())
-                    .totalItems(r.getTotalItems())
-                    .passedCount(r.getPassedCount())
-                    .warnCount(r.getWarnCount())
-                    .failedCount(r.getFailedCount())
-                    .collectFailedCount(r.getCollectFailedCount())
-                    .triggerType(r.getTriggerType())
-                    .rangeType(r.getRangeType())
-                    .capped(r.isCapped())
-                    .durationMs(r.getDurationMs())
-                    .startTime(r.getStartTime())
-                    .endTime(r.getEndTime())
-                    .createdBy(createdBy)
-                    .createdAt(LocalDateTime.now())
-                    .build();
-            entity = inspectionReportRepository.save(entity);
-            r.setId(entity.getId());
+            transactionTemplate.executeWithoutResult(status -> {
+                InspectionReport entity = InspectionReport.builder()
+                        .reportNo(r.getReportNo())
+                        .clusterName(r.getClusterName())
+                        .score(r.getScore())
+                        .grade(r.getGrade())
+                        .gradeName(r.getGradeName())
+                        .totalItems(r.getTotalItems())
+                        .passedCount(r.getPassedCount())
+                        .warnCount(r.getWarnCount())
+                        .failedCount(r.getFailedCount())
+                        .collectFailedCount(r.getCollectFailedCount())
+                        .triggerType(r.getTriggerType())
+                        .rangeType(r.getRangeType())
+                        .capped(r.isCapped())
+                        .durationMs(r.getDurationMs())
+                        .startTime(r.getStartTime())
+                        .endTime(r.getEndTime())
+                        .createdBy(createdBy)
+                        .createdAt(LocalDateTime.now())
+                        .build();
+                entity = inspectionReportRepository.save(entity);
+                r.setId(entity.getId());
 
-            List<InspectionItem> rows = new ArrayList<>();
-            if (r.getDimensions() != null) {
-                for (InspectionDimensionResult d : r.getDimensions()) {
-                    if (d.getItems() == null) continue;
-                    for (InspectionItemResult i : d.getItems()) {
-                        rows.add(InspectionItem.builder()
-                                .reportId(entity.getId())
-                                .category(i.getCategory())
-                                .categoryName(i.getCategoryName())
-                                .itemCode(i.getItemCode())
-                                .itemName(i.getItemName())
-                                .status(i.getStatus())
-                                .metricValue(i.getMetricValue())
-                                .threshold(i.getThreshold())
-                                .severity(i.getSeverity())
-                                .message(i.getMessage())
-                                .suggestion(i.getSuggestion())
-                                .build());
+                List<InspectionItem> rows = new ArrayList<>();
+                if (r.getDimensions() != null) {
+                    for (InspectionDimensionResult d : r.getDimensions()) {
+                        if (d.getItems() == null) continue;
+                        for (InspectionItemResult i : d.getItems()) {
+                            rows.add(InspectionItem.builder()
+                                    .reportId(entity.getId())
+                                    .category(i.getCategory())
+                                    .categoryName(i.getCategoryName())
+                                    .itemCode(i.getItemCode())
+                                    .itemName(i.getItemName())
+                                    .status(i.getStatus())
+                                    .metricValue(i.getMetricValue())
+                                    .threshold(i.getThreshold())
+                                    .severity(i.getSeverity())
+                                    .message(i.getMessage())
+                                    .suggestion(i.getSuggestion())
+                                    .build());
+                        }
                     }
                 }
-            }
-            inspectionItemRepository.saveAll(rows);
+                inspectionItemRepository.saveAll(rows);
+            });
         } catch (Exception e) {
-            log.warn("巡检报告落库失败: {}", e.getMessage());
+            // 回滚后主键已失效，清掉以免调用方误以为已归档
+            r.setId(null);
+            log.error("巡检报告落库失败（已回滚，报告与明细均未保存）: {}", e.getMessage(), e);
         }
     }
 
@@ -655,29 +668,36 @@ public class InspectionService {
 
         List<String> risky = new ArrayList<>();
         List<String> unclean = new ArrayList<>();
-        int checked = 0;
         int failed = 0;
+
+        // 一次性批量读取全部 Topic 配置（1 次 describeConfigs），替代逐 Topic 两次往返
+        List<String> topicNames = new ArrayList<>();
+        for (Map<String, Object> t : topics) {
+            String name = str(t.get("name"));
+            if (name != null) topicNames.add(name);
+        }
+        Map<String, Map<String, String>> configsByTopic =
+                clusterManager.getTopicsConfigs(ctx.cluster, topicNames);
+
         for (Map<String, Object> t : topics) {
             String topicName = str(t.get("name"));
             if (topicName == null) continue;
-            int rf = intVal(t.get("replicationFactor"), 1);
-            try {
-                TopicInfo detail = clusterManager.getTopicDetail(ctx.cluster, topicName);
-                Map<String, String> configs = detail != null ? detail.getConfigs() : null;
-                String mis = configs != null ? configs.get("min.insync.replicas") : null;
-                String uncleanCfg = configs != null ? configs.get("unclean.leader.election.enable") : null;
-                int minIsr = parseInt(mis, 1);
-                checked++;
-                if (rf < minIsr) {
-                    risky.add(topicName + "(RF=" + rf + "<min.ISR=" + minIsr + ")");
-                }
-                if (uncleanCfg != null && "true".equalsIgnoreCase(uncleanCfg.trim())) {
-                    unclean.add(topicName);
-                }
-            } catch (Exception e) {
+            Map<String, String> configs = configsByTopic.get(topicName);
+            if (configs == null) {
                 failed++;
+                continue;
+            }
+            int rf = intVal(t.get("replicationFactor"), 1);
+            int minIsr = parseInt(configs.get("min.insync.replicas"), 1);
+            if (rf < minIsr) {
+                risky.add(topicName + "(RF=" + rf + "<min.ISR=" + minIsr + ")");
+            }
+            String uncleanCfg = configs.get("unclean.leader.election.enable");
+            if (uncleanCfg != null && "true".equalsIgnoreCase(uncleanCfg.trim())) {
+                unclean.add(topicName);
             }
         }
+        int checked = topicNames.size() - failed;
 
         if (checked == 0) {
             ictx.addDirect(cat, code, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");

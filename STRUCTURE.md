@@ -258,6 +258,7 @@ kafkamonitor/
 | V24 | 告警聚合与抑制 | `alert_rule.suppress_related`；`alert_event.agg_key` / `topic_name` / `group_id` / `occurrence_count` / `suppressed` / `suppressed_count` + 索引 |
 | V25 | 预置告警规则 | 7 条常用规则（离线分区、Broker 离线、副本不足、积压、消费骤降、延迟、长时间重平衡），仅在不存在同名规则时插入 |
 | V26 | 巡检项种子 | 新增 6 个巡检项默认配置：连接数、重分配中的分区、unclean 选举、近 6h 重平衡、IO 等待、连接创建速率 |
+| V27 | 查询索引 | `alert_event(status, last_fired_at)` 支撑事件列表分页排序；`metrics_snapshot(recorded_at)` 支撑保留期清理 |
 
 > Flyway 已生效（`pom.xml` 含 `flyway-core` + `flyway-mysql`，`spring.flyway.enabled=true`），启动时自动执行 `db/migration` 下未应用的脚本；`database_init.sql` 为手动初始化脚本（含同样的建表与权限种子），二者保持同步。
 

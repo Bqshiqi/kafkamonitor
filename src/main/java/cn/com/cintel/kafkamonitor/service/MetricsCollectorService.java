@@ -14,8 +14,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -38,6 +40,12 @@ public class MetricsCollectorService {
      * key: "group:" + clusterName + ":" + name  -> 上次 committed offset 总和
      */
     private final Map<String, OffsetSnapshot> offsetCache = new ConcurrentHashMap<>();
+
+    /** 指标保留期清理间隔（毫秒）：采集任务每 30 秒跑一次，清理按小时执行 */
+    private static final long CLEANUP_INTERVAL_MS = 60 * 60 * 1000L;
+
+    /** 上次清理过期指标的时间戳（毫秒） */
+    private volatile long lastCleanupAt = 0L;
 
     public MetricsCollectorService(KafkaClusterRepository clusterRepository,
                                    KafkaClusterManager clusterManager,
@@ -70,10 +78,21 @@ public class MetricsCollectorService {
                 log.debug("采集集群 {} 指标失败: {}", cluster.getClusterName(), e.getMessage());
             }
         }
-        // 清理超过 24 小时的旧数据
-        try {
-            repository.deleteByRecordedAtBefore(now.minusHours(24));
-        } catch (Exception ignored) {}
+        // 清理超过 24 小时的旧数据：按小时执行一次
+        // 说明：原实现每 30 秒调用一次派生 delete，且无事务、异常被空 catch 吞掉，
+        // 实际清理从未生效，metrics_snapshot 会无限增长，故此处改为批量 DELETE + 显式告警
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
+            lastCleanupAt = nowMs;
+            try {
+                int deleted = repository.deleteByRecordedAtBefore(now.minusHours(24));
+                if (deleted > 0) {
+                    log.info("清理过期指标 {} 条（保留 24 小时）", deleted);
+                }
+            } catch (Exception e) {
+                log.warn("清理过期指标失败: {}", e.getMessage());
+            }
+        }
     }
 
     private void collectClusterMetrics(String clusterName, LocalDateTime now) {
@@ -206,11 +225,14 @@ public class MetricsCollectorService {
     /** 计算每个 Topic 每分钟生产条数，并汇总集群总生产速率 */
     private void collectTopicProduceRate(String clusterName, LocalDateTime now) {
         Map<String, Long> endOffsets = clusterManager.getTopicEndOffsets(clusterName);
+        String keyPrefix = "topic:" + clusterName + ":";
+        Set<String> alive = new HashSet<>();
         double totalRate = 0;
         for (Map.Entry<String, Long> entry : endOffsets.entrySet()) {
             String topic = entry.getKey();
             long currentOffset = entry.getValue();
-            String cacheKey = "topic:" + clusterName + ":" + topic;
+            String cacheKey = keyPrefix + topic;
+            alive.add(cacheKey);
 
             OffsetSnapshot prev = offsetCache.get(cacheKey);
             // 更新缓存
@@ -231,6 +253,11 @@ public class MetricsCollectorService {
             saveMetric(clusterName, "topic_msg_rate", "topic-" + topic, ratePerMin, now);
             totalRate += ratePerMin;
         }
+        // 清理已删除/改名 Topic 的基线，避免 offsetCache 随运行时间无限增长
+        // 采集失败时 endOffsets 为空，此时不做清理，防止把有效基线一次性清空
+        if (!endOffsets.isEmpty()) {
+            offsetCache.keySet().removeIf(k -> k.startsWith(keyPrefix) && !alive.contains(k));
+        }
         // 汇总：集群总生产速率（条/分钟），供性能监控「消息写入速率」使用
         saveMetric(clusterName, "produce_rate_total", "cluster", totalRate, now);
     }
@@ -238,11 +265,14 @@ public class MetricsCollectorService {
     /** 计算每个消费者组每分钟消费条数，并汇总集群总消费速率 */
     private void collectGroupConsumeRate(String clusterName, LocalDateTime now) {
         Map<String, Long> committedOffsets = clusterManager.getGroupCommittedOffsets(clusterName);
+        String keyPrefix = "group:" + clusterName + ":";
+        Set<String> alive = new HashSet<>();
         double totalRate = 0;
         for (Map.Entry<String, Long> entry : committedOffsets.entrySet()) {
             String groupId = entry.getKey();
             long currentOffset = entry.getValue();
-            String cacheKey = "group:" + clusterName + ":" + groupId;
+            String cacheKey = keyPrefix + groupId;
+            alive.add(cacheKey);
 
             OffsetSnapshot prev = offsetCache.get(cacheKey);
             offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
@@ -259,6 +289,10 @@ public class MetricsCollectorService {
             }
             saveMetric(clusterName, "group_msg_rate", "group-" + groupId, ratePerMin, now);
             totalRate += ratePerMin;
+        }
+        // 清理已删除/改名消费组的基线（采集失败时跳过，避免清空有效基线）
+        if (!committedOffsets.isEmpty()) {
+            offsetCache.keySet().removeIf(k -> k.startsWith(keyPrefix) && !alive.contains(k));
         }
         // 汇总：集群总消费速率（条/分钟），供性能监控「消息读取速率」使用
         saveMetric(clusterName, "consume_rate_total", "cluster", totalRate, now);

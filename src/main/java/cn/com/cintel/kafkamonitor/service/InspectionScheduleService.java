@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 定时巡检与报告保留期清理。
@@ -48,6 +49,8 @@ public class InspectionScheduleService {
     private volatile LocalDateTime lastTrigger;
     /** 上次使用的 cron（变更时重置基线） */
     private volatile String lastCron;
+    /** 单飞标记：避免同一时刻重复进入巡检（慢巡检 + 多实例/线程池扩容时的兜底） */
+    private final AtomicBoolean running = new AtomicBoolean(false);
 
     public InspectionScheduleService(InspectionConfigService configService,
                                      InspectionService inspectionService,
@@ -90,8 +93,18 @@ public class InspectionScheduleService {
             CronExpression expr = CronExpression.parse(cron);
             LocalDateTime next = expr.next(lastTrigger);
             if (next != null && !next.isAfter(now)) {
-                lastTrigger = next;
-                runScheduledInspection();
+                // 游标直接推进到当前时刻：丢弃巡检耗时期间错过的窗口。
+                // 原实现只前进一个 cron 点，慢巡检（数分钟）会让每轮 tick 都命中过去的时间点，形成连续补跑。
+                lastTrigger = now;
+                if (!running.compareAndSet(false, true)) {
+                    log.debug("上一轮定时巡检尚未结束，跳过本次触发");
+                    return;
+                }
+                try {
+                    runScheduledInspection();
+                } finally {
+                    running.set(false);
+                }
             }
         } catch (Exception e) {
             log.warn("定时巡检调度异常: {}", e.getMessage());

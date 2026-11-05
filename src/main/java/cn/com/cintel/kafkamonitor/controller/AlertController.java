@@ -10,6 +10,9 @@ import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.NotificationService;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +23,9 @@ import java.util.*;
 @RequestMapping("/api/alerts")
 @CrossOrigin(origins = "*")
 public class AlertController {
+
+    /** 告警事件列表默认返回条数：排序与截断下推到数据库，避免全表加载后内存排序 */
+    private static final int EVENT_LIST_LIMIT = 200;
 
     private final AlertRuleRepository ruleRepository;
     private final AlertNotificationConfigRepository configRepository;
@@ -199,25 +205,17 @@ public class AlertController {
     public ResponseEntity<Map<String, Object>> listEvents(@RequestParam(required = false) String status,
                                                          @RequestParam(required = false) String cluster) {
         try {
+            Pageable pageable = PageRequest.of(0, EVENT_LIST_LIMIT, Sort.by(Sort.Direction.DESC, "lastFiredAt"));
             List<AlertEvent> events;
             if (cluster != null && !cluster.isBlank()) {
                 // 已选定集群：只返回该集群的事件（可选按状态过滤）
-                events = eventRepository.findByClusterNameAndStatusOrderByLastFiredAtDesc(
-                        cluster, (status != null && !status.isBlank()) ? status : "FIRING");
+                events = eventRepository.findByClusterNameAndStatus(cluster,
+                        (status != null && !status.isBlank()) ? status : "FIRING", pageable);
             } else if (status != null && !status.isBlank()) {
-                events = eventRepository.findByStatusOrderByLastFiredAtDesc(status);
+                events = eventRepository.findByStatus(status, pageable);
             } else {
-                events = eventRepository.findAll();
-                events.sort((a, b) -> {
-                    LocalDateTime ta = a.getLastFiredAt() != null ? a.getLastFiredAt() : a.getCreateTime();
-                    LocalDateTime tb = b.getLastFiredAt() != null ? b.getLastFiredAt() : b.getCreateTime();
-                    if (ta == null && tb == null) return 0;
-                    if (ta == null) return 1;
-                    if (tb == null) return -1;
-                    return tb.compareTo(ta);
-                });
+                events = eventRepository.findAll(pageable).getContent();
             }
-            if (events.size() > 200) events = events.subList(0, 200);
             return ok("events", events);
         } catch (Exception e) {
             return bad("查询失败: " + e.getMessage());
