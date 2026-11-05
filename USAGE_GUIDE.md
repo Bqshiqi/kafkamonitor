@@ -217,7 +217,7 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **节点状态分布**：在线/离线饼图
 - **Topic 分区排行**：Top 10 柱状图
 - **消费者组 Lag**：Top 15 柱状图（颜色分级：>10K 红 / >1K 黄 / 其余绿）
-- **实时推送**：打开「实时推送」开关后，通过 WebSocket 每 15 秒自动刷新统计卡片与图表（无需手动刷新）；关闭开关或离开页面时自动断开连接
+- **实时推送**：打开「实时推送」开关后，通过 WebSocket 每 30 秒自动刷新统计卡片与图表（仅在有会话订阅该集群时推送，无需手动刷新）；关闭开关或离开页面时自动断开连接
 - **历史趋势回看**：右上角时间范围切换 `1h / 6h / 24h`，时序折线图（生产速率、消费速率）按所选范围从 MySQL 指标快照读取历史数据
 - **统一时间轴**：「Topic 生产速率」与「消费者组消费速率」两张图共用同一条时间轴（由后端合并两个指标的采样时间点生成，无采样处留空），刻度与范围完全一致，便于纵向对比生产/消费峰值
 
@@ -479,7 +479,7 @@ curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alic
 
 ### v2.8.1 (2026-10-26)
 - ✅ **修复巡检配置弹窗表格列宽过窄**：`严重级别` / `判定方向` 两个下拉框此前被压到约 70px，文字被裁切（只剩残缺字形）；现为两列设置 `min-width`（88px / 112px），阈值输入列 100px → 110px，选项文字完整显示
-- ✅ **文档校正**：全部文档同步 ACL 管理、侧边栏 5 组 19 项、权限点 22 个；修正「Flyway 未生效」「Connect DTO 未接入」等过时说明（Flyway 已随 `flyway-core` + `flyway-mysql` 生效，当前迁移至 `V22`）
+- ✅ **文档校正**：全部文档同步 ACL 管理、侧边栏 5 组 19 项、权限点 22 个；修正「Flyway 未生效」「Connect DTO 未接入」等过时说明（Flyway 已随 `flyway-core` + `flyway-mysql` 生效，当前迁移至 `V27`）
 
 ### v2.8.0 (2026-10-20)
 - ✅ **新增 Kafka ACL 管理**（侧边栏「资源与运维 → ACL 管理」，`/page/acl`）
@@ -496,7 +496,7 @@ curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alic
 - ℹ️ 折叠态（仅图标）高度与展开态不同，不参与滚动位置记忆，避免相互覆盖
 
 ### v2.6.0 (2026-09-22)
-- ✅ **巡检报告（全量落地 P0~P3）**：4 维度 23 项巡检 + 加权评分 + 严重项封顶；报告详情（评分环形图 / 维度得分 / 风险建议 / 明细）；报告落库保留 30 天 + 历史列表 + 按天汇总 + 导出 PDF（OpenPDF 含中文）；阈值与定时 cron 页面可配；权限 `inspection:view` / `inspection:run` / `inspection:export` / `inspection:config`
+- ✅ **巡检报告（全量落地 P0~P3）**：4 维度 29 项巡检 + 加权评分 + 严重项封顶；报告详情（评分环形图 / 维度得分 / 风险建议 / 明细）；报告落库保留 30 天 + 历史列表 + 按天汇总 + 导出 PDF（OpenPDF 含中文）；阈值与定时 cron 页面可配；权限 `inspection:view` / `inspection:run` / `inspection:export` / `inspection:config`
 - ✅ **消费 / 生产量统计（P0）**：独立 5 分钟采集任务累加「集群 × Topic × 消费者组」消费量与「集群 × Topic」生产量（基于位点增量）；统计范围白名单（页面弹窗配置，默认不统计）；消费量 / 生产量双页签（汇总表 + Chart.js 趋势图）；天由小时 SUM、保留 7 天自动清理；权限 `consumption:view` / `consumption:config`
 
 ### v2.5.0 (2026-09-18)
@@ -720,7 +720,7 @@ curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alic
 - ✅ 拓扑连线按 Lag 分级着色，悬浮高亮关联链路，支持关键字搜索与「仅显示有积压」筛选
 
 ### v2.0.0 (2026-08-26)
-- ✅ 监控图表页「实时推送」：基于 WebSocket（STOMP over SockJS）每 15s 自动刷新统计卡片与图表，无需手动刷新；页面卸载自动断开
+- ✅ 监控图表页「实时推送」：基于 WebSocket（STOMP over SockJS）每 30s 自动刷新统计卡片与图表（仅在有会话订阅该集群时推送），无需手动刷新；页面卸载自动断开
 - ✅ 监控图表页「历史趋势回看」：时间范围切换 `1h / 6h / 24h`，时序折线图从 `metrics_snapshot` 表读取历史数据
 - ✅ 数据导出：消费者组列表、Topic 列表、消息内容支持一键导出 CSV / JSON（后端 `ExportController`）
 - ✅ WebSocket 客户端库（sockjs、stomp）改为本地引入（`static/js/`），不再依赖外网 CDN

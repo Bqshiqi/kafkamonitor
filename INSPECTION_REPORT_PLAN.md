@@ -328,7 +328,7 @@ inspection.retention-days=30
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P0（MVP） | 页面骨架 + 手动巡检 + 4 维度巡检项（默认阈值）+ 评分结论 + 页面展示 | ✅ 已完成 |
+| P0（MVP） | 页面骨架 + 手动巡检 + 4 维度巡检项（默认阈值）+ 评分结论 + 页面展示 | ✅ 已完成（当前共 29 项，V26 新增 6 项默认值） |
 | P1 | 报告落库 + 历史列表 + **PDF 导出**（含中文字体） | ✅ 已完成 |
 | P2 | 巡检项配置页面（阈值可配）+ 定时巡检（默认关闭）+ 30 天清理 | ✅ 已完成 |
 | P3 | 趋势图表 + 定时配置页面（cron 页面直接编辑） | ✅ 已完成（趋势图在 P0；定时配置 cron 页面可编辑在 P2） |
@@ -365,7 +365,7 @@ inspection.retention-days=30
 
 需求定稿后已**全量落地（P0 ~ P3 + RBAC）**，关键产物：
 
-- **后端**：`InspectionService`（4 维度 23 项巡检 + 加权评分 + 严重项封顶）/ `InspectionConfigService`（阈值可配、目录兜底）/ `InspectionScheduleService`（定时巡检默认关闭、cron 页面可编辑、30 天清理）/ `InspectionPdfService`（OpenPDF 含中文）/ `InspectionController`（run / reports / daily-summary / config / schedule / export / delete）。
+- **后端**：`InspectionService`（4 维度 29 项巡检 + 加权评分 + 严重项封顶 + 报告与明细同事务落库）/ `InspectionConfigService`（阈值可配、目录兜底）/ `InspectionScheduleService`（定时巡检默认关闭、cron 页面可编辑、30 天清理）/ `InspectionPdfService`（OpenPDF 含中文）/ `InspectionController`（run / reports / daily-summary / config / schedule / export / delete）。
 - **表**：`inspection_report` / `inspection_item`（V16）、`inspection_item_config` / `inspection_setting`（V17）、权限（V18），已同步 `database_init.sql`。
 - **前端**：`/page/inspection-report`（评分环形图、维度得分、风险建议、明细、历史列表按天汇总、配置弹窗）+ 侧边栏入口。
 - **权限**：`inspection:view` / `inspection:run` / `inspection:export` / `inspection:config`，已绑定 ADMIN/OPERATOR/VIEWER。

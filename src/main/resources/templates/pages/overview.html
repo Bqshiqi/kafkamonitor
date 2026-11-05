@@ -66,6 +66,8 @@
             display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
             overflow: hidden; word-break: break-all; max-width: 100%;
         }
+        /* 数据未就绪的占位（—）：弱化显示，但保留卡片位置，避免栅格重排 */
+        .tag-grid .stat-info .stat-value.pending { color: var(--text-muted); font-weight: 500; }
 
         /* 二级页签 */
         .cluster-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
@@ -153,43 +155,42 @@
         return (allClustersCache || []).find(function (c) { return c.clusterName === currentCluster; }) || null;
       }
 
-      /** 渲染集群标签：12 张迷你卡片（身份 4 + 规模 5 + 吞吐 3），与统计卡片同一视觉语言 */
+      /** 渲染集群标签：固定 12 张迷你卡片（身份 4 + 规模 4 + 消费与集成 4）
+       *  卡片数量与顺序固定，数据未就绪时显示「—」，避免首次加载时卡片缺失导致栅格重排 */
       function renderClusterTags(s) {
         const box = document.getElementById('clusterTags');
         if (!box) return;
         const cfg = currentClusterConfig();
         const cards = [];
         const add = function (label, value, icon, color, title) {
-          if (value === undefined || value === null || value === '') return;
+          const has = !(value === undefined || value === null || value === '');
+          const text = has ? String(value) : '—';
           cards.push('<div class="stat-card"' + (title ? ' title="' + escapeHtml(String(title)) + '"' : '') + '>' +
             '<div class="stat-icon ' + (color || 'primary') + '"><i class="bi ' + icon + '"></i></div>' +
             '<div class="stat-info"><h6>' + label + '</h6>' +
-            '<div class="stat-value">' + escapeHtml(String(value)) + '</div></div>' +
+            '<div class="stat-value' + (has ? '' : ' pending') + '">' + escapeHtml(text) + '</div></div>' +
             '</div>');
         };
 
         // ① 集群标识（4）：Broker 地址 / 安全协议 / 集群 ID / 控制器
-        if (cfg) {
-          add('Broker 地址', cfg.bootstrapServers, 'bi-hdd-network', 'primary', cfg.bootstrapServers);
-          const proto = cfg.securityProtocol || 'PLAINTEXT';
-          const protoText = (proto.indexOf('SASL') === 0 && cfg.saslMechanism) ? proto + ' · ' + cfg.saslMechanism : proto;
-          add('安全协议', protoText, 'bi-shield-lock', 'primary', protoText);
-        }
+        const proto = cfg ? (cfg.securityProtocol || 'PLAINTEXT') : null;
+        const protoText = (proto && proto.indexOf('SASL') === 0 && cfg.saslMechanism) ? proto + ' · ' + cfg.saslMechanism : proto;
+        add('Broker 地址', cfg ? cfg.bootstrapServers : null, 'bi-hdd-network', 'primary', cfg ? cfg.bootstrapServers : '');
+        add('安全协议', protoText, 'bi-shield-lock', 'primary', protoText);
         const clusterId = s.clusterId ? String(s.clusterId) : null;
-        add('集群 ID', clusterId, 'bi-upc-scan', 'info', clusterId);
+        add('集群 ID', clusterId, 'bi-upc-scan', 'info', clusterId || '集群元数据尚未获取到');
         add('控制器', (s.controllerId != null && s.controllerId >= 0) ? '#' + s.controllerId : null,
             'bi-cpu', 'info', s.controllerHost);
 
         // ② 分区与副本（4）：分区总数 / 副本总数 / ISR 比例 / Rack 数
         add('分区总数', s.totalPartitions, 'bi-diagram-3', 'primary');
         add('副本总数', s.totalReplicas, 'bi-layers', 'primary');
-        if (s.totalReplicas > 0 && s.inSyncReplicas != null) {
-          const isr = Math.round(s.inSyncReplicas / s.totalReplicas * 1000) / 10;
-          add('ISR 比例', isr + '%',
-              isr < 100 ? 'bi-exclamation-triangle' : 'bi-shield-check',
-              isr < 100 ? 'warning' : 'success',
-              s.inSyncReplicas + ' / ' + s.totalReplicas);
-        }
+        const hasIsr = s.totalReplicas > 0 && s.inSyncReplicas != null;
+        const isrPct = hasIsr ? Math.round(s.inSyncReplicas / s.totalReplicas * 1000) / 10 : null;
+        add('ISR 比例', hasIsr ? isrPct + '%' : null,
+            !hasIsr ? 'bi-shield' : (isrPct < 100 ? 'bi-exclamation-triangle' : 'bi-shield-check'),
+            !hasIsr ? 'info' : (isrPct < 100 ? 'warning' : 'success'),
+            hasIsr ? s.inSyncReplicas + ' / ' + s.totalReplicas : '');
         add('Rack 数', s.rackCount, 'bi-box', 'info');
 
         // ③ 消费与集成（4）：消费者组 / 生产速率 / 消费速率 / Connect 实例

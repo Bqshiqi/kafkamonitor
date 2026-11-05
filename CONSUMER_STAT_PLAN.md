@@ -436,7 +436,7 @@ adminClient.listConsumerGroupOffsets(Map<String, ListConsumerGroupOffsetsSpec>)
 
 ### 13.4 项目约束与验证
 
-- **建库方式**：落地时 5 张表与权限通过 `database_init.sql` 手动建/写并核对；后续 Flyway 已恢复自动迁移（`flyway-core` + `flyway-mysql`，`baseline-on-migrate=true`，当前至 `V22`）。
+- **建库方式**：落地时 5 张表与权限通过 `database_init.sql` 手动建/写并核对；后续 Flyway 已恢复自动迁移（`flyway-core` + `flyway-mysql`，`baseline-on-migrate=true`，当前至 `V27`）。
 - **验证**：`mvnw test` 全绿（3 测试）；采集任务经运行时验证——构造临时消费者组、人为回退基线后两轮采集，消费侧增量 50、生产侧增量 30 均正确累加，临时数据已清理。
 
 ---

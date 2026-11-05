@@ -110,8 +110,8 @@ public class OverviewController {
         s.put("totalReplicas", longMetric(name, "total_replicas"));
         s.put("inSyncReplicas", longMetric(name, "in_sync_replicas"));
         s.put("controllerId", intMetric(name, "controller_id"));
-        // 集群 ID 由健康采集缓存，未就绪时为 null（前端自动隐藏该标签）
-        s.put("clusterId", clusterManager.getCachedClusterId(name));
+        // 集群 ID：缓存优先，未命中时按需查询一次（2 秒超时 + 失败冷却），避免重启后长时间不显示
+        s.put("clusterId", clusterManager.getClusterId(name));
 
         MetricsSnapshot lagSnap = metricsSnapshotRepository
                 .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(name, "consumer_lag_total", "cluster");

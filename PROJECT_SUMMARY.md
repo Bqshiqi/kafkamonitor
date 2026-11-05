@@ -87,7 +87,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 
 ### 监控图表
 - 节点状态分布饼图、Topic 分区排行柱状图、消费者组 Lag 柱状图（颜色分级）
-- **实时推送**：基于 WebSocket（STOMP over SockJS），打开「实时推送」开关后每 15 秒自动刷新统计卡片与图表；页面卸载自动断开
+- **实时推送**：基于 WebSocket（STOMP over SockJS），打开「实时推送」开关后每 30 秒自动刷新统计卡片与图表（仅在有会话订阅该集群时推送）；页面卸载自动断开
 - **历史趋势回看**：时间范围切换 `1h / 6h / 24h`，时序折线图从 `metrics_snapshot` 表读取历史数据
 
 ### 数据导出
@@ -118,7 +118,7 @@ Kafka Monitor 是一个功能完整的 Kafka 集群监控和管理系统，基�
 
 ### 巡检报告
 - 一键巡检 / 定时巡检（默认关闭），生成带评分、结论、建议的「体检报告」
-- 4 维度 23 项巡检（集群 / Broker / Topic / 消费者组），加权评分 + 严重项封顶；单项失败标记「采集失败」不阻断整体
+- 4 维度 29 项巡检（集群 / Broker / Topic / 消费者组），加权评分 + 严重项封顶；单项失败标记「采集失败」不阻断整体
 - 报告详情：评分环形图 + 维度得分卡片 + 风险项与建议列表 + 指标明细表
 - 报告落库保留 30 天，历史列表 + 按天汇总，导出 PDF（OpenPDF 含中文）
 - 巡检项阈值 / 开关页面可配；定时 cron 页面直接编辑（含格式校验）
@@ -184,7 +184,7 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 - `/api/kafka/{name}/producers` — 生产者监控概览（各 Topic 消息总量与生产速率）
 - `/api/kafka/{name}/producers/{t}` — 指定 Topic 的活跃生产者（幂等/事务）
 - `/api/kafka/{name}/export?type=consumer-groups|topics|messages&format=csv|json` — 数据导出
-- `STOMP /ws-monitor` + 订阅 `/topic/monitor/{clusterName}` — 监控数据实时推送（每 15s）
+- `STOMP /ws-monitor` + 订阅 `/topic/monitor/{clusterName}` — 监控数据实时推送（每 30s，按订阅裁剪）
 - `/api/connect/{connectName}/connectors` — Kafka Connect 连接器管理（CRUD + pause/resume/restart）
 - `/api/kafka/{clusterName}/connect-clusters` — Connect 实例管理（一个集群多个实例）
 - `/api/auth/login` / `user` / `logout` — 认证
@@ -209,7 +209,14 @@ fragments/layout.html (公共 CSS + 侧边栏 + Modal + Toast)
 | `consumer_offset_baseline` / `consumer_hourly_stat` | 消费位点基线 / 消费量小时统计（V19） |
 | `topic_offset_baseline` / `produce_hourly_stat` | 生产位点基线 / 生产量小时统计（V19） |
 
-> Flyway 已生效（`flyway-core` + `flyway-mysql` 依赖、`spring.flyway.enabled=true`），启动自动执行 `db/migration` 下未应用的脚本（当前至 `V22`）；`database_init.sql` 为等价的手动初始化脚本，需与迁移脚本同步维护。
+> Flyway 已生效（`flyway-core` + `flyway-mysql` 依赖、`spring.flyway.enabled=true`），启动自动执行 `db/migration` 下未应用的脚本（当前至 `V27`）；`database_init.sql` 为等价的手动初始化脚本，需与迁移脚本同步维护。
+
+## 近期变更
+
+- **巡检项 23 → 29 项**：新增连接数 / 重分配中分区 / unclean 选举 / 近 6h 重平衡 / IO 等待 / 连接创建速率 6 项；`CLUSTER_DISK_USAGE` 改为 `describeLogDirs` 读取真实磁盘使用率（V26 写入默认值）
+- **性能优化**：Topic 位点采集合并为单次 `listOffsets`；巡检配置检查改为批量 `describeConfigs`（百级 Topic 由多次 RPC 降为 1 次）；监控 WebSocket 推送单例 `ObjectMapper` + 按订阅裁剪 + 周期 15s→30s；告警事件列表分页；巡检报告与明细同事务落库；定时巡检游标推进到当前时刻 + 单飞保护；清理 `offsetCache` 失效基线
+- **缺陷修复**：指标快照清理此前因缺 `@Modifying` 静默失败（已改批量删除 + 日志）；告警事件清理接口补 `@Modifying`（修 500）；告警列表改为分页；集群总览「集群 ID」卡重启后最长 5 分钟不显示（前端空值隐藏导致栅格重排），已改为懒加载 + 占位
+- **迁移脚本**：`V26`（巡检项种子）、`V27`（查询索引 `alert_event(status,last_fired_at)` / `metrics_snapshot(recorded_at)`）
 
 ## 核心设计亮点
 

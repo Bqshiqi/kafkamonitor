@@ -99,8 +99,8 @@ kafkamonitor/
 │   │   │   │   ├── KafkaAclService.java              # Kafka ACL（describeAcls/createAcls/deleteAcls）
 │   │   │   │   ├── KafkaMessageService.java          # 消息收发
 │   │   │   │   ├── MetricsCollectorService.java      # 定时指标采集
-│   │   │   │   ├── MonitorWebSocketService.java      # 监控数据实时推送(15s)
-│   │   │   │   ├── InspectionService.java            # 巡检核心（4维度23项+加权评分+严重项封顶）
+│   │   │   │   ├── MonitorWebSocketService.java      # 监控数据实时推送(30s, 按订阅裁剪)
+│   │   │   │   ├── InspectionService.java            # 巡检核心（4维度29项+加权评分+严重项封顶, 同事务落库）
 │   │   │   │   ├── InspectionConfigService.java      # 巡检项阈值/开关配置
 │   │   │   │   ├── InspectionScheduleService.java    # 定时巡检+30天清理
 │   │   │   │   ├── InspectionPdfService.java         # OpenPDF 报告生成（含中文）
@@ -215,7 +215,7 @@ kafkamonitor/
 | `MetricsSnapshotRepository` | 指标时序数据查询、去重、过期清理 |
 | `PermissionService` / `PermissionInterceptor` | RBAC 权限解析（用户→角色→权限）与写接口强制鉴权（未标注的写请求默认拒绝） |
 | `AuditService` / `AuditAspect` | 审计日志写入（含 IP/UA/脱敏）、过期清理与 `@Audit` 切面 |
-| `InspectionService` 等 | 巡检核心（4 维度 23 项 + 加权评分 + 严重项封顶）、配置、定时、PDF 生成 |
+| `InspectionService` 等 | 巡检核心（4 维度 29 项 + 加权评分 + 严重项封顶）、配置、定时、PDF 生成 |
 | `ConsumptionStatService` / `ConsumptionStatCollectorService` | 消费/生产统计配置与查询聚合、5 分钟采集与 7 天清理 |
 
 ### 前端
@@ -261,6 +261,12 @@ kafkamonitor/
 | V27 | 查询索引 | `alert_event(status, last_fired_at)` 支撑事件列表分页排序；`metrics_snapshot(recorded_at)` 支撑保留期清理 |
 
 > Flyway 已生效（`pom.xml` 含 `flyway-core` + `flyway-mysql`，`spring.flyway.enabled=true`），启动时自动执行 `db/migration` 下未应用的脚本；`database_init.sql` 为手动初始化脚本（含同样的建表与权限种子），二者保持同步。
+
+## 近期变更
+
+- **巡检项 23 → 29 项**：新增 `CLUSTER_CONN_COUNT` / `CLUSTER_REASSIGNMENT_ACTIVE` / `TOPIC_UNCLEAN_LEADER` / `GROUP_REBALANCE_RECENT` / `PERF_IO_WAIT` / `PERF_CONN_RATE`；`CLUSTER_DISK_USAGE` 改为 `describeLogDirs` 读取真实磁盘使用率（V26 写入默认值）
+- **性能优化**：`KafkaClusterManager.getTopicsConfigs` 批量 `describeConfigs`（巡检配置检查由 N 次 RPC 降为 1 次）；`MetricsCollectorService` Topic 位点采集合并为单次 `listOffsets`；`MonitorWebSocketService` 单例 `ObjectMapper` + 按订阅裁剪 + 推送周期 15s→30s；`AlertController` 事件列表分页；`InspectionService` 报告与明细同事务落库（`TransactionTemplate`）；`InspectionScheduleService` 定时巡检游标推进到当前时刻 + 单飞保护；`offsetCache` 清理失效基线（V27 写入查询索引）
+- **缺陷修复**：`MetricsSnapshotRepository` 批量删除补 `@Modifying`（修复静默清理失败）；`AlertEventRepository.deleteResolvedBefore` 补 `@Modifying`（修复 500）；告警列表全量加载改为分页；`OverviewController` / `KafkaClusterManager.getClusterId` 懒加载 + 前端卡片占位（修复总览「集群 ID」卡重启后缺失与栅格重排）
 
 ## 页面架构
 

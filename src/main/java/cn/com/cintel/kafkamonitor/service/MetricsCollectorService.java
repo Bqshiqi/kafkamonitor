@@ -302,7 +302,7 @@ public class MetricsCollectorService {
      * 每 5 分钟采集一次分区级健康指标（副本不足 / 离线分区 / ISR / 控制器），供告警与健康页使用。
      * 该指标涉及 describeTopics，开销较大，故低频采集。
      */
-    @Scheduled(fixedDelay = 300000, initialDelay = 60000)
+    @Scheduled(fixedDelay = 300000, initialDelay = 10000)
     public void collectClusterHealthMetrics() {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
         LocalDateTime now = LocalDateTime.now();

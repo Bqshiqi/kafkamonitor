@@ -49,6 +49,15 @@ public class KafkaClusterManager {
 
     /** 集群 ID 缓存（集群 ID 创建后不变，供总览页展示，避免实时查询） */
     private final Map<String, String> clusterIdCache = new ConcurrentHashMap<>();
+
+    /** 集群 ID 实时查询的超时（毫秒）：仅在缓存未命中时使用，不能拖慢总览页 */
+    private static final long CLUSTER_ID_QUERY_TIMEOUT_MS = 2000L;
+
+    /** 集群 ID 查询失败后的冷却窗口（毫秒）：页面每 30 秒刷新一次，避免反复阻塞请求线程 */
+    private static final long CLUSTER_ID_COOLDOWN_MS = 60_000L;
+
+    /** 集群 ID 查询失败的冷却截止时间（key: 集群名） */
+    private final Map<String, Long> clusterIdMissUntil = new ConcurrentHashMap<>();
     /** 时序数据缓存有效期（毫秒）：指标每分钟才采集一次，短缓存可显著加快重复加载与刷新 */
     private static final long TIME_SERIES_CACHE_MS = 30_000L;
 
@@ -279,6 +288,38 @@ public class KafkaClusterManager {
      */
     public String getCachedClusterId(String clusterName) {
         return clusterIdCache.get(clusterName);
+    }
+
+    /**
+     * 获取集群 ID（缓存优先，未命中时按需实时查询一次）。
+     *
+     * <p>缓存原先只由 5 分钟一次的健康采集填充，导致应用重启后总览页的「集群 ID」
+     * 最长 5 分钟显示不出来（前端会隐藏该卡片，栅格随之重排）。这里补上懒加载：
+     * 未命中时用 2 秒超时查一次并写入缓存；失败进入 60 秒冷却，避免刷新时反复阻塞。
+     *
+     * @return 集群 ID；查询失败或超时返回 null
+     */
+    public String getClusterId(String clusterName) {
+        String cached = clusterIdCache.get(clusterName);
+        if (cached != null) return cached;
+
+        long nowMs = System.currentTimeMillis();
+        Long missUntil = clusterIdMissUntil.get(clusterName);
+        if (missUntil != null && missUntil > nowMs) return null;
+
+        try {
+            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            String cid = adminClient.describeCluster().clusterId().get(CLUSTER_ID_QUERY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (cid != null && !cid.isBlank()) {
+                clusterIdCache.put(clusterName, cid);
+                clusterIdMissUntil.remove(clusterName);
+                return cid;
+            }
+        } catch (Exception e) {
+            log.debug("获取集群 {} ID 失败: {}", clusterName, e.getMessage());
+        }
+        clusterIdMissUntil.put(clusterName, nowMs + CLUSTER_ID_COOLDOWN_MS);
+        return null;
     }
 
     // ==================== 监控图表数据 ====================
