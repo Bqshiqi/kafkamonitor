@@ -194,8 +194,10 @@ kafkamonitor/
 ├── CONFIGURATION.md / CLUSTER_CONFIG_GUIDE.md / USAGE_GUIDE.md
 ├── CONSUMER_STAT_PLAN.md / INSPECTION_REPORT_PLAN.md # 模块设计方案（历史文档，含落地结论）
 ├── database_init.sql                                # 手动建表脚本（含权限种子，与 Flyway 迁移同步）
-├── Dockerfile / docker-compose.yml                  # 应用容器化 + Kafka/Zookeeper 编排
-├── compose.yaml                                     # Spring Initializr 默认模板（Redis，未使用）
+├── Dockerfile                                       # 多阶段构建（外部配置 /app/config，非 root 运行）
+├── .dockerignore                                    # 构建上下文裁剪
+├── docker-compose.yml                               # 应用容器化 + Kafka/Zookeeper 编排（挂载外部配置）
+├── docker/config/application.properties.example     # 外部数据库配置示例（复制为 application.properties 后挂载）
 ├── start.bat / start.sh                             # 一键启动脚本
 └── LICENSE                                          # MIT
 ```

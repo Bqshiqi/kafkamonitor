@@ -1,0 +1,47 @@
+# ============================================================
+# Kafka Monitor 外部配置示例
+#
+# 使用方式：
+#   cp docker/config/application.properties.example docker/config/application.properties
+#   然后按实际环境修改下面的数据库连接，再启动容器
+#
+# 容器启动时通过 SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/app/config/
+# 自动加载 /app/config/application.properties，其优先级高于镜像内打包的配置，
+# 因此修改本文件后只需重启容器，无需重新构建镜像。
+#
+# 也可改用环境变量（优先级最高）：
+#   SPRING_DATASOURCE_URL / SPRING_DATASOURCE_USERNAME / SPRING_DATASOURCE_PASSWORD
+# ============================================================
+
+# ==================== 数据库（必填） ====================
+spring.datasource.url=jdbc:mysql://192.168.2.134:3306/kafka_monitor?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+spring.datasource.username=root
+spring.datasource.password=Cinmysql1234
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+
+# ==================== JPA / Flyway ====================
+# 表结构由 Flyway 迁移维护，务必保持 none
+spring.jpa.hibernate.ddl-auto=none
+spring.flyway.enabled=true
+spring.flyway.baseline-on-migrate=true
+spring.flyway.locations=classpath:db/migration
+
+# ==================== 服务 ====================
+server.port=8080
+server.servlet.session.timeout=30m
+
+# ==================== 集群兜底配置（可选） ====================
+# 数据库 kafka_cluster 表存在集群时以数据库为准；此处仅作为空库首次启动的兜底
+# kafka.clusters[0].name=default
+# kafka.clusters[0].bootstrap-servers=192.168.2.134:9092
+# kafka.clusters[0].security.protocol=PLAINTEXT
+
+# ==================== 业务参数（可选覆盖） ====================
+# 巡检报告保留天数
+# inspection.retention-days=30
+# 消费/生产统计保留天数
+# consumption.retention-days=7
+# 审计日志保留天数
+# security.audit.retention-days=180
+# 巡检报告 PDF 字体（容器内已内置 Noto Sans CJK，通常留空即可）
+# inspection.pdf.font-path=

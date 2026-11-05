@@ -162,6 +162,25 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 
 访问 http://localhost:8080，首次使用需在「集群配置」页面（集群门户「集群管理」或侧边栏「系统管理 → 集群配置」）添加集群。
 
+## Docker 部署与外部配置
+
+镜像不内置数据库连接，运行时从容器内 `/app/config/` 加载配置：
+
+| 方式 | 做法 | 优先级 |
+|------|------|--------|
+| 配置文件（推荐） | 宿主机 `docker/config/application.properties` 挂载到 `/app/config:ro`，镜像设置 `SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/app/config/` | 中 |
+| 环境变量 | `-e SPRING_DATASOURCE_URL=... -e SPRING_DATASOURCE_USERNAME=... -e SPRING_DATASOURCE_PASSWORD=...` | 高 |
+| 镜像内默认 | 打包在 jar 内的 `application.properties`（含开发默认值） | 低 |
+
+```bash
+cp docker/config/application.properties.example docker/config/application.properties
+docker build -t kafka-monitor:latest .
+docker run -d --name kafka-monitor -p 8080:8080 \
+  -v "$(pwd)/docker/config:/app/config:ro" kafka-monitor:latest
+```
+
+> 配置文件仅需覆盖需要变更的项（如 `spring.datasource.*`），其余沿用镜像内默认值；修改后重启容器生效，无需重新构建。
+
 ## 故障排查
 
 | 问题 | 检查项 |

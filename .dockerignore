@@ -1,0 +1,13 @@
+target/
+.git/
+.gitignore
+.gitattributes
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+*.log
+logs/
+# 含数据库密码的本地配置，绝不进入构建上下文
+docker/config/application.properties

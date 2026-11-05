@@ -101,6 +101,30 @@ java -jar target/kafkamonitor-0.0.1-SNAPSHOT.jar
 ```
 访问 http://localhost:8080 → 登录后进入「集群选择」门户，先选择（或新建）一个集群再「进入监控」。
 
+### 3. Docker 部署（外部配置数据库）
+
+镜像内不包含数据库连接信息，启动时加载宿主机挂载的配置文件：
+
+```bash
+# 1) 准备外部配置（宿主机，不进入镜像）
+cp docker/config/application.properties.example docker/config/application.properties
+# 编辑该文件，填写 spring.datasource.url / username / password
+
+# 2) 构建镜像
+docker build -t kafka-monitor:latest .
+
+# 3) 启动（挂载外部配置目录）
+docker run -d --name kafka-monitor -p 8080:8080 \
+  -v "$(pwd)/docker/config:/app/config:ro" \
+  -e TZ=Asia/Shanghai \
+  kafka-monitor:latest
+```
+
+- 容器内通过 `SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/app/config/` 自动加载 `/app/config/application.properties`，**修改数据库连接后只需重启容器，无需重建镜像**
+- 也可用环境变量覆盖（优先级最高）：`SPRING_DATASOURCE_URL` / `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD`
+- 或直接 `docker compose up -d --build`（`docker-compose.yml` 已配置配置目录挂载 + 健康检查）
+- 镜像基于 `eclipse-temurin:17-jre-jammy`，内置 `fonts-noto-cjk`（巡检 PDF 中文无需装字体），以非 root（UID 10001）运行；`docker/config/application.properties` 已加入 `.gitignore`
+
 ## 页面路由
 
 | 路由 | 页面 |
