@@ -117,35 +117,45 @@ public class ConsumptionStatService {
                 .build();
     }
 
-    /** 覆盖式更新统计范围配置：全量替换该集群的配置行 */
+    /** 覆盖式更新统计范围配置：以 upsert 方式使该集群配置最终等于目标集合 */
     @Transactional
     public ConsumptionStatConfigView updateConfig(String cluster, ConsumptionStatConfigView body, String updatedBy) {
-        statTopicRepository.deleteByClusterName(cluster);
         LocalDateTime now = LocalDateTime.now();
         boolean all = body != null && ConsumptionStatConfigView.MODE_ALL.equalsIgnoreCase(body.getMode());
+
+        // 目标 topic：ALL 模式只有通配行；否则沿用原有过滤、去重保序逻辑
+        Set<String> target = new LinkedHashSet<>();
         if (all) {
-            statTopicRepository.save(ConsumerStatTopic.builder()
-                    .clusterName(cluster)
-                    .topicName(ConsumerStatTopic.WILDCARD)
-                    .enabled(true)
-                    .updatedBy(updatedBy)
-                    .updatedAt(now)
-                    .build());
+            target.add(ConsumerStatTopic.WILDCARD);
         } else if (body != null && body.getTopics() != null) {
-            Set<String> names = body.getTopics().stream()
+            body.getTopics().stream()
                     .filter(t -> t != null && !t.isBlank())
                     .map(String::trim)
                     .filter(t -> !ConsumerStatTopic.WILDCARD.equals(t))
-                    .collect(Collectors.toCollection(LinkedHashSet::new));
-            for (String t : names) {
-                statTopicRepository.save(ConsumerStatTopic.builder()
+                    .forEach(target::add);
+        }
+
+        // 现有配置行按 topicName 建索引；同键走更新而非新建，避免唯一键冲突
+        Map<String, ConsumerStatTopic> existing = statTopicRepository.findByClusterName(cluster).stream()
+                .collect(Collectors.toMap(ConsumerStatTopic::getTopicName, Function.identity(), (a, b) -> a));
+
+        for (String topicName : target) {
+            ConsumerStatTopic entity = existing.remove(topicName);
+            if (entity == null) {
+                entity = ConsumerStatTopic.builder()
                         .clusterName(cluster)
-                        .topicName(t)
-                        .enabled(true)
-                        .updatedBy(updatedBy)
-                        .updatedAt(now)
-                        .build());
+                        .topicName(topicName)
+                        .build();
             }
+            entity.setEnabled(true);
+            entity.setUpdatedBy(updatedBy);
+            entity.setUpdatedAt(now);
+            statTopicRepository.save(entity);
+        }
+
+        // 剩余即为「现有但不在目标集合」的旧行，删除以保持全量覆盖语义
+        for (ConsumerStatTopic stale : existing.values()) {
+            statTopicRepository.delete(stale);
         }
         return getConfig(cluster);
     }
