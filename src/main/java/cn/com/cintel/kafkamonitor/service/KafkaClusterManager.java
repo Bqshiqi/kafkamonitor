@@ -58,6 +58,9 @@ public class KafkaClusterManager {
 
     /** 集群 ID 查询失败的冷却截止时间（key: 集群名） */
     private final Map<String, Long> clusterIdMissUntil = new ConcurrentHashMap<>();
+
+    /** 当前判定为不可达的集群：连接状态切换时只打印一次日志，避免每轮采集刷屏 */
+    private final Set<String> unreachableClusters = ConcurrentHashMap.newKeySet();
     /** 时序数据缓存有效期（毫秒）：指标每分钟才采集一次，短缓存可显著加快重复加载与刷新 */
     private static final long TIME_SERIES_CACHE_MS = 30_000L;
 
@@ -141,7 +144,8 @@ public class KafkaClusterManager {
      *   <li>只发起 1 次带显式超时的 {@code describeCluster}，不再逐 Broker 探测、也不再遍历 Topic
      *       副本，避免离线节点导致请求阻塞数十秒；</li>
      *   <li>在线状态直接以集群元数据中的节点集合为准（在册=在线，不在册=离线）；</li>
-     *   <li>探测失败时沿用数据库中的上次状态，绝不把在线节点误判为离线；</li>
+     *   <li>探测失败（连接失败 / 超时 / 元数据为空）时，把该集群全部已知节点置为离线，
+     *       且仅在状态切换时打印一次告警；</li>
      *   <li>状态计算完成后立即落库，避免后续步骤异常导致状态未更新。</li>
      * </ul>
      */
@@ -163,8 +167,16 @@ public class KafkaClusterManager {
                 onlineNodeMap.put(node.id(), node);
             }
             probeOk = true;
+            if (unreachableClusters.remove(clusterName)) {
+                log.info("集群 {} 已恢复可达，节点状态将重新置为在线", clusterName);
+            }
         } catch (Exception e) {
-            log.warn("集群 {} 节点探测失败，沿用数据库上次状态: {}", clusterName, e.getMessage());
+            // 仅在「在线 → 不可达」切换时告警一次，后续采集轮次降为 debug，避免刷屏
+            if (unreachableClusters.add(clusterName)) {
+                log.warn("集群 {} 不可达，全部 Broker 已置为离线: {}", clusterName, e.getMessage());
+            } else {
+                log.debug("集群 {} 仍不可达: {}", clusterName, e.getMessage());
+            }
         }
 
         // 2. 从数据库加载已知节点
@@ -191,13 +203,11 @@ public class KafkaClusterManager {
             if (probeOk) {
                 status = (onlineNode != null) ? "online" : "offline";
             } else {
-                // 探测失败：沿用上次状态（离线保持离线，在线不被误伤）
-                status = (dbNode != null && dbNode.getStatus() != null) ? dbNode.getStatus() : "offline";
+                // 集群不可达：全部节点置为离线；恢复后由下一次探测重新置为在线
+                status = "offline";
             }
 
-            boolean isController = probeOk
-                    ? (brokerId == controllerId)
-                    : (dbNode != null && Boolean.TRUE.equals(dbNode.getIsController()));
+            boolean isController = probeOk && brokerId == controllerId;
 
             // host/port/rack：在线优先取实时元数据，离线或探测失败保留数据库值
             String host;

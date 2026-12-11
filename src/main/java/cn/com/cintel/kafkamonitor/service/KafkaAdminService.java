@@ -145,6 +145,11 @@ public class KafkaAdminService {
         props.putIfAbsent(AdminClientConfig.RETRIES_CONFIG, "2");
         // 连接超时 5 秒
         props.putIfAbsent("socket.connection.setup.timeout.ms", "5000");
+        // 重试/重连退避：默认 retry.backoff.ms=100ms、reconnect.backoff.ms=50ms，
+        // 集群不可达时会在极短时间内反复重试并打印 Rebootstrapping 日志，这里放大退避间隔
+        props.putIfAbsent(AdminClientConfig.RETRY_BACKOFF_MS_CONFIG, "1000");
+        props.putIfAbsent("reconnect.backoff.ms", "1000");
+        props.putIfAbsent("reconnect.backoff.max.ms", "10000");
         // 连接最大空闲 5 分钟
         props.putIfAbsent("connections.max.idle.ms", "300000");
     }
