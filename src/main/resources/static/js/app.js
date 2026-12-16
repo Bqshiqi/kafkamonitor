@@ -2630,9 +2630,23 @@ function resetClusterForm() {
 }
 
 // 编辑集群 - 加载数据到模态框
-function editCluster(id) {
-    // 从缓存中查找集群数据
-    const cluster = allClustersCache.find(c => c.id === id);
+async function editCluster(id) {
+    // 先从缓存中查找集群数据（用于获取基础信息/回退）
+    let cluster = allClustersCache.find(c => c.id === id);
+    try {
+        const response = await fetch('/api/clusters');
+        const data = await response.json();
+        if (data && data.success && Array.isArray(data.data)) {
+            allClustersCache = data.data;
+            const latest = data.data.find(c => c.id === id);
+            if (latest) {
+                cluster = latest;
+            }
+        }
+    } catch (error) {
+        console.error('[editCluster] 拉取最新集群数据失败，使用缓存:', error);
+    }
+
     if (!cluster) {
         showToast('未找到集群数据', 'error');
         return;

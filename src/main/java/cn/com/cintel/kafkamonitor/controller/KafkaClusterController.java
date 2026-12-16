@@ -9,10 +9,13 @@ import cn.com.cintel.kafkamonitor.service.KafkaClusterService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/clusters")
@@ -35,11 +38,16 @@ public class KafkaClusterController {
     public ResponseEntity<Map<String, Object>> getAllEnabledClusters() {
         try {
             List<KafkaCluster> clusters = clusterService.getAllEnabledClusters();
-            clusters.forEach(KafkaClusterController::maskSensitive);
+            List<KafkaCluster> masked = clusters == null
+                    ? Collections.emptyList()
+                    : clusters.stream()
+                            .filter(Objects::nonNull)
+                            .map(KafkaClusterController::copyWithoutCredentials)
+                            .collect(Collectors.toList());
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
-            response.put("data", clusters);
-            response.put("count", clusters.size());
+            response.put("data", masked);
+            response.put("count", masked.size());
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             Map<String, Object> response = new HashMap<>();
@@ -237,13 +245,19 @@ public class KafkaClusterController {
         }
     }
 
-    /** 清空 SASL / SSL 凭据，仅保留可用于展示与选择的非敏感字段 */
-    private static void maskSensitive(KafkaCluster cluster) {
-        cluster.setSaslJaasConfig(null);
-        cluster.setSslTruststoreLocation(null);
-        cluster.setSslTruststorePassword(null);
-        cluster.setSslKeystoreLocation(null);
-        cluster.setSslKeystorePassword(null);
-        cluster.setSslKeyPassword(null);
+    /** 构造非托管的脱敏副本，仅保留可用于展示与选择的非敏感字段，不携带 SASL / SSL 凭据 */
+    private static KafkaCluster copyWithoutCredentials(KafkaCluster src) {
+        return KafkaCluster.builder()
+                .id(src.getId())
+                .clusterName(src.getClusterName())
+                .bootstrapServers(src.getBootstrapServers())
+                .securityProtocol(src.getSecurityProtocol())
+                .saslMechanism(src.getSaslMechanism())
+                .enabled(src.getEnabled())
+                .connectUrl(src.getConnectUrl())
+                .remark(src.getRemark())
+                .createTime(src.getCreateTime())
+                .updateTime(src.getUpdateTime())
+                .build();
     }
 }

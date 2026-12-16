@@ -55,7 +55,29 @@ public class KafkaClusterService {
         if (clusterRepository.existsByClusterName(cluster.getClusterName())) {
             throw new RuntimeException("集群名称已存在: " + cluster.getClusterName());
         }
+        cluster.setSaslJaasConfig(normalizeJaasConfig(cluster.getSaslJaasConfig()));
         return clusterRepository.save(cluster);
+    }
+
+    /**
+     * 规范化 JAAS 配置：去除空白、剥离误粘贴的 sasl.jaas.config= 前缀
+     */
+    private static String normalizeJaasConfig(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String value = raw.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        String lower = value.toLowerCase();
+        if (lower.startsWith("sasl.jaas.config")) {
+            int eq = value.indexOf('=');
+            if (eq >= 0) {
+                value = value.substring(eq + 1).trim();
+            }
+        }
+        return value.isEmpty() ? null : value;
     }
     
     /**
@@ -81,10 +103,17 @@ public class KafkaClusterService {
             cluster.setSecurityProtocol((String) updates.get("securityProtocol"));
         }
         if (updates.containsKey("saslMechanism")) {
-            cluster.setSaslMechanism((String) updates.get("saslMechanism"));
+            String mechanism = (String) updates.get("saslMechanism");
+            cluster.setSaslMechanism(mechanism != null ? mechanism.trim() : null);
         }
-        if (updates.containsKey("saslJaasConfig")) {
-            cluster.setSaslJaasConfig((String) updates.get("saslJaasConfig"));
+        if (updates.containsKey("clearSaslJaasConfig") && Boolean.TRUE.equals(updates.get("clearSaslJaasConfig"))) {
+            cluster.setSaslJaasConfig(null);
+        } else if (updates.containsKey("saslJaasConfig")) {
+            Object rawJaas = updates.get("saslJaasConfig");
+            String normalized = normalizeJaasConfig(rawJaas != null ? rawJaas.toString() : null);
+            if (normalized != null) {
+                cluster.setSaslJaasConfig(normalized);
+            }
         }
         if (updates.containsKey("sslTruststoreLocation")) {
             cluster.setSslTruststoreLocation((String) updates.get("sslTruststoreLocation"));
