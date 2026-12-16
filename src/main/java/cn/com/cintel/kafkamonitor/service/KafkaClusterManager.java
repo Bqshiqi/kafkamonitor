@@ -8,6 +8,7 @@ import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.TopicRecord;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
+import cn.com.cintel.kafkamonitor.repository.ConsumerStatTopicRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
 import org.apache.kafka.clients.admin.*;
@@ -15,6 +16,7 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.ElectionType;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.Node;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.config.ConfigResource;
@@ -121,17 +123,20 @@ public class KafkaClusterManager {
     private final KafkaAdminService adminService;
     private final BrokerNodeRepository brokerNodeRepository;
     private final TopicRecordRepository topicRecordRepository;
+    private final ConsumerStatTopicRepository statTopicRepository;
     private final MetricsSnapshotRepository metricsSnapshotRepository;
     private final KafkaMessageService messageService;
 
     public KafkaClusterManager(KafkaAdminService adminService,
                                BrokerNodeRepository brokerNodeRepository,
                                TopicRecordRepository topicRecordRepository,
+                               ConsumerStatTopicRepository statTopicRepository,
                                MetricsSnapshotRepository metricsSnapshotRepository,
                                KafkaMessageService messageService) {
         this.adminService = adminService;
         this.brokerNodeRepository = brokerNodeRepository;
         this.topicRecordRepository = topicRecordRepository;
+        this.statTopicRepository = statTopicRepository;
         this.metricsSnapshotRepository = metricsSnapshotRepository;
         this.messageService = messageService;
     }
@@ -825,6 +830,7 @@ public class KafkaClusterManager {
             Set<String> topicNames = result.names().get(10, TimeUnit.SECONDS);
 
             if (topicNames.isEmpty()) {
+                persistTopicRecords(clusterName, Collections.emptyList(), topicNames, includeInternal);
                 return Collections.emptyList();
             }
 
@@ -872,7 +878,7 @@ public class KafkaClusterManager {
             }
 
             // 持久化到 MySQL
-            persistTopicRecords(clusterName, allTopics);
+            persistTopicRecords(clusterName, allTopics, topicNames, includeInternal);
 
             return allTopics;
         } catch (TimeoutException e) {
@@ -907,9 +913,10 @@ public class KafkaClusterManager {
     }
 
     /**
-     * 持久化 Topic 列表到 MySQL（upsert）
+     * 持久化 Topic 列表到 MySQL（upsert，并按实时在线名称集合清理已删除的残留记录）
      */
-    private void persistTopicRecords(String clusterName, List<TopicInfo> topics) {
+    private void persistTopicRecords(String clusterName, List<TopicInfo> topics,
+                                     Set<String> liveNames, boolean includeInternal) {
         try {
             for (TopicInfo topic : topics) {
                 TopicRecord record = topicRecordRepository
@@ -926,6 +933,18 @@ public class KafkaClusterManager {
                 record.setIsInternal(topic.isInternal());
                 record.setLastRefreshTime(java.time.LocalDateTime.now());
                 topicRecordRepository.save(record);
+            }
+
+            // 以 Kafka 返回的权威名称集合为准，清理已不存在的 Topic 残留记录
+            List<TopicRecord> existing = topicRecordRepository.findByClusterName(clusterName);
+            List<TopicRecord> stale = existing.stream()
+                    .filter(r -> !liveNames.contains(r.getTopicName()))
+                    .filter(r -> includeInternal || !Boolean.TRUE.equals(r.getIsInternal()))
+                    .collect(Collectors.toList());
+            if (!stale.isEmpty()) {
+                topicRecordRepository.deleteAll(stale);
+                log.info("集群 {} 清理已删除 Topic 残留记录 {} 条: {}", clusterName, stale.size(),
+                        stale.stream().map(TopicRecord::getTopicName).collect(Collectors.toList()));
             }
         } catch (Exception e) {
             log.warn("持久化 Topic 信息时出错: {}", e.getMessage());
@@ -1013,8 +1032,44 @@ public class KafkaClusterManager {
             log.warn("获取 Topic {} 详情超时: {}", topicName, e.getMessage());
             return TopicInfo.builder().name(topicName).build();
         } catch (Exception e) {
-            log.warn("获取 Topic {} 详情失败: {}", topicName, e.getMessage());
+            if (isUnknownTopic(e)) {
+                cleanupDeletedTopic(clusterName, topicName);
+                log.warn("Topic {} 已不存在，已清理数据库中的残留记录", topicName);
+            } else {
+                log.warn("获取 Topic {} 详情失败: {}", topicName, e.getMessage());
+            }
             return TopicInfo.builder().name(topicName).build();
+        }
+    }
+
+    /**
+     * 沿 cause 链判断异常是否为 Topic/分区不存在
+     */
+    private boolean isUnknownTopic(Throwable e) {
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof UnknownTopicOrPartitionException) {
+                return true;
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /**
+     * 清理数据库中已删除 Topic 的残留记录（topic_record 与消费量统计配置）
+     */
+    private void cleanupDeletedTopic(String clusterName, String topicName) {
+        try {
+            topicRecordRepository.findByClusterNameAndTopicName(clusterName, topicName)
+                    .ifPresent(topicRecordRepository::delete);
+            statTopicRepository.findByClusterNameAndTopicName(clusterName, topicName)
+                    .ifPresent(statTopicRepository::delete);
+        } catch (Exception e) {
+            log.debug("清理已删除 Topic {} 的数据库残留失败: {}", topicName, e.getMessage());
         }
     }
     
@@ -1069,6 +1124,7 @@ public class KafkaClusterManager {
         AdminClient adminClient = adminService.getAdminClient(clusterName);
         DeleteTopicsResult result = adminClient.deleteTopics(Collections.singletonList(topicName));
         result.all().get();
+        cleanupDeletedTopic(clusterName, topicName);
     }
     
     /**
