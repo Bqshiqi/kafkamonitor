@@ -1,22 +1,25 @@
 package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
+import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 @Service
 public class KafkaClusterService {
     
     private final KafkaClusterRepository clusterRepository;
-    
-    public KafkaClusterService(KafkaClusterRepository clusterRepository) {
+    private final ApplicationEventPublisher eventPublisher;
+
+    public KafkaClusterService(KafkaClusterRepository clusterRepository, ApplicationEventPublisher eventPublisher) {
         this.clusterRepository = clusterRepository;
+        this.eventPublisher = eventPublisher;
     }
     
     /**
@@ -56,7 +59,9 @@ public class KafkaClusterService {
             throw new RuntimeException("集群名称已存在: " + cluster.getClusterName());
         }
         cluster.setSaslJaasConfig(normalizeJaasConfig(cluster.getSaslJaasConfig()));
-        return clusterRepository.save(cluster);
+        KafkaCluster saved = clusterRepository.save(cluster);
+        eventPublisher.publishEvent(new ClusterConfigChangedEvent(saved.getClusterName()));
+        return saved;
     }
 
     /**
@@ -87,7 +92,8 @@ public class KafkaClusterService {
     public KafkaCluster updateCluster(Long id, Map<String, Object> updates) {
         KafkaCluster cluster = clusterRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("集群不存在: " + id));
-        
+        String oldClusterName = cluster.getClusterName();
+
         if (updates.containsKey("clusterName")) {
             String newName = (String) updates.get("clusterName");
             // 检查新名称是否已被其他集群使用
@@ -140,18 +146,21 @@ public class KafkaClusterService {
             cluster.setRemark((String) updates.get("remark"));
         }
         
-        return clusterRepository.save(cluster);
+        KafkaCluster saved = clusterRepository.save(cluster);
+        eventPublisher.publishEvent(new ClusterConfigChangedEvent(saved.getClusterName(), oldClusterName));
+        return saved;
     }
-    
+
     /**
      * 删除集群
      */
     @Transactional
     public void deleteCluster(Long id) {
-        if (!clusterRepository.existsById(id)) {
-            throw new RuntimeException("集群不存在: " + id);
-        }
+        KafkaCluster cluster = clusterRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("集群不存在: " + id));
+        String clusterName = cluster.getClusterName();
         clusterRepository.deleteById(id);
+        eventPublisher.publishEvent(new ClusterConfigChangedEvent(clusterName));
     }
     
     /**
@@ -162,54 +171,8 @@ public class KafkaClusterService {
         KafkaCluster cluster = clusterRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("集群不存在: " + id));
         cluster.setEnabled(enabled);
-        return clusterRepository.save(cluster);
-    }
-    
-    /**
-     * 将数据库实体转换为配置Map（用于Kafka AdminClient配置）
-     */
-    public Map<String, Object> convertToKafkaConfig(KafkaCluster cluster) {
-        Map<String, Object> config = new java.util.HashMap<>();
-        config.put("bootstrap.servers", cluster.getBootstrapServers());
-        config.put("key.deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
-        config.put("value.deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
-        config.put("key.serializer", "org.apache.kafka.common.serialization.StringSerializer");
-        config.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
-        
-        String securityProtocol = cluster.getSecurityProtocol();
-        if (securityProtocol != null && !"PLAINTEXT".equals(securityProtocol)) {
-            config.put("security.protocol", securityProtocol);
-            
-            if ("SASL_PLAINTEXT".equals(securityProtocol) || "SASL_SSL".equals(securityProtocol)) {
-                String saslMechanism = cluster.getSaslMechanism();
-                if (saslMechanism != null) {
-                    config.put("sasl.mechanism", saslMechanism);
-                }
-                String jaasConfig = cluster.getSaslJaasConfig();
-                if (jaasConfig != null) {
-                    config.put("sasl.jaas.config", jaasConfig);
-                }
-            }
-            
-            if ("SSL".equals(securityProtocol) || "SASL_SSL".equals(securityProtocol)) {
-                if (cluster.getSslTruststoreLocation() != null) {
-                    config.put("ssl.truststore.location", cluster.getSslTruststoreLocation());
-                }
-                if (cluster.getSslTruststorePassword() != null) {
-                    config.put("ssl.truststore.password", cluster.getSslTruststorePassword());
-                }
-                if (cluster.getSslKeystoreLocation() != null) {
-                    config.put("ssl.keystore.location", cluster.getSslKeystoreLocation());
-                }
-                if (cluster.getSslKeystorePassword() != null) {
-                    config.put("ssl.keystore.password", cluster.getSslKeystorePassword());
-                }
-                if (cluster.getSslKeyPassword() != null) {
-                    config.put("ssl.key.password", cluster.getSslKeyPassword());
-                }
-            }
-        }
-        
-        return config;
+        KafkaCluster saved = clusterRepository.save(cluster);
+        eventPublisher.publishEvent(new ClusterConfigChangedEvent(saved.getClusterName()));
+        return saved;
     }
 }

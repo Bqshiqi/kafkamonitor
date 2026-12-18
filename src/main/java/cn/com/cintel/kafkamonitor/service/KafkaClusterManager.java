@@ -7,10 +7,12 @@ import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.TopicRecord;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
+import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.ConsumerStatTopicRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
+import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.ElectionType;
@@ -22,6 +24,7 @@ import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.config.ConfigResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -140,7 +143,22 @@ public class KafkaClusterManager {
         this.metricsSnapshotRepository = metricsSnapshotRepository;
         this.messageService = messageService;
     }
-    
+
+    /** 集群连接配置变更后失效集群 ID 相关缓存；改名时旧名与新名一并清理。 */
+    @EventListener
+    public void onClusterConfigChanged(ClusterConfigChangedEvent event) {
+        clearClusterIdCache(event.getClusterName());
+        String oldName = event.getOldClusterName();
+        if (oldName != null && !oldName.equals(event.getClusterName())) {
+            clearClusterIdCache(oldName);
+        }
+    }
+
+    private void clearClusterIdCache(String clusterName) {
+        clusterIdCache.remove(clusterName);
+        clusterIdMissUntil.remove(clusterName);
+    }
+
     /**
      * 获取集群节点列表（含在线状态、控制器标识）。
      *
@@ -161,7 +179,7 @@ public class KafkaClusterManager {
         int controllerId = -1;
         boolean probeOk = false;
         try {
-            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Admin adminClient = adminService.getAdminClient(clusterName);
             DescribeClusterResult result = adminClient.describeCluster(
                     new DescribeClusterOptions().timeoutMs((int) BROKER_PROBE_TIMEOUT_MS));
             Node controllerNode = result.controller().get(BROKER_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -323,7 +341,7 @@ public class KafkaClusterManager {
         if (missUntil != null && missUntil > nowMs) return null;
 
         try {
-            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Admin adminClient = adminService.getAdminClient(clusterName);
             String cid = adminClient.describeCluster().clusterId().get(CLUSTER_ID_QUERY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             if (cid != null && !cid.isBlank()) {
                 clusterIdCache.put(clusterName, cid);
@@ -400,7 +418,7 @@ public class KafkaClusterManager {
     /**
      * 获取集群 Kafka 日志目录所在磁盘的使用率（取所有 Broker、所有日志目录中的最高值）。
      *
-     * <p>通过 {@code AdminClient#describeLogDirs} 读取每个日志目录的 totalBytes / usableBytes，
+     * <p>通过 {@code Admin#describeLogDirs} 读取每个日志目录的 totalBytes / usableBytes，
      * 使用率 = (total − usable) / total × 100。统计范围是 Kafka 数据目录所在分区，不含整机其他磁盘；
      * 无权限、Broker 版本过低或调用异常时返回 null，由调用方按「采集失败」处理。
      *
@@ -422,7 +440,7 @@ public class KafkaClusterManager {
     /** 实际计算磁盘使用率（无缓存） */
     private Double computeDiskUsagePercent(String clusterName) {
         try {
-            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Admin adminClient = adminService.getAdminClient(clusterName);
             Collection<Node> nodes = adminClient.describeCluster().nodes().get(10, TimeUnit.SECONDS);
             if (nodes == null || nodes.isEmpty()) return null;
             List<Integer> brokerIds = nodes.stream().map(Node::id).collect(Collectors.toList());
@@ -451,7 +469,7 @@ public class KafkaClusterManager {
     /** 实际计算集群分区级健康指标（无缓存） */
     private Map<String, Object> computeClusterHealth(String clusterName) {
         Map<String, Object> data = new LinkedHashMap<>();
-        AdminClient adminClient;
+        Admin adminClient;
         try {
             adminClient = adminService.getAdminClient(clusterName);
         } catch (Exception e) {
@@ -540,7 +558,7 @@ public class KafkaClusterManager {
     private List<Map<String, Object>> computePartitionIssues(String clusterName) {
         List<Map<String, Object>> result = new ArrayList<>();
         try {
-            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Admin adminClient = adminService.getAdminClient(clusterName);
             Collection<String> topicNames = adminClient.listTopics().names().get(10, TimeUnit.SECONDS);
             DescribeTopicsResult dtr = adminClient.describeTopics(topicNames);
             for (Map.Entry<String, KafkaFuture<TopicDescription>> entry : dtr.topicNameValues().entrySet()) {
@@ -820,7 +838,7 @@ public class KafkaClusterManager {
      * 获取所有Topic列表（含分区数、副本因子），并持久化到 MySQL
      */
     public List<TopicInfo> listTopics(String clusterName, boolean includeInternal) {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         ListTopicsOptions options = new ListTopicsOptions();
         options.listInternal(includeInternal);
         options.timeoutMs(10000);
@@ -955,7 +973,7 @@ public class KafkaClusterManager {
      * 获取Topic详细信息
      */
     public TopicInfo getTopicDetail(String clusterName, String topicName) {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         int timeoutSec = 10;
         
         try {
@@ -1078,7 +1096,7 @@ public class KafkaClusterManager {
      */
     public void createTopic(String clusterName, String topicName, int partitions, short replicationFactor, 
                            Map<String, String> configs) throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         
         NewTopic newTopic = new NewTopic(topicName, partitions, replicationFactor);
         if (configs != null && !configs.isEmpty()) {
@@ -1094,7 +1112,7 @@ public class KafkaClusterManager {
      */
     public void createTopicsBatch(String clusterName, List<Map<String, Object>> topics) 
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         
         List<NewTopic> newTopics = topics.stream().map(topic -> {
             NewTopic newTopic = new NewTopic(
@@ -1121,7 +1139,7 @@ public class KafkaClusterManager {
      */
     public void deleteTopic(String clusterName, String topicName) 
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         DeleteTopicsResult result = adminClient.deleteTopics(Collections.singletonList(topicName));
         result.all().get();
         cleanupDeletedTopic(clusterName, topicName);
@@ -1132,7 +1150,7 @@ public class KafkaClusterManager {
      */
     public void increasePartitions(String clusterName, String topicName, int newPartitionCount) 
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
 
         // 前置校验：Kafka 仅支持增加分区，减少分区会直接失败，这里给出明确提示
         TopicInfo current = getTopicDetail(clusterName, topicName);
@@ -1155,7 +1173,7 @@ public class KafkaClusterManager {
      */
     public void updateBrokerConfig(String clusterName, int brokerId, Map<String, String> configs) 
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         
         ConfigResource resource = new ConfigResource(ConfigResource.Type.BROKER, String.valueOf(brokerId));
         List<AlterConfigOp> alterConfigOps = configs.entrySet().stream()
@@ -1186,7 +1204,7 @@ public class KafkaClusterManager {
         if (topicNames == null || topicNames.isEmpty()) {
             return result;
         }
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         List<ConfigResource> resources = topicNames.stream()
                 .map(name -> new ConfigResource(ConfigResource.Type.TOPIC, name))
                 .collect(Collectors.toList());
@@ -1212,7 +1230,7 @@ public class KafkaClusterManager {
      * 读取 Topic 配置明细（含来源 / 是否默认值 / 只读 / 敏感），供配置编辑弹窗使用。
      */
     public Map<String, Object> getTopicConfigEntries(String clusterName, String topicName) throws Exception {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topicName);
         Config config = adminClient.describeConfigs(Collections.singletonList(resource),
                         new DescribeConfigsOptions().includeSynonyms(false).timeoutMs(10_000))
@@ -1294,10 +1312,10 @@ public class KafkaClusterManager {
 
     /**
      * Topic 各分区位点快照：起始/最新位点 +（可选）指定消费者组在该分区的已提交位点与积压。
-     * <p>三次 AdminClient 往返（describeTopics + 两次 listOffsets），消费者组位点一次批量取。
+     * <p>三次 Admin 往返（describeTopics + 两次 listOffsets），消费者组位点一次批量取。
      */
     public Map<String, Object> getTopicPartitionOffsets(String clusterName, String topicName, String groupId) throws Exception {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         List<PartitionSnapshot> snapshots = describePartitionSnapshots(adminClient, Collections.singletonList(topicName));
         if (snapshots.isEmpty()) {
             throw new IllegalArgumentException("Topic " + topicName + " 不存在或没有分区");
@@ -1365,9 +1383,9 @@ public class KafkaClusterManager {
 
     /**
      * 批量获取若干 Topic 各分区的副本分布与位点范围。
-     * <p>仅 3 次 AdminClient 往返（describeTopics + 两次 listOffsets），避免逐分区查询的 N+1。
+     * <p>仅 3 次 Admin 往返（describeTopics + 两次 listOffsets），避免逐分区查询的 N+1。
      */
-    private List<PartitionSnapshot> describePartitionSnapshots(AdminClient adminClient, Collection<String> topicNames)
+    private List<PartitionSnapshot> describePartitionSnapshots(Admin adminClient, Collection<String> topicNames)
             throws ExecutionException, InterruptedException {
         List<PartitionSnapshot> snapshots = new ArrayList<>();
         if (topicNames == null || topicNames.isEmpty()) {
@@ -1418,7 +1436,7 @@ public class KafkaClusterManager {
     public Map<String, Object> resetConsumerGroupOffsets(String clusterName, String groupId,
                                                         Map<String, Object> request, boolean preview)
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         String mode = String.valueOf(request.getOrDefault("mode", "LATEST")).toUpperCase(Locale.ROOT);
         Long offsetValue = toLong(request.get("offset"));
         Long timestamp = toLong(request.get("timestamp"));
@@ -1535,7 +1553,7 @@ public class KafkaClusterManager {
      */
     public void deleteConsumerGroup(String clusterName, String groupId)
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         ConsumerGroupDescription desc = adminClient.describeConsumerGroups(Collections.singletonList(groupId))
                 .describedGroups().get(groupId).get();
         int memberCount = desc.members() != null ? desc.members().size() : 0;
@@ -1559,7 +1577,7 @@ public class KafkaClusterManager {
     public Map<String, Object> truncateTopicRecords(String clusterName, String topicName,
                                                    Map<String, Object> request, boolean preview)
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         String mode = String.valueOf(request.getOrDefault("mode", "OFFSET")).toUpperCase(Locale.ROOT);
         Long keepLastN = toLong(request.get("keepLastN"));
         Long timestamp = toLong(request.get("timestamp"));
@@ -1686,7 +1704,7 @@ public class KafkaClusterManager {
      */
     public Map<String, Object> reassignPartitions(String clusterName, Map<String, Object> request, boolean preview)
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         String mode = String.valueOf(request.getOrDefault("mode", "BALANCE")).toUpperCase(Locale.ROOT);
 
         List<Integer> brokerIds = adminClient.describeCluster().nodes().get().stream()
@@ -1799,7 +1817,7 @@ public class KafkaClusterManager {
      */
     public List<Map<String, Object>> listPartitionReassignments(String clusterName)
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         Map<TopicPartition, PartitionReassignment> reassignments =
                 adminClient.listPartitionReassignments().reassignments().get();
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -1822,7 +1840,7 @@ public class KafkaClusterManager {
      */
     public Map<String, Object> electLeaders(String clusterName, Map<String, Object> request)
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         String electionType = String.valueOf(request.getOrDefault("electionType", "PREFERRED")).toUpperCase(Locale.ROOT);
         boolean unclean = "UNCLEAN".equals(electionType);
 
@@ -1920,7 +1938,7 @@ public class KafkaClusterManager {
             return new ArrayList<>(snapshot.groups());
         }
 
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
 
         // 使用 listConsumerGroups() API（虽然标记为deprecated，但是标准用法）
         Collection<ConsumerGroupListing> groups;
@@ -2018,7 +2036,7 @@ public class KafkaClusterManager {
      */
     public ConsumerGroupInfo getConsumerGroupDetail(String clusterName, String groupId) 
             throws ExecutionException, InterruptedException {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         
         // 获取组成员
         DescribeConsumerGroupsResult describeResult = adminClient.describeConsumerGroups(Collections.singletonList(groupId));
@@ -2158,13 +2176,13 @@ public class KafkaClusterManager {
     /**
      * 批量获取消费者组的 Lag 明细（含状态、成员数、各 topic-partition 的 offset 与 Lag）。
      * <p>
-     * 仅需 3 次 AdminClient 往返（批量组描述 + 批量提交位点 + 批量最新位点），
+     * 仅需 3 次 Admin 往返（批量组描述 + 批量提交位点 + 批量最新位点），
      * 替代逐组调用 {@link #getConsumerGroupDetail} 造成的 N+1 往返，供拓扑图与定时采集复用。
      */
     public List<ConsumerGroupInfo> listConsumerGroupsWithOffsets(String clusterName) {
         List<ConsumerGroupInfo> result = new ArrayList<>();
         try {
-            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Admin adminClient = adminService.getAdminClient(clusterName);
             List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
             if (groups.isEmpty()) {
                 return result;
@@ -2188,7 +2206,7 @@ public class KafkaClusterManager {
                 log.debug("批量查询消费者组描述失败: {}", e.getMessage());
             }
 
-            // 2. 批量查询各组的提交位点（单次调用，AdminClient 按 coordinator 批量发送，替代逐组 N 次请求）
+            // 2. 批量查询各组的提交位点（单次调用，Admin 按 coordinator 批量发送，替代逐组 N 次请求）
             Map<String, Map<TopicPartition, OffsetAndMetadata>> groupOffsets = new HashMap<>();
             try {
                 Map<String, ListConsumerGroupOffsetsSpec> offsetSpecs = new LinkedHashMap<>();
@@ -2292,14 +2310,14 @@ public class KafkaClusterManager {
 
     /**
      * 获取集群性能指标（实时）
-     * 使用 AdminClient 内置 metrics 获取连接和请求性能数据
+     * 使用 Admin 内置 metrics 获取连接和请求性能数据
      */
     public Map<String, Object> getPerformanceMetrics(String clusterName) {
         Map<String, Object> result = new HashMap<>();
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
 
         try {
-            // 1. 获取 AdminClient 内置指标
+            // 1. 获取 Admin 内置指标
             Map<org.apache.kafka.common.MetricName, ? extends org.apache.kafka.common.Metric> metrics
                     = adminClient.metrics();
             Map<String, Double> perfData = new HashMap<>();
@@ -2388,7 +2406,7 @@ public class KafkaClusterManager {
      */
     public Map<String, Long> getTopicEndOffsets(String clusterName) {
         Map<String, Long> result = new HashMap<>();
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         try {
             List<TopicInfo> topics = listTopics(clusterName, false);
             // 汇总所有 Topic 的分区后一次 listOffsets：
@@ -2425,7 +2443,7 @@ public class KafkaClusterManager {
         if (topicNames == null || topicNames.isEmpty()) {
             return result;
         }
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         try {
             Map<String, KafkaFuture<TopicDescription>> futures =
                     adminClient.describeTopics(topicNames).topicNameValues();
@@ -2460,7 +2478,7 @@ public class KafkaClusterManager {
      */
     public Map<String, Long> getGroupCommittedOffsets(String clusterName) {
         Map<String, Long> result = new HashMap<>();
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         try {
             List<ConsumerGroupInfo> groups = listConsumerGroups(clusterName);
             if (groups.isEmpty()) {
@@ -2584,7 +2602,7 @@ public class KafkaClusterManager {
     }
 
     /**
-     * 获取指定 Topic 的活跃生产者状态（AdminClient.describeProducers）
+     * 获取指定 Topic 的活跃生产者状态（Admin.describeProducers）
      * <p>
      * 注意：生产者 ID 由 broker 为「幂等 / 事务」生产者分配，未开启幂等的生产者不会上报，
      * 因此结果可能为空。
@@ -2595,7 +2613,7 @@ public class KafkaClusterManager {
         String message = null;
 
         try {
-            AdminClient adminClient = adminService.getAdminClient(clusterName);
+            Admin adminClient = adminService.getAdminClient(clusterName);
             TopicInfo detail = getTopicDetail(clusterName, topic);
 
             List<TopicPartition> partitions = new ArrayList<>();

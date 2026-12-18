@@ -4,7 +4,6 @@ import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
-import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -23,11 +22,9 @@ import java.util.stream.Collectors;
 public class KafkaClusterController {
     
     private final KafkaClusterService clusterService;
-    private final KafkaAdminService adminService;
-    
-    public KafkaClusterController(KafkaClusterService clusterService, KafkaAdminService adminService) {
+
+    public KafkaClusterController(KafkaClusterService clusterService) {
         this.clusterService = clusterService;
-        this.adminService = adminService;
     }
     
     /**
@@ -141,14 +138,7 @@ public class KafkaClusterController {
             @PathVariable Long id,
             @RequestBody Map<String, Object> updates) {
         try {
-            String oldClusterName = clusterService.getClusterById(id)
-                    .map(KafkaCluster::getClusterName)
-                    .orElse(null);
             KafkaCluster updatedCluster = clusterService.updateCluster(id, updates);
-            closeAdminClientSafely(oldClusterName);
-            if (updatedCluster != null) {
-                closeAdminClientSafely(updatedCluster.getClusterName());
-            }
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
             response.put("data", updatedCluster);
@@ -175,11 +165,7 @@ public class KafkaClusterController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Map<String, Object>> deleteCluster(@PathVariable Long id) {
         try {
-            String clusterName = clusterService.getClusterById(id)
-                    .map(KafkaCluster::getClusterName)
-                    .orElse(null);
             clusterService.deleteCluster(id);
-            closeAdminClientSafely(clusterName);
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
             response.put("message", "集群删除成功");
@@ -216,7 +202,6 @@ public class KafkaClusterController {
             }
             
             KafkaCluster cluster = clusterService.toggleClusterStatus(id, enabled);
-            closeAdminClientSafely(cluster != null ? cluster.getClusterName() : null);
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
             response.put("data", cluster);
@@ -232,16 +217,6 @@ public class KafkaClusterController {
             response.put("success", false);
             response.put("error", e.getMessage());
             return ResponseEntity.internalServerError().body(response);
-        }
-    }
-
-    private void closeAdminClientSafely(String clusterName) {
-        if (clusterName == null || clusterName.trim().isEmpty()) {
-            return;
-        }
-        try {
-            adminService.closeAdminClient(clusterName);
-        } catch (Exception ignored) {
         }
     }
 

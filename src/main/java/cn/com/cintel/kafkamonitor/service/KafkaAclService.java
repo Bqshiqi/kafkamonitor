@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.service;
 
-import org.apache.kafka.clients.admin.AdminClient;
+import cn.com.cintel.kafkamonitor.config.ClusterConnectionConfig;
+import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.common.acl.AccessControlEntry;
 import org.apache.kafka.common.acl.AccessControlEntryFilter;
 import org.apache.kafka.common.acl.AclBinding;
@@ -27,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Kafka ACL 管理。
- * <p>基于 AdminClient 的 describeAcls / createAcls / deleteAcls，支持按
+ * <p>基于 Admin 的 describeAcls / createAcls / deleteAcls，支持按
  * Principal / Host / 资源类型 / 资源名 / 操作 / 权限类型组合过滤。
  * <p>集群级资源（{@link ResourceType#CLUSTER}）的资源名固定为 {@code kafka-cluster}，
  * 前端未填写时此处自动补齐。
@@ -36,9 +37,6 @@ import java.util.concurrent.TimeUnit;
 public class KafkaAclService {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaAclService.class);
-
-    /** AdminClient 调用超时（秒），与 KafkaAdminService 的 api.timeout 保持一致 */
-    private static final long TIMEOUT_SECONDS = 15;
 
     /** 集群级 ACL 的资源名固定值 */
     private static final String CLUSTER_RESOURCE_NAME = "kafka-cluster";
@@ -55,13 +53,13 @@ public class KafkaAclService {
     public List<Map<String, Object>> describeAcls(String clusterName, String principal, String host,
                                                   String resourceType, String resourceName, String patternType,
                                                   String operation, String permissionType) throws Exception {
-        AdminClient adminClient = adminService.getAdminClient(clusterName);
+        Admin adminClient = adminService.getAdminClient(clusterName);
         AclBindingFilter filter = buildFilter(principal, host, resourceType, resourceName,
                 patternType, operation, permissionType, true);
 
         Collection<AclBinding> bindings;
         try {
-            bindings = adminClient.describeAcls(filter).values().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            bindings = adminClient.describeAcls(filter).values().get(ClusterConnectionConfig.ADMIN_API_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw friendly(e);
         }
@@ -132,7 +130,7 @@ public class KafkaAclService {
 
         try {
             adminService.getAdminClient(clusterName).createAcls(List.of(binding))
-                    .all().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    .all().get(ClusterConnectionConfig.ADMIN_API_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw friendly(e);
         }
@@ -153,7 +151,7 @@ public class KafkaAclService {
         Collection<AclBinding> deletedBindings;
         try {
             deletedBindings = adminService.getAdminClient(clusterName)
-                    .deleteAcls(List.of(filter)).all().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    .deleteAcls(List.of(filter)).all().get(ClusterConnectionConfig.ADMIN_API_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw friendly(e);
         }
