@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.entity.AuditLog;
 import cn.com.cintel.kafkamonitor.repository.AuditLogRepository;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
@@ -34,7 +35,7 @@ public class AuditLogController {
     }
 
     @GetMapping
-    public ResponseEntity<Map<String, Object>> search(@RequestParam(required = false) String username,
+    public ResponseEntity<ApiResult> search(@RequestParam(required = false) String username,
                                                       @RequestParam(required = false) String action,
                                                       @RequestParam(required = false) String cluster,
                                                       @RequestParam(required = false) String result,
@@ -48,23 +49,18 @@ public class AuditLogController {
                 buildSpec(username, action, cluster, result, from, to),
                 PageRequest.of(p, s, Sort.by(Sort.Direction.DESC, "id")));
 
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", true);
-        r.put("data", pageData.getContent());
-        r.put("total", pageData.getTotalElements());
-        r.put("page", p);
-        r.put("size", s);
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(pageData.getContent())
+                .with("total", pageData.getTotalElements())
+                .with("page", p)
+                .with("size", s));
     }
 
     /** 供筛选下拉使用的元数据 */
     @GetMapping("/meta")
-    public ResponseEntity<Map<String, Object>> meta() {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", true);
-        r.put("actions", auditLogRepository.findDistinctActions());
-        r.put("clusters", auditLogRepository.findDistinctClusters());
-        return ResponseEntity.ok(r);
+    public ResponseEntity<ApiResult> meta() {
+        return ResponseEntity.ok(ApiResult.ok()
+                .with("actions", auditLogRepository.findDistinctActions())
+                .with("clusters", auditLogRepository.findDistinctClusters()));
     }
 
     @GetMapping("/export")

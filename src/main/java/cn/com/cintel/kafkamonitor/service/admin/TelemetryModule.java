@@ -3,7 +3,7 @@ package cn.com.cintel.kafkamonitor.service.admin;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
-import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
+import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.*;
@@ -21,6 +21,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+
+import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
 
 /**
  * 遥测读取模块：集群健康 / 分区问题 / 磁盘 / 时序 / 性能指标 / 生产者监控。
@@ -83,14 +85,14 @@ public class TelemetryModule {
 
     private final KafkaAdminService adminService;
     private final AdminCall adminCall;
-    private final MetricsSnapshotRepository metricsSnapshotRepository;
+    private final MetricsSnapshotStore metricsSnapshotStore;
     private final TopicModule topicModule;
 
     public TelemetryModule(KafkaAdminService adminService, AdminCall adminCall,
-                           MetricsSnapshotRepository metricsSnapshotRepository, TopicModule topicModule) {
+                           MetricsSnapshotStore metricsSnapshotStore, TopicModule topicModule) {
         this.adminService = adminService;
         this.adminCall = adminCall;
-        this.metricsSnapshotRepository = metricsSnapshotRepository;
+        this.metricsSnapshotStore = metricsSnapshotStore;
         this.topicModule = topicModule;
     }
 
@@ -330,9 +332,7 @@ public class TelemetryModule {
         LocalDateTime end = LocalDateTime.now();
         LocalDateTime start = end.minusHours(Math.min(hours, 24));
 
-        List<MetricsSnapshot> snapshots = metricsSnapshotRepository
-                .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
-                        clusterName, type, start, end);
+        List<MetricsSnapshot> snapshots = metricsSnapshotStore.range(clusterName, type, null, start, end);
 
         Map<String, List<Object[]>> groupedByKey = new LinkedHashMap<>();
         LinkedHashSet<String> axisSet = new LinkedHashSet<>();
@@ -399,9 +399,7 @@ public class TelemetryModule {
         Map<String, List<MetricsSnapshot>> byType = new LinkedHashMap<>();
         Set<LocalDateTime> timeSet = new TreeSet<>();
         for (String type : types) {
-            List<MetricsSnapshot> snapshots = metricsSnapshotRepository
-                    .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
-                            clusterName, type, start, end);
+            List<MetricsSnapshot> snapshots = metricsSnapshotStore.range(clusterName, type, null, start, end);
             byType.put(type, snapshots);
             for (MetricsSnapshot s : snapshots) {
                 if (s.getRecordedAt() != null) {
@@ -516,19 +514,6 @@ public class TelemetryModule {
         return Math.round(value * 100.0) / 100.0;
     }
 
-    /** 读取指定指标类型最近一次的集群级（metricKey=cluster）汇总值 */
-    private double latestClusterMetric(String clusterName, String metricType) {
-        try {
-            MetricsSnapshot snapshot = metricsSnapshotRepository
-                    .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(
-                            clusterName, metricType, "cluster");
-            return snapshot != null && snapshot.getMetricValue() != null ? snapshot.getMetricValue() : 0.0;
-        } catch (Exception e) {
-            log.debug("读取指标 {} 失败: {}", metricType, e.getMessage());
-            return 0.0;
-        }
-    }
-
     // ==================== 性能 / 生产者监控 ====================
 
     /** 获取集群性能指标（实时）；失败返回 success:false。 */
@@ -565,8 +550,8 @@ public class TelemetryModule {
             perfResult.put("connectionCreationRate", perfData.getOrDefault("connection-creation-rate", 0.0));
             perfResult.put("ioRatio", perfData.getOrDefault("io-ratio", 0.0));
             perfResult.put("ioWaitRatio", perfData.getOrDefault("io-wait-ratio", 0.0));
-            perfResult.put("produceRateTotal", latestClusterMetric(clusterName, "produce_rate_total"));
-            perfResult.put("consumeRateTotal", latestClusterMetric(clusterName, "consume_rate_total"));
+            perfResult.put("produceRateTotal", metricsSnapshotStore.latestDouble(clusterName, PRODUCE_RATE_TOTAL, clusterKey()));
+            perfResult.put("consumeRateTotal", metricsSnapshotStore.latestDouble(clusterName, CONSUME_RATE_TOTAL, clusterKey()));
 
             try {
                 Collection<Node> nodes = adminCall.await(
@@ -579,13 +564,14 @@ public class TelemetryModule {
             try {
                 LocalDateTime end = LocalDateTime.now();
                 LocalDateTime start = end.minusMinutes(1);
-                List<MetricsSnapshot> offsets = metricsSnapshotRepository
-                        .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
-                                clusterName, "end_offset", start, end);
-                if (!offsets.isEmpty()) {
-                    var first = offsets.get(0).getMetricValue();
-                    var last = offsets.get(offsets.size() - 1).getMetricValue();
-                    perfResult.put("estimatedMsgRate", last - first);
+                // 原实现读取从未写入的位点指标，导致 estimatedMsgRate 恒为 0；
+                // 改为读取实际采集的 topic_msg_rate 速率样本。
+                List<MetricsSnapshot> rates = metricsSnapshotStore.range(
+                        clusterName, TOPIC_MSG_RATE, null, start, end);
+                if (!rates.isEmpty()) {
+                    var first = rates.get(0).getMetricValue();
+                    var last = rates.get(rates.size() - 1).getMetricValue();
+                    perfResult.put("estimatedMsgRate", (last == null ? 0.0 : last) - (first == null ? 0.0 : first));
                 } else {
                     perfResult.put("estimatedMsgRate", 0.0);
                 }
@@ -610,9 +596,8 @@ public class TelemetryModule {
         LocalDateTime start = end.minusMinutes(window);
 
         Map<String, List<MetricsSnapshot>> rateByTopic = new LinkedHashMap<>();
-        List<MetricsSnapshot> snapshots = metricsSnapshotRepository
-                .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(
-                        clusterName, "topic_msg_rate", start, end);
+        List<MetricsSnapshot> snapshots = metricsSnapshotStore.range(
+                clusterName, TOPIC_MSG_RATE, null, start, end);
         for (MetricsSnapshot s : snapshots) {
             rateByTopic.computeIfAbsent(s.getMetricKey(), k -> new ArrayList<>()).add(s);
         }
@@ -624,7 +609,7 @@ public class TelemetryModule {
 
         try {
             for (TopicInfo t : topicModule.listTopics(clusterName, false)) {
-                List<MetricsSnapshot> rates = rateByTopic.getOrDefault("topic-" + t.getName(),
+                List<MetricsSnapshot> rates = rateByTopic.getOrDefault(topicKey(t.getName()),
                         Collections.emptyList());
 
                 double latestRate = 0;

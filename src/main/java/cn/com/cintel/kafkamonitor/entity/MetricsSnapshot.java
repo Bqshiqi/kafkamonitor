@@ -28,7 +28,7 @@ public class MetricsSnapshot {
     @Column(name = "cluster_name", nullable = false, length = 100)
     private String clusterName;
 
-    /** 指标类型: bytes_in, bytes_out, consumer_lag, disk_usage, rebalance_count, tcp_connections */
+    /** 指标类型: consumer_lag、consumer_lag_total、topic_msg_rate、group_msg_rate、rebalance_count、disk_usage、isr_ratio 等（权威清单见 MetricsCatalog） */
     @Column(name = "metric_type", nullable = false, length = 50)
     private String metricType;
 

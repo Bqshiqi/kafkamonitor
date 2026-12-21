@@ -18,6 +18,11 @@ public interface MetricsSnapshotRepository extends JpaRepository<MetricsSnapshot
             String clusterName, String metricType,
             LocalDateTime start, LocalDateTime end);
 
+    /** 获取指定集群、指标类型、维度键、时间范围内的数据 */
+    List<MetricsSnapshot> findByClusterNameAndMetricTypeAndMetricKeyAndRecordedAtBetweenOrderByRecordedAtAsc(
+            String clusterName, String metricType, String metricKey,
+            LocalDateTime start, LocalDateTime end);
+
     /** 获取指定集群、指定指标类型和键的最近一条记录 */
     MetricsSnapshot findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(
             String clusterName, String metricType, String metricKey);

@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.dto.ConnectorInfo;
 import cn.com.cintel.kafkamonitor.dto.ConnectorPluginInfo;
 import cn.com.cintel.kafkamonitor.entity.ConnectCluster;
@@ -11,8 +12,6 @@ import cn.com.cintel.kafkamonitor.service.KafkaConnectService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -38,43 +37,30 @@ public class KafkaConnectController {
 
     /** 按 Kafka 集群名称列出所有 Connect 实例 */
     @GetMapping("/kafka/{clusterName}/connect-clusters")
-    public Map<String, Object> listConnectClusters(@PathVariable String clusterName) {
-        Map<String, Object> response = new HashMap<>();
+    public ApiResult listConnectClusters(@PathVariable String clusterName) {
         try {
-            List<ConnectCluster> clusters = connectClusterService.listByCluster(clusterName);
-            response.put("success", true);
-            response.put("data", clusters);
-            response.put("count", clusters.size());
+            var clusters = connectClusterService.listByCluster(clusterName);
+            return ApiResult.ok(clusters).with("count", clusters.size());
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 创建 Connect 实例 */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECT_CLUSTER_CREATE", resourceType = "CONNECT")
     @PostMapping("/kafka/{clusterName}/connect-clusters")
-    public ResponseEntity<Map<String, Object>> createConnectCluster(
+    public ResponseEntity<ApiResult> createConnectCluster(
             @PathVariable String clusterName,
             @RequestBody ConnectCluster connect) {
-        Map<String, Object> response = new HashMap<>();
         try {
             connect.setClusterName(clusterName);
             ConnectCluster saved = connectClusterService.create(connect);
-            response.put("success", true);
-            response.put("data", saved);
-            response.put("message", "Connect 实例创建成功");
-            return ResponseEntity.ok(response);
+            return ResponseEntity.ok(ApiResult.ok(saved, "Connect 实例创建成功"));
         } catch (RuntimeException e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-            return ResponseEntity.badRequest().body(response);
+            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-            return ResponseEntity.internalServerError().body(response);
+            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
         }
     }
 
@@ -82,24 +68,16 @@ public class KafkaConnectController {
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECT_CLUSTER_UPDATE", resourceType = "CONNECT")
     @PutMapping("/connect-clusters/{id}")
-    public ResponseEntity<Map<String, Object>> updateConnectCluster(
+    public ResponseEntity<ApiResult> updateConnectCluster(
             @PathVariable Long id,
             @RequestBody Map<String, Object> updates) {
-        Map<String, Object> response = new HashMap<>();
         try {
             ConnectCluster updated = connectClusterService.update(id, updates);
-            response.put("success", true);
-            response.put("data", updated);
-            response.put("message", "Connect 实例更新成功");
-            return ResponseEntity.ok(response);
+            return ResponseEntity.ok(ApiResult.ok(updated, "Connect 实例更新成功"));
         } catch (RuntimeException e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-            return ResponseEntity.badRequest().body(response);
+            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-            return ResponseEntity.internalServerError().body(response);
+            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
         }
     }
 
@@ -107,21 +85,14 @@ public class KafkaConnectController {
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECT_CLUSTER_DELETE", resourceType = "CONNECT")
     @DeleteMapping("/connect-clusters/{id}")
-    public ResponseEntity<Map<String, Object>> deleteConnectCluster(@PathVariable Long id) {
-        Map<String, Object> response = new HashMap<>();
+    public ResponseEntity<ApiResult> deleteConnectCluster(@PathVariable Long id) {
         try {
             connectClusterService.delete(id);
-            response.put("success", true);
-            response.put("message", "Connect 实例已删除");
-            return ResponseEntity.ok(response);
+            return ResponseEntity.ok(ApiResult.ok(null, "Connect 实例已删除"));
         } catch (RuntimeException e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-            return ResponseEntity.badRequest().body(response);
+            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
-            return ResponseEntity.internalServerError().body(response);
+            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
         }
     }
 
@@ -129,207 +100,171 @@ public class KafkaConnectController {
 
     /** 测试 Connect 连接 */
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/test")
-    public Map<String, Object> testConnection(
+    public ApiResult testConnection(
             @PathVariable String clusterName,
             @PathVariable String connectName) {
-        return connectService.testConnection(clusterName, connectName);
+        // 服务层返回历史封套 Map，这里转换为 ApiResult 并保留 url/version/commit 等顶层字段
+        Map<String, Object> result = connectService.testConnection(clusterName, connectName);
+        boolean success = Boolean.TRUE.equals(result.get("success"));
+        ApiResult apiResult = success
+                ? ApiResult.ok()
+                : ApiResult.fail(String.valueOf(result.get("error")));
+        for (String key : new String[]{"url", "version", "commit", "kafka_cluster_id"}) {
+            if (result.containsKey(key)) {
+                apiResult = apiResult.with(key, result.get(key));
+            }
+        }
+        return apiResult;
     }
 
     /** 列出所有 Connector（含状态） */
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/connectors")
-    public Map<String, Object> listConnectors(
+    public ApiResult listConnectors(
             @PathVariable String clusterName,
             @PathVariable String connectName) {
-        Map<String, Object> response = new HashMap<>();
         try {
-            List<ConnectorInfo> connectors = connectService.listConnectors(clusterName, connectName);
-            response.put("success", true);
-            response.put("data", connectors);
-            response.put("count", connectors.size());
+            var connectors = connectService.listConnectors(clusterName, connectName);
+            return ApiResult.ok(connectors).with("count", connectors.size());
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 获取单个 Connector 详情 */
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}")
-    public Map<String, Object> getConnectorDetail(
+    public ApiResult getConnectorDetail(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
-        Map<String, Object> response = new HashMap<>();
         try {
-            ConnectorInfo detail = connectService.getConnectorDetail(clusterName, connectName, name);
-            response.put("success", true);
-            response.put("data", detail);
+            return ApiResult.ok(connectService.getConnectorDetail(clusterName, connectName, name));
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 创建 Connector */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_CREATE", resourceType = "CONNECTOR")
     @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors")
-    public Map<String, Object> createConnector(
+    public ApiResult createConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @RequestBody Map<String, Object> config) {
-        Map<String, Object> response = new HashMap<>();
         try {
-            Map<String, Object> result = connectService.createConnector(clusterName, connectName, config);
-            response.put("success", true);
-            response.put("data", result);
-            response.put("message", "Connector 创建成功");
+            return ApiResult.ok(connectService.createConnector(clusterName, connectName, config), "Connector 创建成功");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 更新 Connector 配置（完整覆盖式） */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_UPDATE", resourceType = "CONNECTOR")
     @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/config")
-    public Map<String, Object> updateConnectorConfig(
+    public ApiResult updateConnectorConfig(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name,
             @RequestBody Map<String, Object> config) {
-        Map<String, Object> response = new HashMap<>();
         try {
-            Map<String, Object> result = connectService.updateConnectorConfig(clusterName, connectName, name, config);
-            response.put("success", true);
-            response.put("data", result);
-            response.put("message", "Connector 配置已更新");
+            return ApiResult.ok(connectService.updateConnectorConfig(clusterName, connectName, name, config), "Connector 配置已更新");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 删除 Connector */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_DELETE", resourceType = "CONNECTOR")
     @DeleteMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}")
-    public Map<String, Object> deleteConnector(
+    public ApiResult deleteConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
-        Map<String, Object> response = new HashMap<>();
         try {
             connectService.deleteConnector(clusterName, connectName, name);
-            response.put("success", true);
-            response.put("message", "Connector 已删除");
+            return ApiResult.ok(null, "Connector 已删除");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 暂停 Connector */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_PAUSE", resourceType = "CONNECTOR")
     @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/pause")
-    public Map<String, Object> pauseConnector(
+    public ApiResult pauseConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
-        Map<String, Object> response = new HashMap<>();
         try {
             connectService.pauseConnector(clusterName, connectName, name);
-            response.put("success", true);
-            response.put("message", "Connector 已暂停");
+            return ApiResult.ok(null, "Connector 已暂停");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 恢复 Connector */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_RESUME", resourceType = "CONNECTOR")
     @PutMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/resume")
-    public Map<String, Object> resumeConnector(
+    public ApiResult resumeConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
-        Map<String, Object> response = new HashMap<>();
         try {
             connectService.resumeConnector(clusterName, connectName, name);
-            response.put("success", true);
-            response.put("message", "Connector 已恢复");
+            return ApiResult.ok(null, "Connector 已恢复");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 重启 Connector */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_RESTART", resourceType = "CONNECTOR")
     @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/restart")
-    public Map<String, Object> restartConnector(
+    public ApiResult restartConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name) {
-        Map<String, Object> response = new HashMap<>();
         try {
             connectService.restartConnector(clusterName, connectName, name);
-            response.put("success", true);
-            response.put("message", "Connector 已重启");
+            return ApiResult.ok(null, "Connector 已重启");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 重启 Connector 内的 Task */
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECTOR_TASK_RESTART", resourceType = "CONNECTOR")
     @PostMapping("/kafka/{clusterName}/connect/{connectName}/connectors/{name}/tasks/{taskId}/restart")
-    public Map<String, Object> restartTask(
+    public ApiResult restartTask(
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name,
             @PathVariable int taskId) {
-        Map<String, Object> response = new HashMap<>();
         try {
             connectService.restartTask(clusterName, connectName, name, taskId);
-            response.put("success", true);
-            response.put("message", "Task " + taskId + " 已重启");
+            return ApiResult.ok(null, "Task " + taskId + " 已重启");
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 
     /** 列出可用的 Connector 插件 */
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/connector-plugins")
-    public Map<String, Object> listConnectorPlugins(
+    public ApiResult listConnectorPlugins(
             @PathVariable String clusterName,
             @PathVariable String connectName) {
-        Map<String, Object> response = new HashMap<>();
         try {
-            List<ConnectorPluginInfo> plugins = connectService.listConnectorPlugins(clusterName, connectName);
-            response.put("success", true);
-            response.put("data", plugins);
-            response.put("count", plugins.size());
+            var plugins = connectService.listConnectorPlugins(clusterName, connectName);
+            return ApiResult.ok(plugins).with("count", plugins.size());
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResult.fail(e.getMessage());
         }
-        return response;
     }
 }

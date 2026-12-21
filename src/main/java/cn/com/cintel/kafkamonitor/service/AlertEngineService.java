@@ -5,13 +5,12 @@ import cn.com.cintel.kafkamonitor.entity.AlertNotificationConfig;
 import cn.com.cintel.kafkamonitor.entity.AlertRule;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
-import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
+import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
 import cn.com.cintel.kafkamonitor.repository.AlertEventRepository;
 import cn.com.cintel.kafkamonitor.repository.AlertNotificationConfigRepository;
 import cn.com.cintel.kafkamonitor.repository.AlertRuleRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
-import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -27,6 +26,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+
+import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
 
 /**
  * 告警引擎：定时评估启用的告警规则，命中后生成告警事件并通过配置渠道发送通知。
@@ -60,7 +61,7 @@ public class AlertEngineService {
     private final AlertRuleRepository alertRuleRepository;
     private final AlertEventRepository alertEventRepository;
     private final AlertNotificationConfigRepository notificationConfigRepository;
-    private final MetricsSnapshotRepository metricsSnapshotRepository;
+    private final MetricsSnapshotStore metricsSnapshotStore;
     private final BrokerNodeRepository brokerNodeRepository;
     private final KafkaClusterRepository kafkaClusterRepository;
     private final NotificationService notificationService;
@@ -72,7 +73,7 @@ public class AlertEngineService {
     public AlertEngineService(AlertRuleRepository alertRuleRepository,
                              AlertEventRepository alertEventRepository,
                              AlertNotificationConfigRepository notificationConfigRepository,
-                             MetricsSnapshotRepository metricsSnapshotRepository,
+                             MetricsSnapshotStore metricsSnapshotStore,
                              BrokerNodeRepository brokerNodeRepository,
                              KafkaClusterRepository kafkaClusterRepository,
                              NotificationService notificationService,
@@ -80,7 +81,7 @@ public class AlertEngineService {
         this.alertRuleRepository = alertRuleRepository;
         this.alertEventRepository = alertEventRepository;
         this.notificationConfigRepository = notificationConfigRepository;
-        this.metricsSnapshotRepository = metricsSnapshotRepository;
+        this.metricsSnapshotStore = metricsSnapshotStore;
         this.brokerNodeRepository = brokerNodeRepository;
         this.kafkaClusterRepository = kafkaClusterRepository;
         this.notificationService = notificationService;
@@ -309,22 +310,16 @@ public class AlertEngineService {
 
     private Double resolveValue(String cluster, String metricType) {
         return switch (metricType) {
-            case "CONSUMER_LAG_TOTAL" -> latest(cluster, "consumer_lag_total");
-            case "UNDER_REPLICATED_PARTITIONS" -> latest(cluster, "under_replicated_partitions");
-            case "OFFLINE_PARTITIONS" -> latest(cluster, "offline_partitions");
-            case "REBALANCE_ACTIVE" -> latest(cluster, "rebalance_active");
-            case "DISK_USAGE" -> latest(cluster, "disk_usage");
-            case "PERF_LATENCY_AVG" -> latest(cluster, "perf_latency_avg");
+            case "CONSUMER_LAG_TOTAL" -> metricsSnapshotStore.latestDoubleOrNull(cluster, CONSUMER_LAG_TOTAL, clusterKey());
+            case "UNDER_REPLICATED_PARTITIONS" -> metricsSnapshotStore.latestDoubleOrNull(cluster, UNDER_REPLICATED_PARTITIONS, clusterKey());
+            case "OFFLINE_PARTITIONS" -> metricsSnapshotStore.latestDoubleOrNull(cluster, OFFLINE_PARTITIONS, clusterKey());
+            case "REBALANCE_ACTIVE" -> metricsSnapshotStore.latestDoubleOrNull(cluster, REBALANCE_ACTIVE, clusterKey());
+            case "DISK_USAGE" -> metricsSnapshotStore.latestDoubleOrNull(cluster, DISK_USAGE, clusterKey());
+            case "PERF_LATENCY_AVG" -> metricsSnapshotStore.latestDoubleOrNull(cluster, PERF_LATENCY_AVG, clusterKey());
             case "BROKER_OFFLINE_COUNT" -> brokerOfflineCount(cluster);
             case "ONLINE_RATIO" -> onlineRatio(cluster);
             default -> null;
         };
-    }
-
-    private Double latest(String cluster, String type) {
-        MetricsSnapshot s = metricsSnapshotRepository
-                .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(cluster, type, "cluster");
-        return s != null ? s.getMetricValue() : null;
     }
 
     private Double brokerOfflineCount(String cluster) {

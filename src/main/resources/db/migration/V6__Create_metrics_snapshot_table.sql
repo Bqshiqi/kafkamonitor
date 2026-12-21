@@ -2,7 +2,7 @@
 CREATE TABLE IF NOT EXISTS metrics_snapshot (
     id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
     cluster_name VARCHAR(100) NOT NULL COMMENT '集群名称',
-    metric_type VARCHAR(50) NOT NULL COMMENT '指标类型: bytes_in/bytes_out/consumer_lag/disk_usage/rebalance_count',
+    metric_type VARCHAR(50) NOT NULL COMMENT '指标类型: consumer_lag/consumer_lag_total/topic_msg_rate/group_msg_rate/rebalance_count/disk_usage/isr_ratio 等（权威清单见 MetricsCatalog）',
     metric_key VARCHAR(300) NOT NULL COMMENT '维度键: broker-0/group-xxx/topic-xxx',
     metric_value DOUBLE NOT NULL COMMENT '指标值',
     recorded_at DATETIME NOT NULL COMMENT '采集时间',

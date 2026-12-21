@@ -9,11 +9,11 @@ import cn.com.cintel.kafkamonitor.entity.BrokerNode;
 import cn.com.cintel.kafkamonitor.entity.InspectionItem;
 import cn.com.cintel.kafkamonitor.entity.InspectionReport;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
+import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
 import cn.com.cintel.kafkamonitor.repository.AlertEventRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionItemRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionReportRepository;
-import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -35,6 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
+
+import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
 
 /**
  * 巡检报告服务：手动/定时巡检、阈值配置驱动的判定、评分结论与结果落库。
@@ -96,7 +98,7 @@ public class InspectionService {
 
     private final KafkaClusterManager clusterManager;
     private final BrokerNodeRepository brokerNodeRepository;
-    private final MetricsSnapshotRepository metricsSnapshotRepository;
+    private final MetricsSnapshotStore metricsSnapshotStore;
     private final AlertEventRepository alertEventRepository;
     private final InspectionReportRepository inspectionReportRepository;
     private final InspectionItemRepository inspectionItemRepository;
@@ -105,7 +107,7 @@ public class InspectionService {
 
     public InspectionService(KafkaClusterManager clusterManager,
                              BrokerNodeRepository brokerNodeRepository,
-                             MetricsSnapshotRepository metricsSnapshotRepository,
+                             MetricsSnapshotStore metricsSnapshotStore,
                              AlertEventRepository alertEventRepository,
                              InspectionReportRepository inspectionReportRepository,
                              InspectionItemRepository inspectionItemRepository,
@@ -113,7 +115,7 @@ public class InspectionService {
                              PlatformTransactionManager transactionManager) {
         this.clusterManager = clusterManager;
         this.brokerNodeRepository = brokerNodeRepository;
-        this.metricsSnapshotRepository = metricsSnapshotRepository;
+        this.metricsSnapshotStore = metricsSnapshotStore;
         this.alertEventRepository = alertEventRepository;
         this.inspectionReportRepository = inspectionReportRepository;
         this.inspectionItemRepository = inspectionItemRepository;
@@ -519,7 +521,7 @@ public class InspectionService {
         }
 
         // 磁盘使用率（指标 disk_usage，由 MetricsCollectorService 采集）
-        Double disk = latestMetric(ctx.cluster, "disk_usage", "cluster");
+        Double disk = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, DISK_USAGE, clusterKey());
         ictx.addNum(cat, "CLUSTER_DISK_USAGE", "%", disk,
                 "存储使用率正常", "存储使用率偏高", "存储使用率偏高", "未采集到磁盘使用率指标");
 
@@ -535,7 +537,7 @@ public class InspectionService {
 
         // 客户端连接数（指标 perf_conn_count，由 MetricsCollectorService 采集）
         ictx.addNum(cat, "CLUSTER_CONN_COUNT", " 个",
-                latestMetric(ctx.cluster, "perf_conn_count", "cluster"),
+                metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PERF_CONN_COUNT, clusterKey()),
                 "连接数正常", "客户端连接数偏高，关注连接泄漏",
                 "客户端连接数偏高，关注连接泄漏", "未采集到连接数指标");
 
@@ -591,7 +593,17 @@ public class InspectionService {
         if (topics == null) {
             ictx.add(cat, "TOPIC_NO_TRAFFIC", "-", null, null, null, null, "未获取到 Topic 列表");
         } else {
-            Map<String, Double> rateMap = windowMaxMetric(ctx.cluster, "topic_msg_rate", "topic-", TRAFFIC_WINDOW_MINUTES);
+            LocalDateTime end = LocalDateTime.now();
+            LocalDateTime start = end.minusMinutes(TRAFFIC_WINDOW_MINUTES);
+            List<MetricsSnapshot> rows = metricsSnapshotStore.range(ctx.cluster, TOPIC_MSG_RATE, null, start, end);
+            Map<String, Double> built = new HashMap<>();
+            for (MetricsSnapshot s : rows) {
+                String k = topicNameFromKey(s.getMetricKey());
+                if (k == null) continue;
+                double v = s.getMetricValue() == null ? 0.0 : s.getMetricValue();
+                built.merge(k, v, Math::max);
+            }
+            final Map<String, Double> rateMap = rows.isEmpty() ? null : built;
             if (rateMap == null) {
                 ictx.add(cat, "TOPIC_NO_TRAFFIC", "-", null, null, null, null,
                         "近 " + TRAFFIC_WINDOW_MINUTES + " 分钟无速率采集数据");
@@ -726,7 +738,7 @@ public class InspectionService {
         List<Map<String, Object>> groups = ctx.groupLag;
 
         // 1. 总积压
-        Double totalLag = latestMetric(ctx.cluster, "consumer_lag_total", "cluster");
+        Double totalLag = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, CONSUMER_LAG_TOTAL, clusterKey());
         if (totalLag == null) {
             ictx.add(cat, "GROUP_TOTAL_LAG", "-", null, null, null, null, "未采集到总积压指标");
         } else {
@@ -777,8 +789,8 @@ public class InspectionService {
         }
 
         // 5. 消费速率是否明显落后于生产速率
-        Double produceRate = latestMetric(ctx.cluster, "produce_rate_total", "cluster");
-        Double consumeRate = latestMetric(ctx.cluster, "consume_rate_total", "cluster");
+        Double produceRate = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PRODUCE_RATE_TOTAL, clusterKey());
+        Double consumeRate = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, CONSUME_RATE_TOTAL, clusterKey());
         if (produceRate == null || consumeRate == null) {
             ictx.add(cat, "GROUP_CONSUME_SLOW", "-", null, null, null, null, "未采集到速率指标");
         } else if (produceRate <= 0) {
@@ -792,7 +804,15 @@ public class InspectionService {
         }
 
         // 6. 近期是否发生过重平衡（稀疏事件统计，弥补「瞬时 state 抓不到重平衡」的盲区）
-        Integer recentRebalance = recentRebalanceGroups(ctx.cluster);
+        LocalDateTime rbEnd = LocalDateTime.now();
+        LocalDateTime rbStart = rbEnd.minusHours(REBALANCE_WINDOW_HOURS);
+        List<MetricsSnapshot> rbRows = metricsSnapshotStore.greaterThanRange(
+                ctx.cluster, REBALANCE_COUNT, 0.0, rbStart, rbEnd);
+        Integer recentRebalance = (int) rbRows.stream()
+                .map(MetricsSnapshot::getMetricKey)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count();
         if (recentRebalance == null) {
             ictx.add(cat, "GROUP_REBALANCE_RECENT", "-", null, null, null, null,
                     "未采集到重平衡事件数据");
@@ -812,26 +832,26 @@ public class InspectionService {
         String cat = CAT_PERF;
 
         ictx.addNum(cat, "PERF_REQUEST_LATENCY_AVG", "ms",
-                latestMetric(ctx.cluster, "perf_latency_avg", "cluster"),
+                metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PERF_LATENCY_AVG, clusterKey()),
                 "请求延迟正常", "请求平均延迟偏高，关注 Broker 负载", "请求平均延迟偏高，关注 Broker 负载",
                 "确认指标采集任务是否运行");
 
         ictx.addNum(cat, "PERF_REQUEST_LATENCY_MAX", "ms",
-                latestMetric(ctx.cluster, "perf_latency_max", "cluster"),
+                metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PERF_LATENCY_MAX, clusterKey()),
                 "请求最大延迟正常", "出现较高的请求延迟峰值", "出现较高的请求延迟峰值",
                 "确认指标采集任务是否运行");
 
-        Double ioRatio = latestMetric(ctx.cluster, "perf_io_ratio", "cluster");
+        Double ioRatio = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PERF_IO_RATIO, clusterKey());
         Double ioPct = ioRatio == null ? null : ioRatio * 100;
         ictx.addNum(cat, "PERF_NETWORK_IO", "%", ioPct,
                 "网络 IO 比例正常", "网络 IO 比例偏高，关注网络带宽", "网络 IO 比例偏高，关注网络带宽",
                 "确认指标采集任务是否运行");
 
-        addRateDrop(ctx, ictx, cat, "PERF_PRODUCE_RATE", "produce_rate_total");
-        addRateDrop(ctx, ictx, cat, "PERF_CONSUME_RATE", "consume_rate_total");
+        addRateDrop(ctx, ictx, cat, "PERF_PRODUCE_RATE", PRODUCE_RATE_TOTAL);
+        addRateDrop(ctx, ictx, cat, "PERF_CONSUME_RATE", CONSUME_RATE_TOTAL);
 
         // IO 等待比例（指标 perf_io_wait_ratio 为 0~1 比例值）
-        Double ioWait = latestMetric(ctx.cluster, "perf_io_wait_ratio", "cluster");
+        Double ioWait = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PERF_IO_WAIT_RATIO, clusterKey());
         Double ioWaitPct = ioWait == null ? null : ioWait * 100;
         ictx.addNum(cat, "PERF_IO_WAIT", "%", ioWaitPct,
                 "IO 等待比例正常", "IO 等待比例偏高，关注磁盘 IO 瓶颈", "IO 等待比例偏高，关注磁盘 IO 瓶颈",
@@ -839,14 +859,31 @@ public class InspectionService {
 
         // 连接创建速率（频繁建连多为客户端未复用连接或 Broker 侧超时断开）
         ictx.addNum(cat, "PERF_CONN_RATE", " 次/分",
-                latestMetric(ctx.cluster, "perf_conn_rate", "cluster"),
+                metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, PERF_CONN_RATE, clusterKey()),
                 "连接创建速率正常", "连接创建速率偏高，可能存在客户端频繁重连",
                 "连接创建速率偏高，可能存在客户端频繁重连", "确认指标采集任务是否运行");
     }
 
     /** 速率突降项：与历史窗口内峰值比较的下降幅度 */
     private void addRateDrop(InspectionContext ctx, ItemCtx ictx, String cat, String code, String metricType) {
-        Double drop = rateDropPercent(ctx.cluster, metricType);
+        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime start = end.minusHours(RATE_WINDOW_HOURS);
+        List<MetricsSnapshot> rows = metricsSnapshotStore.range(
+                ctx.cluster, metricType, clusterKey(), start, end);
+        Double drop = null;
+        if (rows.size() >= 2) {
+            double peak = 0;
+            for (MetricsSnapshot s : rows) {
+                if (s.getMetricValue() != null) peak = Math.max(peak, s.getMetricValue());
+            }
+            if (peak <= 0) {
+                drop = 0.0;
+            } else {
+                Double current = rows.get(rows.size() - 1).getMetricValue();
+                double cur = current == null ? 0.0 : current;
+                drop = Math.max(0.0, (peak - cur) * 100.0 / peak);
+            }
+        }
         if (drop == null) {
             ictx.add(cat, code, "-", null, null, null, null, "历史数据不足，无法判断速率突降");
             return;
@@ -960,100 +997,6 @@ public class InspectionService {
         if (score >= 75) return "良好";
         if (score >= 60) return "警告";
         return "危险";
-    }
-
-    /** 取某指标最近一条快照值 */
-    private Double latestMetric(String cluster, String type, String key) {
-        try {
-            MetricsSnapshot s = metricsSnapshotRepository
-                    .findFirstByClusterNameAndMetricTypeAndMetricKeyOrderByRecordedAtDesc(cluster, type, key);
-            return s != null ? s.getMetricValue() : null;
-        } catch (Exception e) {
-            log.debug("读取指标 {}/{} 失败: {}", type, key, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 取近 N 分钟内某指标按 metricKey 分组的最大值。
-     * keyPrefix 会从 metricKey 前缀中剥离（如 "topic-"）。
-     *
-     * @return null 表示窗口内无数据（采集不可用）
-     */
-    private Map<String, Double> windowMaxMetric(String cluster, String type, String keyPrefix, int minutes) {
-        try {
-            LocalDateTime end = LocalDateTime.now();
-            LocalDateTime start = end.minusMinutes(minutes);
-            List<MetricsSnapshot> rows = metricsSnapshotRepository
-                    .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(cluster, type, start, end);
-            if (rows.isEmpty()) return null;
-            Map<String, Double> map = new HashMap<>();
-            for (MetricsSnapshot s : rows) {
-                String k = s.getMetricKey();
-                if (k == null) continue;
-                if (keyPrefix != null && k.startsWith(keyPrefix)) {
-                    k = k.substring(keyPrefix.length());
-                }
-                double v = s.getMetricValue() == null ? 0.0 : s.getMetricValue();
-                map.merge(k, v, Math::max);
-            }
-            return map;
-        } catch (Exception e) {
-            log.debug("读取指标窗口 {}/{} 失败: {}", type, keyPrefix, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 计算近 RATE_WINDOW_HOURS 小时内速率指标相对峰值的下降百分比。
-     *
-     * @return null 表示历史数据不足（少于 2 个采样点）
-     */
-    private Double rateDropPercent(String cluster, String type) {
-        try {
-            LocalDateTime end = LocalDateTime.now();
-            LocalDateTime start = end.minusHours(RATE_WINDOW_HOURS);
-            List<MetricsSnapshot> rows = metricsSnapshotRepository
-                    .findByClusterNameAndMetricTypeAndRecordedAtBetweenOrderByRecordedAtAsc(cluster, type, start, end);
-            if (rows.size() < 2) return null;
-            double peak = 0;
-            for (MetricsSnapshot s : rows) {
-                if (s.getMetricValue() != null) peak = Math.max(peak, s.getMetricValue());
-            }
-            if (peak <= 0) return 0.0;
-            Double current = rows.get(rows.size() - 1).getMetricValue();
-            double cur = current == null ? 0.0 : current;
-            return Math.max(0.0, (peak - cur) * 100.0 / peak);
-        } catch (Exception e) {
-            log.debug("计算速率突降 {} 失败: {}", type, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 近 {@link #REBALANCE_WINDOW_HOURS} 小时出现重平衡的消费组数。
-     *
-     * <p>只查询「值 &gt; 0」的稀疏样本（rebalance_count 每 30 秒采样一次），
-     * 避免把窗口内所有采样点拉进内存。
-     *
-     * @return null 表示查询失败
-     */
-    private Integer recentRebalanceGroups(String cluster) {
-        try {
-            LocalDateTime end = LocalDateTime.now();
-            LocalDateTime start = end.minusHours(REBALANCE_WINDOW_HOURS);
-            List<MetricsSnapshot> rows = metricsSnapshotRepository
-                    .findByClusterNameAndMetricTypeAndMetricValueGreaterThanAndRecordedAtBetweenOrderByRecordedAtAsc(
-                            cluster, "rebalance_count", 0.0, start, end);
-            return (int) rows.stream()
-                    .map(MetricsSnapshot::getMetricKey)
-                    .filter(Objects::nonNull)
-                    .distinct()
-                    .count();
-        } catch (Exception e) {
-            log.debug("统计近 {} 小时重平衡消费组失败: {}", REBALANCE_WINDOW_HOURS, e.getMessage());
-            return null;
-        }
     }
 
     private static int intVal(Object o, int def) {

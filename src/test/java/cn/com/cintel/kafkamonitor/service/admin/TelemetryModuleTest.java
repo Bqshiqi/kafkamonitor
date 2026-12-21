@@ -1,7 +1,7 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
-import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
+import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.DescribeClusterResult;
@@ -40,7 +40,7 @@ class TelemetryModuleTest {
         admin = mock(Admin.class);
         when(adminService.getAdminClient(CLUSTER)).thenReturn(admin);
         module = new TelemetryModule(adminService, new DefaultAdminCall(),
-                mock(MetricsSnapshotRepository.class), mock(TopicModule.class));
+                mock(MetricsSnapshotStore.class), mock(TopicModule.class));
     }
 
     // ---------- 失败降级：health -> success:false ----------

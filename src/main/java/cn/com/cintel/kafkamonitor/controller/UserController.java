@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.entity.Role;
 import cn.com.cintel.kafkamonitor.entity.User;
 import cn.com.cintel.kafkamonitor.repository.RoleRepository;
@@ -42,16 +43,14 @@ public class UserController {
     }
 
     @GetMapping
-    public ResponseEntity<Map<String, Object>> list() {
+    public ResponseEntity<ApiResult> list() {
         List<Map<String, Object>> list = userRepository.findAll().stream().map(this::toDto).toList();
-        Map<String, Object> r = ok();
-        r.put("data", list);
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(list));
     }
 
     @PostMapping
     @Audit(action = "USER_CREATE", resourceType = "USER")
-    public ResponseEntity<Map<String, Object>> create(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<ApiResult> create(@RequestBody Map<String, Object> body) {
         String username = str(body.get("username"));
         String password = str(body.get("password"));
         if (username == null || username.isBlank()) return bad("用户名不能为空");
@@ -70,15 +69,14 @@ public class UserController {
         List<Long> roleIds = parseIds(body.get("roleIds"));
         permissionService.setUserRoles(saved.getId(), roleIds);
 
-        Map<String, Object> r = ok("用户创建成功");
-        r.put("data", toDto(userRepository.findById(saved.getId()).orElse(saved)));
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(
+                toDto(userRepository.findById(saved.getId()).orElse(saved)), "用户创建成功"));
     }
 
     @PutMapping("/{id}")
     @Audit(action = "USER_UPDATE", resourceType = "USER")
-    public ResponseEntity<Map<String, Object>> update(@PathVariable Long id, @RequestBody Map<String, Object> body,
-                                                      HttpSession session) {
+    public ResponseEntity<ApiResult> update(@PathVariable Long id, @RequestBody Map<String, Object> body,
+                                            HttpSession session) {
         Optional<User> opt = userRepository.findById(id);
         if (opt.isEmpty()) return bad("用户不存在");
         User user = opt.get();
@@ -96,14 +94,13 @@ public class UserController {
         userRepository.save(user);
         permissionService.setUserRoles(id, newRoleIds);
 
-        Map<String, Object> r = ok("用户更新成功");
-        r.put("data", toDto(userRepository.findById(id).orElse(user)));
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(
+                toDto(userRepository.findById(id).orElse(user)), "用户更新成功"));
     }
 
     @DeleteMapping("/{id}")
     @Audit(action = "USER_DELETE", resourceType = "USER")
-    public ResponseEntity<Map<String, Object>> delete(@PathVariable Long id, HttpSession session) {
+    public ResponseEntity<ApiResult> delete(@PathVariable Long id, HttpSession session) {
         Optional<User> opt = userRepository.findById(id);
         if (opt.isEmpty()) return bad("用户不存在");
         User user = opt.get();
@@ -115,12 +112,12 @@ public class UserController {
 
         permissionService.setUserRoles(id, List.of());
         userRepository.deleteById(id);
-        return ResponseEntity.ok(ok("用户已删除"));
+        return ResponseEntity.ok(ApiResult.ok(null, "用户已删除"));
     }
 
     @PostMapping("/{id}/reset-password")
     @Audit(action = "USER_RESET_PASSWORD", resourceType = "USER")
-    public ResponseEntity<Map<String, Object>> resetPassword(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public ResponseEntity<ApiResult> resetPassword(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         Optional<User> opt = userRepository.findById(id);
         if (opt.isEmpty()) return bad("用户不存在");
         String newPassword = str(body.get("newPassword"));
@@ -134,20 +131,19 @@ public class UserController {
         user.setLockedUntil(null);
         userRepository.save(user);
 
-        Map<String, Object> r = ok("密码已重置，用户下次登录需修改密码");
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(null, "密码已重置，用户下次登录需修改密码"));
     }
 
     @PostMapping("/{id}/unlock")
     @Audit(action = "USER_UNLOCK", resourceType = "USER")
-    public ResponseEntity<Map<String, Object>> unlock(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> unlock(@PathVariable Long id) {
         Optional<User> opt = userRepository.findById(id);
         if (opt.isEmpty()) return bad("用户不存在");
         User user = opt.get();
         user.setFailedAttempts(0);
         user.setLockedUntil(null);
         userRepository.save(user);
-        return ResponseEntity.ok(ok("已解除锁定"));
+        return ResponseEntity.ok(ApiResult.ok(null, "已解除锁定"));
     }
 
     // ==================== 辅助 ====================
@@ -232,22 +228,7 @@ public class UserController {
         return Boolean.parseBoolean(String.valueOf(o));
     }
 
-    private Map<String, Object> ok() {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", true);
-        return r;
-    }
-
-    private Map<String, Object> ok(String message) {
-        Map<String, Object> r = ok();
-        r.put("message", message);
-        return r;
-    }
-
-    private ResponseEntity<Map<String, Object>> bad(String error) {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", false);
-        r.put("error", error);
-        return ResponseEntity.badRequest().body(r);
+    private ResponseEntity<ApiResult> bad(String error) {
+        return ResponseEntity.badRequest().body(ApiResult.fail(error));
     }
 }

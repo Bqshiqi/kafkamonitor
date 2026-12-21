@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.entity.Permission;
 import cn.com.cintel.kafkamonitor.entity.Role;
 import cn.com.cintel.kafkamonitor.repository.PermissionRepository;
@@ -39,7 +40,7 @@ public class RoleController {
 
     /** 全部权限点（角色权限矩阵用） */
     @GetMapping("/permissions")
-    public ResponseEntity<Map<String, Object>> allPermissions() {
+    public ResponseEntity<ApiResult> allPermissions() {
         List<Map<String, Object>> list = permissionRepository.findAllByOrderByPermGroupAscIdAsc().stream().map(p -> {
             Map<String, Object> m = new HashMap<>();
             m.put("id", p.getId());
@@ -48,22 +49,18 @@ public class RoleController {
             m.put("permGroup", p.getPermGroup());
             return m;
         }).toList();
-        Map<String, Object> r = ok();
-        r.put("data", list);
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(list));
     }
 
     @GetMapping
-    public ResponseEntity<Map<String, Object>> list() {
+    public ResponseEntity<ApiResult> list() {
         List<Map<String, Object>> list = roleRepository.findAll().stream().map(this::toDto).toList();
-        Map<String, Object> r = ok();
-        r.put("data", list);
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(list));
     }
 
     @PostMapping
     @Audit(action = "ROLE_CREATE", resourceType = "ROLE")
-    public ResponseEntity<Map<String, Object>> create(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<ApiResult> create(@RequestBody Map<String, Object> body) {
         String roleCode = str(body.get("roleCode"));
         String roleName = str(body.get("roleName"));
         if (roleCode == null || roleCode.isBlank()) return bad("角色编码不能为空");
@@ -78,14 +75,13 @@ public class RoleController {
                 .build());
         permissionService.setRolePermissions(saved.getId(), parseIds(body.get("permIds")));
 
-        Map<String, Object> r = ok("角色创建成功");
-        r.put("data", toDto(roleRepository.findById(saved.getId()).orElse(saved)));
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(
+                toDto(roleRepository.findById(saved.getId()).orElse(saved)), "角色创建成功"));
     }
 
     @PutMapping("/{id}")
     @Audit(action = "ROLE_UPDATE", resourceType = "ROLE")
-    public ResponseEntity<Map<String, Object>> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public ResponseEntity<ApiResult> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         Optional<Role> opt = roleRepository.findById(id);
         if (opt.isEmpty()) return bad("角色不存在");
         Role role = opt.get();
@@ -100,14 +96,13 @@ public class RoleController {
             permissionService.setRolePermissions(id, parseIds(body.get("permIds")));
         }
 
-        Map<String, Object> r = ok("角色更新成功");
-        r.put("data", toDto(roleRepository.findById(id).orElse(role)));
-        return ResponseEntity.ok(r);
+        return ResponseEntity.ok(ApiResult.ok(
+                toDto(roleRepository.findById(id).orElse(role)), "角色更新成功"));
     }
 
     @DeleteMapping("/{id}")
     @Audit(action = "ROLE_DELETE", resourceType = "ROLE")
-    public ResponseEntity<Map<String, Object>> delete(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> delete(@PathVariable Long id) {
         Optional<Role> opt = roleRepository.findById(id);
         if (opt.isEmpty()) return bad("角色不存在");
         Role role = opt.get();
@@ -117,7 +112,7 @@ public class RoleController {
 
         permissionService.setRolePermissions(id, List.of());
         roleRepository.deleteById(id);
-        return ResponseEntity.ok(ok("角色已删除"));
+        return ResponseEntity.ok(ApiResult.ok(null, "角色已删除"));
     }
 
     // ==================== 辅助 ====================
@@ -153,22 +148,7 @@ public class RoleController {
         return o == null ? null : String.valueOf(o);
     }
 
-    private Map<String, Object> ok() {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", true);
-        return r;
-    }
-
-    private Map<String, Object> ok(String message) {
-        Map<String, Object> r = ok();
-        r.put("message", message);
-        return r;
-    }
-
-    private ResponseEntity<Map<String, Object>> bad(String error) {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", false);
-        r.put("error", error);
-        return ResponseEntity.badRequest().body(r);
+    private ResponseEntity<ApiResult> bad(String error) {
+        return ResponseEntity.badRequest().body(ApiResult.fail(error));
     }
 }

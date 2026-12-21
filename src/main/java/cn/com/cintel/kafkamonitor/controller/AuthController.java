@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.entity.User;
 import cn.com.cintel.kafkamonitor.repository.UserRepository;
 import cn.com.cintel.kafkamonitor.security.AuditService;
@@ -39,21 +40,20 @@ public class AuthController {
      * 登录（含失败计数与账户锁定）
      */
     @PostMapping("/login")
-    public Map<String, Object> login(@RequestBody Map<String, String> request,
-                                     HttpSession session,
-                                     HttpServletRequest httpRequest) {
-        Map<String, Object> response = new HashMap<>();
+    public ApiResult login(@RequestBody Map<String, String> request,
+                           HttpSession session,
+                           HttpServletRequest httpRequest) {
         String username = request.get("username");
         String password = request.get("password");
 
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
-            return fail(response, "用户名和密码不能为空");
+            return ApiResult.fail("用户名和密码不能为空");
         }
 
         Optional<User> userOpt = userRepository.findByUsername(username);
         if (userOpt.isEmpty()) {
             auditService.logAs(null, username, "LOGIN_FAIL", "USER", username, null, "用户不存在", "FAIL", "用户名或密码错误");
-            return fail(response, "用户名或密码错误");
+            return ApiResult.fail("用户名或密码错误");
         }
 
         User user = userOpt.get();
@@ -62,12 +62,12 @@ public class AuthController {
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now())) {
             long mins = Math.max(1, Duration.between(LocalDateTime.now(), user.getLockedUntil()).toMinutes() + 1);
             auditService.logAs(user.getId(), username, "LOGIN_LOCKED", "USER", username, null, "账户锁定中", "FAIL", "账户已锁定");
-            return fail(response, "账户已锁定，请 " + mins + " 分钟后重试");
+            return ApiResult.fail("账户已锁定，请 " + mins + " 分钟后重试");
         }
 
         if (!Boolean.TRUE.equals(user.getEnabled())) {
             auditService.logAs(user.getId(), username, "LOGIN_FAIL", "USER", username, null, "账户已禁用", "FAIL", "账户已被禁用");
-            return fail(response, "账户已被禁用");
+            return ApiResult.fail("账户已被禁用");
         }
 
         if (!passwordEncoder.matches(password, user.getPassword())) {
@@ -78,13 +78,13 @@ public class AuthController {
                 userRepository.save(user);
                 auditService.logAs(user.getId(), username, "LOGIN_LOCKED", "USER", username, null,
                         "连续失败 " + failed + " 次，锁定 " + LOCK_MINUTES + " 分钟", "FAIL", "账户被锁定");
-                return fail(response, "连续失败 " + failed + " 次，账户已锁定 " + LOCK_MINUTES + " 分钟");
+                return ApiResult.fail("连续失败 " + failed + " 次，账户已锁定 " + LOCK_MINUTES + " 分钟");
             }
             user.setFailedAttempts(failed);
             userRepository.save(user);
             auditService.logAs(user.getId(), username, "LOGIN_FAIL", "USER", username, null,
                     "密码错误(" + failed + "/" + MAX_FAILED_ATTEMPTS + ")", "FAIL", "用户名或密码错误");
-            return fail(response, "用户名或密码错误，还可尝试 " + (MAX_FAILED_ATTEMPTS - failed) + " 次");
+            return ApiResult.fail("用户名或密码错误，还可尝试 " + (MAX_FAILED_ATTEMPTS - failed) + " 次");
         }
 
         // 登录成功
@@ -102,24 +102,20 @@ public class AuthController {
 
         auditService.logAs(user.getId(), username, "LOGIN_SUCCESS", "USER", username, null, "登录成功", "SUCCESS", null);
 
-        response.put("success", true);
-        response.put("message", "登录成功");
-        response.put("data", Map.of(
+        return ApiResult.ok(Map.of(
                 "username", user.getUsername(),
                 "nickname", user.getNickname() != null ? user.getNickname() : user.getUsername(),
                 "mustChangePassword", Boolean.TRUE.equals(user.getMustChangePassword())
-        ));
-        return response;
+        ), "登录成功");
     }
 
     /**
      * 当前登录用户（含角色与权限，供前端做界面权限控制）
      */
     @GetMapping("/user")
-    public Map<String, Object> currentUser(HttpSession session) {
-        Map<String, Object> response = new HashMap<>();
+    public ApiResult currentUser(HttpSession session) {
         Object userObj = session.getAttribute("user");
-        if (userObj == null) return fail(response, "未登录");
+        if (userObj == null) return ApiResult.fail("未登录");
 
         Long userId = null;
         String username = null;
@@ -139,38 +135,35 @@ public class AuthController {
         data.put("nickname", nickname != null ? nickname : username);
         data.put("roles", userId != null ? permissionService.roleCodesOf(userId) : List.of());
         data.put("permissions", userId != null ? permissionService.permissionsOf(userId) : Set.of());
-        response.put("success", true);
-        response.put("data", data);
-        return response;
+        return ApiResult.ok(data);
     }
 
     /**
      * 修改本人密码
      */
     @PostMapping("/change-password")
-    public Map<String, Object> changePassword(@RequestBody Map<String, String> body, HttpSession session) {
-        Map<String, Object> response = new HashMap<>();
+    public ApiResult changePassword(@RequestBody Map<String, String> body, HttpSession session) {
         Object userObj = session.getAttribute("user");
-        if (userObj == null) return fail(response, "未登录");
+        if (userObj == null) return ApiResult.fail("未登录");
 
         Long userId = null;
         if (userObj instanceof Map<?, ?> m && m.get("id") instanceof Number n) userId = n.longValue();
-        if (userId == null) return fail(response, "未登录");
+        if (userId == null) return ApiResult.fail("未登录");
 
         Optional<User> opt = userRepository.findById(userId);
-        if (opt.isEmpty()) return fail(response, "用户不存在");
+        if (opt.isEmpty()) return ApiResult.fail("用户不存在");
         User user = opt.get();
 
         String oldPassword = body.get("oldPassword");
         String newPassword = body.get("newPassword");
         if (oldPassword == null || oldPassword.isBlank() || newPassword == null || newPassword.isBlank()) {
-            return fail(response, "原密码和新密码不能为空");
+            return ApiResult.fail("原密码和新密码不能为空");
         }
         if (!passwordEncoder.matches(oldPassword, user.getPassword())) {
-            return fail(response, "原密码不正确");
+            return ApiResult.fail("原密码不正确");
         }
         if (passwordEncoder.matches(newPassword, user.getPassword())) {
-            return fail(response, "新密码不能与原密码相同");
+            return ApiResult.fail("新密码不能与原密码相同");
         }
 
         user.setPassword(passwordEncoder.encode(newPassword));
@@ -179,27 +172,16 @@ public class AuthController {
         userRepository.save(user);
 
         auditService.logAs(user.getId(), user.getUsername(), "PASSWORD_CHANGE", "USER", user.getUsername(), null, "修改本人密码", "SUCCESS", null);
-        response.put("success", true);
-        response.put("message", "密码修改成功");
-        return response;
+        return ApiResult.ok(null, "密码修改成功");
     }
 
     /**
      * 登出
      */
     @PostMapping("/logout")
-    public Map<String, Object> logout(HttpSession session) {
-        Map<String, Object> response = new HashMap<>();
+    public ApiResult logout(HttpSession session) {
         session.invalidate();
-        response.put("success", true);
-        response.put("message", "已退出登录");
-        return response;
-    }
-
-    private Map<String, Object> fail(Map<String, Object> response, String error) {
-        response.put("success", false);
-        response.put("error", error);
-        return response;
+        return ApiResult.ok(null, "已退出登录");
     }
 
     private String clientIp(HttpServletRequest request) {

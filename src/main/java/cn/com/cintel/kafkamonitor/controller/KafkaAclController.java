@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
@@ -14,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -38,7 +38,7 @@ public class KafkaAclController {
      */
     @RequirePermission(PermCodes.ACL_VIEW)
     @GetMapping("/{clusterName}/acls")
-    public Map<String, Object> describeAcls(
+    public ApiResult describeAcls(
             @PathVariable String clusterName,
             @RequestParam(required = false) String principal,
             @RequestParam(required = false) String host,
@@ -47,16 +47,12 @@ public class KafkaAclController {
             @RequestParam(required = false) String patternType,
             @RequestParam(required = false) String operation,
             @RequestParam(required = false) String permissionType) {
-        Map<String, Object> response = new HashMap<>();
         try {
-            response.put("success", true);
-            response.put("data", aclService.describeAcls(clusterName, principal, host,
+            return ApiResult.ok(aclService.describeAcls(clusterName, principal, host,
                     resourceType, resourceName, patternType, operation, permissionType));
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", rootMessage(e));
+            return ApiResult.fail(rootMessage(e));
         }
-        return response;
     }
 
     /**
@@ -66,17 +62,14 @@ public class KafkaAclController {
     @RequirePermission(PermCodes.ACL_MANAGE)
     @Audit(action = "ACL_CREATE", resourceType = "ACL")
     @PostMapping("/{clusterName}/acls")
-    public Map<String, Object> createAcl(@PathVariable String clusterName,
-                                         @RequestBody Map<String, Object> body) {
-        Map<String, Object> response = new HashMap<>();
+    public ApiResult createAcl(@PathVariable String clusterName,
+                               @RequestBody Map<String, Object> body) {
         try {
             aclService.createAcl(clusterName, body);
-            response.put("success", true);
+            return ApiResult.ok();
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", rootMessage(e));
+            return ApiResult.fail(rootMessage(e));
         }
-        return response;
     }
 
     /**
@@ -85,7 +78,7 @@ public class KafkaAclController {
     @RequirePermission(PermCodes.ACL_MANAGE)
     @Audit(action = "ACL_DELETE", resourceType = "ACL")
     @DeleteMapping("/{clusterName}/acls")
-    public Map<String, Object> deleteAcls(
+    public ApiResult deleteAcls(
             @PathVariable String clusterName,
             @RequestParam(required = false) String principal,
             @RequestParam(required = false) String host,
@@ -94,17 +87,13 @@ public class KafkaAclController {
             @RequestParam(required = false) String patternType,
             @RequestParam(required = false) String operation,
             @RequestParam(required = false) String permissionType) {
-        Map<String, Object> response = new HashMap<>();
         try {
             int deleted = aclService.deleteAcls(clusterName, principal, host,
                     resourceType, resourceName, patternType, operation, permissionType);
-            response.put("success", true);
-            response.put("data", deleted);
+            return ApiResult.ok(deleted);
         } catch (Exception e) {
-            response.put("success", false);
-            response.put("error", rootMessage(e));
+            return ApiResult.fail(rootMessage(e));
         }
-        return response;
     }
 
     /** 取最内层异常消息，避免把 ExecutionException 的包装信息直接抛给前端 */

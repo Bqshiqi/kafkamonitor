@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.entity.AlertEvent;
 import cn.com.cintel.kafkamonitor.entity.AlertNotificationConfig;
 import cn.com.cintel.kafkamonitor.entity.AlertRule;
@@ -45,7 +46,7 @@ public class AlertController {
     // ==================== 规则 ====================
 
     @GetMapping("/rules")
-    public ResponseEntity<Map<String, Object>> listRules(@RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> listRules(@RequestParam(required = false) String cluster) {
         // 与告警事件一致：传入 cluster 时只返回该集群专属规则 + 适用于全部集群（ALL）的规则
         List<AlertRule> rules = (cluster != null && !cluster.isBlank())
                 ? ruleRepository.findByClusterScopeIn(List.of(cluster, "ALL"))
@@ -56,7 +57,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_CREATE", resourceType = "ALERT")
     @PostMapping("/rules")
-    public ResponseEntity<Map<String, Object>> createRule(@RequestBody AlertRule rule) {
+    public ResponseEntity<ApiResult> createRule(@RequestBody AlertRule rule) {
         try {
             AlertRule saved = ruleRepository.save(rule);
             return ok("rule", saved, "规则创建成功");
@@ -68,7 +69,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_UPDATE", resourceType = "ALERT")
     @PutMapping("/rules/{id}")
-    public ResponseEntity<Map<String, Object>> updateRule(@PathVariable Long id, @RequestBody AlertRule rule) {
+    public ResponseEntity<ApiResult> updateRule(@PathVariable Long id, @RequestBody AlertRule rule) {
         try {
             rule.setId(id);
             // 规则编辑表单不含静默字段，未提交时保留原有静默状态（避免编辑规则意外取消静默）
@@ -86,7 +87,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_DELETE", resourceType = "ALERT")
     @DeleteMapping("/rules/{id}")
-    public ResponseEntity<Map<String, Object>> deleteRule(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> deleteRule(@PathVariable Long id) {
         ruleRepository.deleteById(id);
         return ok("message", "规则已删除");
     }
@@ -98,8 +99,8 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_SILENCE", resourceType = "ALERT")
     @PostMapping("/rules/{id}/silence")
-    public ResponseEntity<Map<String, Object>> silenceRule(@PathVariable Long id,
-                                                           @RequestBody(required = false) Map<String, Object> body) {
+    public ResponseEntity<ApiResult> silenceRule(@PathVariable Long id,
+                                                 @RequestBody(required = false) Map<String, Object> body) {
         Optional<AlertRule> opt = ruleRepository.findById(id);
         if (opt.isEmpty()) return bad("规则不存在");
 
@@ -134,7 +135,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_UNSILENCE", resourceType = "ALERT")
     @DeleteMapping("/rules/{id}/silence")
-    public ResponseEntity<Map<String, Object>> cancelSilence(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> cancelSilence(@PathVariable Long id) {
         Optional<AlertRule> opt = ruleRepository.findById(id);
         if (opt.isEmpty()) return bad("规则不存在");
         AlertRule rule = opt.get();
@@ -147,14 +148,14 @@ public class AlertController {
     // ==================== 通知渠道 ====================
 
     @GetMapping("/notifications")
-    public ResponseEntity<Map<String, Object>> listNotifications() {
+    public ResponseEntity<ApiResult> listNotifications() {
         return ok("channels", configRepository.findAll());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_CHANNEL_CREATE", resourceType = "ALERT")
     @PostMapping("/notifications")
-    public ResponseEntity<Map<String, Object>> createNotification(@RequestBody AlertNotificationConfig cfg) {
+    public ResponseEntity<ApiResult> createNotification(@RequestBody AlertNotificationConfig cfg) {
         try {
             AlertNotificationConfig saved = configRepository.save(cfg);
             return ok("channel", saved, "渠道创建成功");
@@ -166,7 +167,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_CHANNEL_UPDATE", resourceType = "ALERT")
     @PutMapping("/notifications/{id}")
-    public ResponseEntity<Map<String, Object>> updateNotification(@PathVariable Long id, @RequestBody AlertNotificationConfig cfg) {
+    public ResponseEntity<ApiResult> updateNotification(@PathVariable Long id, @RequestBody AlertNotificationConfig cfg) {
         try {
             cfg.setId(id);
             AlertNotificationConfig saved = configRepository.save(cfg);
@@ -179,14 +180,14 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_CHANNEL_DELETE", resourceType = "ALERT")
     @DeleteMapping("/notifications/{id}")
-    public ResponseEntity<Map<String, Object>> deleteNotification(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> deleteNotification(@PathVariable Long id) {
         configRepository.deleteById(id);
         return ok("message", "渠道已删除");
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @PostMapping("/test/{configId}")
-    public ResponseEntity<Map<String, Object>> testNotification(@PathVariable Long configId) {
+    public ResponseEntity<ApiResult> testNotification(@PathVariable Long configId) {
         Optional<AlertNotificationConfig> cfg = configRepository.findById(configId);
         if (cfg.isEmpty()) {
             return bad("渠道不存在");
@@ -202,8 +203,8 @@ public class AlertController {
     // ==================== 事件 ====================
 
     @GetMapping("/events")
-    public ResponseEntity<Map<String, Object>> listEvents(@RequestParam(required = false) String status,
-                                                         @RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> listEvents(@RequestParam(required = false) String status,
+                                                @RequestParam(required = false) String cluster) {
         try {
             Pageable pageable = PageRequest.of(0, EVENT_LIST_LIMIT, Sort.by(Sort.Direction.DESC, "lastFiredAt"));
             List<AlertEvent> events;
@@ -225,7 +226,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_HANDLE)
     @Audit(action = "ALERT_RESOLVE", resourceType = "ALERT")
     @PostMapping("/events/{id}/resolve")
-    public ResponseEntity<Map<String, Object>> resolveEvent(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> resolveEvent(@PathVariable Long id) {
         Optional<AlertEvent> opt = eventRepository.findById(id);
         if (opt.isEmpty()) return bad("事件不存在");
         AlertEvent event = opt.get();
@@ -238,7 +239,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_EVENT_CLEANUP", resourceType = "ALERT")
     @DeleteMapping("/events")
-    public ResponseEntity<Map<String, Object>> cleanupEvents() {
+    public ResponseEntity<ApiResult> cleanupEvents() {
         eventRepository.deleteResolvedBefore(java.time.LocalDateTime.now().minusDays(7));
         return ok("message", "已清理 7 天前已恢复的事件");
     }
@@ -248,7 +249,7 @@ public class AlertController {
     /** 单条标记已读 */
     @RequirePermission(PermCodes.ALERT_HANDLE)
     @PostMapping("/events/{id}/read")
-    public ResponseEntity<Map<String, Object>> readEvent(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> readEvent(@PathVariable Long id) {
         Optional<AlertEvent> opt = eventRepository.findById(id);
         if (opt.isEmpty()) return bad("事件不存在");
         AlertEvent event = opt.get();
@@ -260,7 +261,7 @@ public class AlertController {
     /** 一键已读：不传 cluster 时标记全部未读事件，传 cluster 时仅标记该集群 */
     @RequirePermission(PermCodes.ALERT_HANDLE)
     @PostMapping("/events/read-all")
-    public ResponseEntity<Map<String, Object>> readAllEvents(@RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> readAllEvents(@RequestParam(required = false) String cluster) {
         int count;
         if (cluster != null && !cluster.isBlank()) {
             count = eventRepository.markAllReadByCluster(cluster, java.time.LocalDateTime.now());
@@ -272,7 +273,7 @@ public class AlertController {
 
     /** 未读数量：不传 cluster 时统计全部 */
     @GetMapping("/events/unread-count")
-    public ResponseEntity<Map<String, Object>> unreadCount(@RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> unreadCount(@RequestParam(required = false) String cluster) {
         long count = (cluster != null && !cluster.isBlank())
                 ? eventRepository.countByReadFlagFalseAndClusterName(cluster)
                 : eventRepository.countByReadFlagFalse();
@@ -281,25 +282,15 @@ public class AlertController {
 
     // ==================== 辅助 ====================
 
-    private ResponseEntity<Map<String, Object>> ok(String key, Object data) {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", true);
-        r.put(key, data);
-        return ResponseEntity.ok(r);
+    private ResponseEntity<ApiResult> ok(String key, Object data) {
+        return ResponseEntity.ok(ApiResult.ok().with(key, data));
     }
 
-    private ResponseEntity<Map<String, Object>> ok(String key, Object data, String message) {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", true);
-        r.put(key, data);
-        r.put("message", message);
-        return ResponseEntity.ok(r);
+    private ResponseEntity<ApiResult> ok(String key, Object data, String message) {
+        return ResponseEntity.ok(ApiResult.ok(null, message).with(key, data));
     }
 
-    private ResponseEntity<Map<String, Object>> bad(String error) {
-        Map<String, Object> r = new HashMap<>();
-        r.put("success", false);
-        r.put("error", error);
-        return ResponseEntity.badRequest().body(r);
+    private ResponseEntity<ApiResult> bad(String error) {
+        return ResponseEntity.badRequest().body(ApiResult.fail(error));
     }
 }

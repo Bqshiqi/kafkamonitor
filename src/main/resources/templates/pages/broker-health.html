@@ -42,19 +42,21 @@
         </div>
     </div>
 
-    <script>
+    <script type="module">
+      import { currentCluster } from '/js/shared/cluster-context.js';
+      import { API_BASE, httpGet } from '/js/shared/http-request.js';
+
       let bhTimer = null;
       let leaderChart = null;
 
       async function loadBrokerHealth() {
         try {
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/health/cluster');
-          const data = await res.json();
-          if (!data.success || !data.data || data.data.success === false) {
-            showToast('获取集群健康失败: ' + (data.error || (data.data && data.data.error) || ''), 'error');
+          const result = await httpGet(API_BASE + '/' + currentCluster() + '/health/cluster');
+          if (!result.success || !result.data || result.data.success === false) {
+            showToast('获取集群健康失败: ' + (result.error || (result.data && result.data.error) || ''), 'error');
             return;
           }
-          const h = data.data;
+          const h = result.data;
           setText('bhTotalPartitions', h.totalPartitions);
           setText('bhUR', h.underReplicatedPartitions, h.underReplicatedPartitions > 0);
           setText('bhOffline', h.offlinePartitions, h.offlinePartitions > 0);
@@ -90,9 +92,8 @@
         const body = document.getElementById('partitionIssueBody');
         const empty = document.getElementById('partitionIssueEmpty');
         try {
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/health/partitions');
-          const data = await res.json();
-          const list = (data.success && data.data) ? data.data : [];
+          const result = await httpGet(API_BASE + '/' + currentCluster() + '/health/partitions');
+          const list = (result.success && result.data) ? result.data : [];
           if (list.length === 0) {
             body.innerHTML = '';
             if (empty) empty.style.display = 'block';
@@ -125,6 +126,11 @@
         if (bhTimer) { clearInterval(bhTimer); bhTimer = null; }
         if (on) bhTimer = setInterval(loadBrokerHealth, 60000);
       }
+
+      // 兼容桥：app.js 的 initPage() 仍按全局函数调用 loadBrokerHealth；
+      // 模板中的 onclick/onchange 也引用全局函数名。两者都从 window 解析。
+      window.loadBrokerHealth = loadBrokerHealth;
+      window.toggleBrokerHealthAuto = toggleBrokerHealthAuto;
 
       document.addEventListener('DOMContentLoaded', function () {
         const cb = document.getElementById('bhAuto');
