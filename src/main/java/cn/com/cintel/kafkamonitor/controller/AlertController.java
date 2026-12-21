@@ -14,8 +14,10 @@ import cn.com.cintel.kafkamonitor.service.NotificationService;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -46,7 +48,7 @@ public class AlertController {
     // ==================== 规则 ====================
 
     @GetMapping("/rules")
-    public ResponseEntity<ApiResult> listRules(@RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> listRules(@RequestParam(required = false) String cluster) throws Exception {
         // 与告警事件一致：传入 cluster 时只返回该集群专属规则 + 适用于全部集群（ALL）的规则
         List<AlertRule> rules = (cluster != null && !cluster.isBlank())
                 ? ruleRepository.findByClusterScopeIn(List.of(cluster, "ALL"))
@@ -57,37 +59,29 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_CREATE", resourceType = "ALERT")
     @PostMapping("/rules")
-    public ResponseEntity<ApiResult> createRule(@RequestBody AlertRule rule) {
-        try {
-            AlertRule saved = ruleRepository.save(rule);
-            return ok("rule", saved, "规则创建成功");
-        } catch (Exception e) {
-            return bad("创建失败: " + e.getMessage());
-        }
+    public ResponseEntity<ApiResult> createRule(@RequestBody AlertRule rule) throws Exception {
+        AlertRule saved = ruleRepository.save(rule);
+        return ok("rule", saved, "规则创建成功");
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_UPDATE", resourceType = "ALERT")
     @PutMapping("/rules/{id}")
-    public ResponseEntity<ApiResult> updateRule(@PathVariable Long id, @RequestBody AlertRule rule) {
-        try {
-            rule.setId(id);
-            // 规则编辑表单不含静默字段，未提交时保留原有静默状态（避免编辑规则意外取消静默）
-            ruleRepository.findById(id).ifPresent(existing -> {
-                if (rule.getSilenceUntil() == null) rule.setSilenceUntil(existing.getSilenceUntil());
-                if (rule.getSilenceReason() == null) rule.setSilenceReason(existing.getSilenceReason());
-            });
-            AlertRule saved = ruleRepository.save(rule);
-            return ok("rule", saved, "规则更新成功");
-        } catch (Exception e) {
-            return bad("更新失败: " + e.getMessage());
-        }
+    public ResponseEntity<ApiResult> updateRule(@PathVariable Long id, @RequestBody AlertRule rule) throws Exception {
+        rule.setId(id);
+        // 规则编辑表单不含静默字段，未提交时保留原有静默状态（避免编辑规则意外取消静默）
+        ruleRepository.findById(id).ifPresent(existing -> {
+            if (rule.getSilenceUntil() == null) rule.setSilenceUntil(existing.getSilenceUntil());
+            if (rule.getSilenceReason() == null) rule.setSilenceReason(existing.getSilenceReason());
+        });
+        AlertRule saved = ruleRepository.save(rule);
+        return ok("rule", saved, "规则更新成功");
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_DELETE", resourceType = "ALERT")
     @DeleteMapping("/rules/{id}")
-    public ResponseEntity<ApiResult> deleteRule(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> deleteRule(@PathVariable Long id) throws Exception {
         ruleRepository.deleteById(id);
         return ok("message", "规则已删除");
     }
@@ -100,7 +94,7 @@ public class AlertController {
     @Audit(action = "ALERT_RULE_SILENCE", resourceType = "ALERT")
     @PostMapping("/rules/{id}/silence")
     public ResponseEntity<ApiResult> silenceRule(@PathVariable Long id,
-                                                 @RequestBody(required = false) Map<String, Object> body) {
+                                                 @RequestBody(required = false) Map<String, Object> body) throws Exception {
         Optional<AlertRule> opt = ruleRepository.findById(id);
         if (opt.isEmpty()) return bad("规则不存在");
 
@@ -135,7 +129,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_RULE_UNSILENCE", resourceType = "ALERT")
     @DeleteMapping("/rules/{id}/silence")
-    public ResponseEntity<ApiResult> cancelSilence(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> cancelSilence(@PathVariable Long id) throws Exception {
         Optional<AlertRule> opt = ruleRepository.findById(id);
         if (opt.isEmpty()) return bad("规则不存在");
         AlertRule rule = opt.get();
@@ -148,85 +142,69 @@ public class AlertController {
     // ==================== 通知渠道 ====================
 
     @GetMapping("/notifications")
-    public ResponseEntity<ApiResult> listNotifications() {
+    public ResponseEntity<ApiResult> listNotifications() throws Exception {
         return ok("channels", configRepository.findAll());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_CHANNEL_CREATE", resourceType = "ALERT")
     @PostMapping("/notifications")
-    public ResponseEntity<ApiResult> createNotification(@RequestBody AlertNotificationConfig cfg) {
-        try {
-            AlertNotificationConfig saved = configRepository.save(cfg);
-            return ok("channel", saved, "渠道创建成功");
-        } catch (Exception e) {
-            return bad("创建失败: " + e.getMessage());
-        }
+    public ResponseEntity<ApiResult> createNotification(@RequestBody AlertNotificationConfig cfg) throws Exception {
+        AlertNotificationConfig saved = configRepository.save(cfg);
+        return ok("channel", saved, "渠道创建成功");
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_CHANNEL_UPDATE", resourceType = "ALERT")
     @PutMapping("/notifications/{id}")
-    public ResponseEntity<ApiResult> updateNotification(@PathVariable Long id, @RequestBody AlertNotificationConfig cfg) {
-        try {
-            cfg.setId(id);
-            AlertNotificationConfig saved = configRepository.save(cfg);
-            return ok("channel", saved, "渠道更新成功");
-        } catch (Exception e) {
-            return bad("更新失败: " + e.getMessage());
-        }
+    public ResponseEntity<ApiResult> updateNotification(@PathVariable Long id, @RequestBody AlertNotificationConfig cfg) throws Exception {
+        cfg.setId(id);
+        AlertNotificationConfig saved = configRepository.save(cfg);
+        return ok("channel", saved, "渠道更新成功");
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_CHANNEL_DELETE", resourceType = "ALERT")
     @DeleteMapping("/notifications/{id}")
-    public ResponseEntity<ApiResult> deleteNotification(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> deleteNotification(@PathVariable Long id) throws Exception {
         configRepository.deleteById(id);
         return ok("message", "渠道已删除");
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @PostMapping("/test/{configId}")
-    public ResponseEntity<ApiResult> testNotification(@PathVariable Long configId) {
+    public ResponseEntity<ApiResult> testNotification(@PathVariable Long configId) throws Exception {
         Optional<AlertNotificationConfig> cfg = configRepository.findById(configId);
         if (cfg.isEmpty()) {
             return bad("渠道不存在");
         }
-        try {
-            notificationService.sendTest(cfg.get());
-            return ok("message", "测试通知已发送，请检查接收端");
-        } catch (Exception e) {
-            return bad("发送失败: " + e.getMessage());
-        }
+        notificationService.sendTest(cfg.get());
+        return ok("message", "测试通知已发送，请检查接收端");
     }
 
     // ==================== 事件 ====================
 
     @GetMapping("/events")
     public ResponseEntity<ApiResult> listEvents(@RequestParam(required = false) String status,
-                                                @RequestParam(required = false) String cluster) {
-        try {
-            Pageable pageable = PageRequest.of(0, EVENT_LIST_LIMIT, Sort.by(Sort.Direction.DESC, "lastFiredAt"));
-            List<AlertEvent> events;
-            if (cluster != null && !cluster.isBlank()) {
-                // 已选定集群：只返回该集群的事件（可选按状态过滤）
-                events = eventRepository.findByClusterNameAndStatus(cluster,
-                        (status != null && !status.isBlank()) ? status : "FIRING", pageable);
-            } else if (status != null && !status.isBlank()) {
-                events = eventRepository.findByStatus(status, pageable);
-            } else {
-                events = eventRepository.findAll(pageable).getContent();
-            }
-            return ok("events", events);
-        } catch (Exception e) {
-            return bad("查询失败: " + e.getMessage());
+                                                @RequestParam(required = false) String cluster) throws Exception {
+        Pageable pageable = PageRequest.of(0, EVENT_LIST_LIMIT, Sort.by(Sort.Direction.DESC, "lastFiredAt"));
+        List<AlertEvent> events;
+        if (cluster != null && !cluster.isBlank()) {
+            // 已选定集群：只返回该集群的事件（可选按状态过滤）
+            events = eventRepository.findByClusterNameAndStatus(cluster,
+                    (status != null && !status.isBlank()) ? status : "FIRING", pageable);
+        } else if (status != null && !status.isBlank()) {
+            events = eventRepository.findByStatus(status, pageable);
+        } else {
+            events = eventRepository.findAll(pageable).getContent();
         }
+        return ok("events", events);
     }
 
     @RequirePermission(PermCodes.ALERT_HANDLE)
     @Audit(action = "ALERT_RESOLVE", resourceType = "ALERT")
     @PostMapping("/events/{id}/resolve")
-    public ResponseEntity<ApiResult> resolveEvent(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> resolveEvent(@PathVariable Long id) throws Exception {
         Optional<AlertEvent> opt = eventRepository.findById(id);
         if (opt.isEmpty()) return bad("事件不存在");
         AlertEvent event = opt.get();
@@ -239,7 +217,7 @@ public class AlertController {
     @RequirePermission(PermCodes.ALERT_MANAGE)
     @Audit(action = "ALERT_EVENT_CLEANUP", resourceType = "ALERT")
     @DeleteMapping("/events")
-    public ResponseEntity<ApiResult> cleanupEvents() {
+    public ResponseEntity<ApiResult> cleanupEvents() throws Exception {
         eventRepository.deleteResolvedBefore(java.time.LocalDateTime.now().minusDays(7));
         return ok("message", "已清理 7 天前已恢复的事件");
     }
@@ -249,7 +227,7 @@ public class AlertController {
     /** 单条标记已读 */
     @RequirePermission(PermCodes.ALERT_HANDLE)
     @PostMapping("/events/{id}/read")
-    public ResponseEntity<ApiResult> readEvent(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> readEvent(@PathVariable Long id) throws Exception {
         Optional<AlertEvent> opt = eventRepository.findById(id);
         if (opt.isEmpty()) return bad("事件不存在");
         AlertEvent event = opt.get();
@@ -261,7 +239,7 @@ public class AlertController {
     /** 一键已读：不传 cluster 时标记全部未读事件，传 cluster 时仅标记该集群 */
     @RequirePermission(PermCodes.ALERT_HANDLE)
     @PostMapping("/events/read-all")
-    public ResponseEntity<ApiResult> readAllEvents(@RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> readAllEvents(@RequestParam(required = false) String cluster) throws Exception {
         int count;
         if (cluster != null && !cluster.isBlank()) {
             count = eventRepository.markAllReadByCluster(cluster, java.time.LocalDateTime.now());
@@ -273,7 +251,7 @@ public class AlertController {
 
     /** 未读数量：不传 cluster 时统计全部 */
     @GetMapping("/events/unread-count")
-    public ResponseEntity<ApiResult> unreadCount(@RequestParam(required = false) String cluster) {
+    public ResponseEntity<ApiResult> unreadCount(@RequestParam(required = false) String cluster) throws Exception {
         long count = (cluster != null && !cluster.isBlank())
                 ? eventRepository.countByReadFlagFalseAndClusterName(cluster)
                 : eventRepository.countByReadFlagFalse();
@@ -291,6 +269,6 @@ public class AlertController {
     }
 
     private ResponseEntity<ApiResult> bad(String error) {
-        return ResponseEntity.badRequest().body(ApiResult.fail(error));
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
     }
 }

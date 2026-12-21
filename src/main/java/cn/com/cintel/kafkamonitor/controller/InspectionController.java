@@ -74,17 +74,13 @@ public class InspectionController {
     @RequirePermission(PermCodes.INSPECTION_RUN)
     public ApiResult run(@RequestParam("cluster") String cluster,
                          @RequestParam(value = "range", defaultValue = "REALTIME") String range,
-                         HttpSession session) {
+                         HttpSession session) throws Exception {
         if (cluster == null || cluster.isBlank()) {
             return ApiResult.fail("缺少集群参数");
         }
-        try {
-            InspectionReportResult result = inspectionService.runInspection(
-                    cluster, "MANUAL", range, currentUsername(session));
-            return ApiResult.ok(result);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+        InspectionReportResult result = inspectionService.runInspection(
+                cluster, "MANUAL", range, currentUsername(session));
+        return ApiResult.ok(result);
     }
 
     // ==================== 历史报告 ====================
@@ -95,44 +91,36 @@ public class InspectionController {
     public ApiResult list(@RequestParam("cluster") String cluster,
                           @RequestParam(value = "date", required = false) String date,
                           @RequestParam(value = "page", defaultValue = "0") int page,
-                          @RequestParam(value = "size", defaultValue = "20") int size) {
-        try {
-            Page<InspectionReportSummary> p = inspectionService.listReports(cluster, parseDate(date), page, size);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("content", p.getContent());
-            data.put("total", p.getTotalElements());
-            data.put("page", p.getNumber());
-            data.put("size", p.getSize());
-            data.put("totalPages", p.getTotalPages());
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+                          @RequestParam(value = "size", defaultValue = "20") int size) throws Exception {
+        Page<InspectionReportSummary> p = inspectionService.listReports(cluster, parseDate(date), page, size);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("content", p.getContent());
+        data.put("total", p.getTotalElements());
+        data.put("page", p.getNumber());
+        data.put("size", p.getSize());
+        data.put("totalPages", p.getTotalPages());
+        return ApiResult.ok(data);
     }
 
     /** 当天报告汇总（当天全部报告列表，不做多次对比） */
     @GetMapping("/reports/daily-summary")
     @RequirePermission(PermCodes.INSPECTION_VIEW)
     public ApiResult dailySummary(@RequestParam("cluster") String cluster,
-                                  @RequestParam(value = "date", required = false) String date) {
-        try {
-            LocalDate d = parseDate(date);
-            if (d == null) d = LocalDate.now();
-            List<InspectionReportSummary> reports = inspectionService.listReportsOfDay(cluster, d);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("date", d.toString());
-            data.put("count", reports.size());
-            data.put("reports", reports);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+                                  @RequestParam(value = "date", required = false) String date) throws Exception {
+        LocalDate d = parseDate(date);
+        if (d == null) d = LocalDate.now();
+        List<InspectionReportSummary> reports = inspectionService.listReportsOfDay(cluster, d);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("date", d.toString());
+        data.put("count", reports.size());
+        data.put("reports", reports);
+        return ApiResult.ok(data);
     }
 
     /** 报告详情 */
     @GetMapping("/reports/{id}")
     @RequirePermission(PermCodes.INSPECTION_VIEW)
-    public ApiResult detail(@PathVariable("id") Long id) {
+    public ApiResult detail(@PathVariable("id") Long id) throws Exception {
         InspectionReportResult result = inspectionService.getReportDetail(id);
         if (result == null) {
             return ApiResult.fail("报告不存在或已被清理");
@@ -143,7 +131,7 @@ public class InspectionController {
     /** 导出 PDF（直接下载） */
     @GetMapping("/reports/{id}/export")
     @RequirePermission(PermCodes.INSPECTION_EXPORT)
-    public ResponseEntity<byte[]> export(@PathVariable("id") Long id) {
+    public ResponseEntity<byte[]> export(@PathVariable("id") Long id) throws Exception {
         InspectionReportResult report = inspectionService.getReportDetail(id);
         if (report == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "报告不存在或已被清理");
@@ -168,13 +156,9 @@ public class InspectionController {
     /** 删除报告 */
     @DeleteMapping("/reports/{id}")
     @RequirePermission(PermCodes.INSPECTION_RUN)
-    public ApiResult delete(@PathVariable("id") Long id) {
-        try {
-            boolean ok = inspectionService.deleteReport(id);
-            return ok ? ApiResult.ok() : ApiResult.fail("报告不存在");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult delete(@PathVariable("id") Long id) throws Exception {
+        boolean ok = inspectionService.deleteReport(id);
+        return ok ? ApiResult.ok() : ApiResult.fail("报告不存在");
     }
 
     // ==================== 巡检项配置 ====================
@@ -182,25 +166,17 @@ public class InspectionController {
     /** 查询全部巡检项配置（含默认值） */
     @GetMapping("/config")
     @RequirePermission(PermCodes.INSPECTION_VIEW)
-    public ApiResult getConfig() {
-        try {
-            return ApiResult.ok(configService.listConfigs());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getConfig() throws Exception {
+        return ApiResult.ok(configService.listConfigs());
     }
 
     /** 批量更新巡检项配置（阈值 / 启用 / 严重级别 / 建议；权重固定不可改） */
     @PutMapping("/config")
     @RequirePermission(PermCodes.INSPECTION_CONFIG)
     public ApiResult updateConfig(@RequestBody List<InspectionItemConfigView> updates,
-                                  HttpSession session) {
-        try {
-            int count = configService.updateConfigs(updates, currentUsername(session));
-            return ApiResult.ok(count);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+                                  HttpSession session) throws Exception {
+        int count = configService.updateConfigs(updates, currentUsername(session));
+        return ApiResult.ok(count);
     }
 
     // ==================== 定时巡检配置 ====================
@@ -208,28 +184,20 @@ public class InspectionController {
     /** 查询定时巡检配置 */
     @GetMapping("/schedule")
     @RequirePermission(PermCodes.INSPECTION_VIEW)
-    public ApiResult getSchedule() {
-        try {
-            return ApiResult.ok(currentSchedule());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getSchedule() throws Exception {
+        return ApiResult.ok(currentSchedule());
     }
 
     /** 更新定时巡检配置（开关 + cron，cron 提交时校验格式） */
     @PutMapping("/schedule")
     @RequirePermission(PermCodes.INSPECTION_CONFIG)
-    public ApiResult updateSchedule(@RequestBody InspectionScheduleConfig body, HttpSession session) {
-        try {
-            if (body.getCron() != null && !body.getCron().isBlank()
-                    && !InspectionConfigService.isValidCron(body.getCron())) {
-                return ApiResult.fail("cron 表达式格式不正确（示例：0 0 8 * * ? 表示每天 08:00）");
-            }
-            configService.updateSchedule(body.getEnabled(), body.getCron(), currentUsername(session));
-            return ApiResult.ok(currentSchedule());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
+    public ApiResult updateSchedule(@RequestBody InspectionScheduleConfig body, HttpSession session) throws Exception {
+        if (body.getCron() != null && !body.getCron().isBlank()
+                && !InspectionConfigService.isValidCron(body.getCron())) {
+            return ApiResult.fail("cron 表达式格式不正确（示例：0 0 8 * * ? 表示每天 08:00）");
         }
+        configService.updateSchedule(body.getEnabled(), body.getCron(), currentUsername(session));
+        return ApiResult.ok(currentSchedule());
     }
 
     private InspectionScheduleConfig currentSchedule() {

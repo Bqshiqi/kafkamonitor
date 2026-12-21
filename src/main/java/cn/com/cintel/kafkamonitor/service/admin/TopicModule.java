@@ -49,16 +49,19 @@ public class TopicModule {
     private final TopicRecordRepository topicRecordRepository;
     private final ConsumerStatTopicRepository statTopicRepository;
     private final ConsumerGroupModule consumerGroupModule;
+    private final TopologyAssembler topologyAssembler;
 
     public TopicModule(KafkaAdminService adminService, AdminCall adminCall,
                        TopicRecordRepository topicRecordRepository,
                        ConsumerStatTopicRepository statTopicRepository,
-                       ConsumerGroupModule consumerGroupModule) {
+                       ConsumerGroupModule consumerGroupModule,
+                       TopologyAssembler topologyAssembler) {
         this.adminService = adminService;
         this.adminCall = adminCall;
         this.topicRecordRepository = topicRecordRepository;
         this.statTopicRepository = statTopicRepository;
         this.consumerGroupModule = consumerGroupModule;
+        this.topologyAssembler = topologyAssembler;
     }
 
     // ==================== 列表 / 持久化 / 回退 ====================
@@ -581,110 +584,18 @@ public class TopicModule {
 
     /** Topic 管理页（主从视图）聚合数据：Topic 列表 + 每个 Topic 的订阅情况。 */
     public Map<String, Object> getTopicsOverview(String clusterName) {
-        Map<String, Object> result = new HashMap<>();
-
-        List<Map<String, Object>> topicList = new ArrayList<>();
-        Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+        List<TopicInfo> topics = Collections.emptyList();
+        List<ConsumerGroupInfo> groups = Collections.emptyList();
         try {
-            for (TopicInfo t : listTopics(clusterName, false)) {
-                int partitionCount = t.getPartitions() != null ? t.getPartitions().size() : 0;
-                int replicationFactor = (t.getPartitions() != null && !t.getPartitions().isEmpty())
-                        ? t.getPartitions().get(0).getReplicas().size() : 0;
-                long totalMessages = 0;
-                List<Map<String, Object>> partitions = new ArrayList<>();
-                if (t.getPartitions() != null) {
-                    for (TopicInfo.PartitionInfo p : t.getPartitions()) {
-                        totalMessages += p.getLatestOffset();
-                        Map<String, Object> pm = new LinkedHashMap<>();
-                        pm.put("partition", p.getPartition());
-                        pm.put("leader", p.getLeader());
-                        pm.put("replicas", p.getReplicas());
-                        pm.put("isr", p.getIsr());
-                        pm.put("earliestOffset", p.getEarliestOffset());
-                        pm.put("latestOffset", p.getLatestOffset());
-                        partitions.add(pm);
-                    }
-                }
-                Map<String, Object> tm = new LinkedHashMap<>();
-                tm.put("name", t.getName());
-                tm.put("internal", t.isInternal());
-                tm.put("partitionCount", partitionCount);
-                tm.put("replicationFactor", replicationFactor);
-                tm.put("totalMessages", totalMessages);
-                tm.put("partitions", partitions);
-                tm.put("consumerGroupCount", 0);
-                tm.put("totalLag", 0L);
-                tm.put("consumers", new ArrayList<Map<String, Object>>());
-                topicList.add(tm);
-                byName.put(t.getName(), tm);
-            }
+            topics = listTopics(clusterName, false);
         } catch (Exception e) {
             log.debug("Topic 概览获取 Topic 列表失败: {}", e.getMessage());
         }
-
-        int groupCount = 0;
-        int linkCount = 0;
-        long globalLag = 0;
         try {
-            List<ConsumerGroupInfo> groupList = consumerGroupModule.listConsumerGroupsWithOffsets(clusterName);
-            groupCount = groupList.size();
-            for (ConsumerGroupInfo g : groupList) {
-                if (g.getOffsets() == null || g.getOffsets().isEmpty()) continue;
-                Map<String, List<ConsumerGroupInfo.TopicOffsetInfo>> byTopic = new LinkedHashMap<>();
-                for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
-                    byTopic.computeIfAbsent(o.getTopic(), k -> new ArrayList<>()).add(o);
-                }
-                for (Map.Entry<String, List<ConsumerGroupInfo.TopicOffsetInfo>> entry : byTopic.entrySet()) {
-                    Map<String, Object> owner = byName.get(entry.getKey());
-                    if (owner == null) continue;
-
-                    long tTotal = 0, tCommitted = 0, tLag = 0;
-                    List<Integer> partitions = new ArrayList<>();
-                    for (ConsumerGroupInfo.TopicOffsetInfo o : entry.getValue()) {
-                        tTotal += o.getLogEndOffset();
-                        tCommitted += o.getCurrentOffset();
-                        tLag += o.getLag();
-                        partitions.add(o.getPartition());
-                    }
-                    Collections.sort(partitions);
-                    linkCount++;
-                    globalLag += tLag;
-
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> consumers = (List<Map<String, Object>>) owner.get("consumers");
-                    Map<String, Object> c = new LinkedHashMap<>();
-                    c.put("groupId", g.getGroupId());
-                    c.put("state", g.getState());
-                    c.put("memberCount", g.getMembers() != null ? g.getMembers().size() : 0);
-                    c.put("partitionCount", partitions.size());
-                    c.put("partitions", partitions);
-                    c.put("totalOffset", tTotal);
-                    c.put("committedOffset", tCommitted);
-                    c.put("lag", tLag);
-                    consumers.add(c);
-
-                    owner.put("consumerGroupCount", consumers.size());
-                    owner.put("totalLag", ((Number) owner.get("totalLag")).longValue() + tLag);
-                }
-            }
+            groups = consumerGroupModule.listConsumerGroupsWithOffsets(clusterName);
         } catch (Exception e) {
             log.debug("Topic 概览获取消费者组失败: {}", e.getMessage());
         }
-
-        int subscribed = 0;
-        for (Map<String, Object> t : topicList) {
-            if (((Number) t.get("consumerGroupCount")).intValue() > 0) subscribed++;
-        }
-        Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("topicCount", topicList.size());
-        stats.put("subscribedCount", subscribed);
-        stats.put("unsubscribedCount", topicList.size() - subscribed);
-        stats.put("groupCount", groupCount);
-        stats.put("linkCount", linkCount);
-        stats.put("totalLag", globalLag);
-
-        result.put("topics", topicList);
-        result.put("stats", stats);
-        return result;
+        return topologyAssembler.toTopicsOverview(topics, groups);
     }
 }

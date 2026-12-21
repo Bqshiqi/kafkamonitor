@@ -9,6 +9,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,17 +30,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void illegalArgumentReturns400WithSuccessFalse() throws Exception {
+    void illegalArgumentReturns200WithSuccessFalse() throws Exception {
         mockMvc.perform(get("/probe/illegal"))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error").value("参数非法"));
     }
 
     @Test
-    void unknownRuntimeExceptionReturns500WithSuccessFalse() throws Exception {
+    void unknownRuntimeExceptionReturns200WithSuccessFalse() throws Exception {
         mockMvc.perform(get("/probe/boom"))
-                .andExpect(status().isInternalServerError())
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error").value("boom"));
     }
@@ -51,7 +56,7 @@ class GlobalExceptionHandlerTest {
     @Test
     void rootCauseMessageIsUsedForWrappedException() throws Exception {
         mockMvc.perform(get("/probe/wrapped"))
-                .andExpect(status().isInternalServerError())
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error").value("root cause"));
     }
@@ -64,7 +69,19 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.data").value("hello"));
     }
 
-    /** 测试用 controller：只抛出受控异常，不连任何外部系统 */
+    /** 批量删除的逐项结果属于 data 载荷，Advice 不得干扰 */
+    @Test
+    void batchDeleteItemsAreNotTouchedByAdvice() throws Exception {
+        mockMvc.perform(get("/probe/batch-delete"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.results[0].success").value(false))
+                .andExpect(jsonPath("$.data.results[0].message").value("内部 Topic 不允许删除"))
+                .andExpect(jsonPath("$.data.results[1].success").value(true))
+                .andExpect(jsonPath("$.data.failCount").value(1));
+    }
+
+    /** 测试用 controller：只抛出受控异常或返回固定 data，不连任何外部系统 */
     @RestController
     static class ProbeController {
 
@@ -91,6 +108,26 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/probe/ok")
         public ApiResult ok() {
             return ApiResult.ok("hello");
+        }
+
+        @GetMapping("/probe/batch-delete")
+        public ApiResult batchDelete() {
+            List<Map<String, Object>> results = new ArrayList<>();
+            Map<String, Object> skipped = new LinkedHashMap<>();
+            skipped.put("topic", "__internal");
+            skipped.put("success", false);
+            skipped.put("message", "内部 Topic 不允许删除");
+            results.add(skipped);
+            Map<String, Object> deleted = new LinkedHashMap<>();
+            deleted.put("topic", "orders");
+            deleted.put("success", true);
+            deleted.put("message", "已删除");
+            results.add(deleted);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("results", results);
+            data.put("successCount", 1);
+            data.put("failCount", 1);
+            return ApiResult.ok(data, "批量删除完成");
         }
     }
 }

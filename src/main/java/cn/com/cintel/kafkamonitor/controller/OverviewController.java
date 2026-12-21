@@ -53,28 +53,20 @@ public class OverviewController {
      * 当前集群健康摘要（单集群）
      */
     @GetMapping("/cluster/{clusterName}")
-    public ApiResult overviewOne(@PathVariable String clusterName) {
-        try {
-            return ApiResult.ok(buildSummary(clusterName));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult overviewOne(@PathVariable String clusterName) throws Exception {
+        return ApiResult.ok(buildSummary(clusterName));
     }
 
     /**
      * 全部启用集群的健康摘要（保留给需要跨集群聚合的场景）
      */
     @GetMapping("/clusters")
-    public ApiResult overviewAll() {
-        try {
-            List<Map<String, Object>> summaries = new ArrayList<>();
-            for (KafkaCluster c : kafkaClusterRepository.findByEnabledTrue()) {
-                summaries.add(buildSummary(c.getClusterName()));
-            }
-            return ApiResult.ok(summaries);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
+    public ApiResult overviewAll() throws Exception {
+        List<Map<String, Object>> summaries = new ArrayList<>();
+        for (KafkaCluster c : kafkaClusterRepository.findByEnabledTrue()) {
+            summaries.add(buildSummary(c.getClusterName()));
         }
+        return ApiResult.ok(summaries);
     }
 
     /** 汇总单个集群的健康指标 */

@@ -9,8 +9,10 @@ import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.ConnectClusterService;
 import cn.com.cintel.kafkamonitor.service.KafkaConnectService;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
@@ -37,13 +39,9 @@ public class KafkaConnectController {
 
     /** 按 Kafka 集群名称列出所有 Connect 实例 */
     @GetMapping("/kafka/{clusterName}/connect-clusters")
-    public ApiResult listConnectClusters(@PathVariable String clusterName) {
-        try {
-            var clusters = connectClusterService.listByCluster(clusterName);
-            return ApiResult.ok(clusters).with("count", clusters.size());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult listConnectClusters(@PathVariable String clusterName) throws Exception {
+        var clusters = connectClusterService.listByCluster(clusterName);
+        return ApiResult.ok(clusters).with("count", clusters.size());
     }
 
     /** 创建 Connect 实例 */
@@ -52,15 +50,15 @@ public class KafkaConnectController {
     @PostMapping("/kafka/{clusterName}/connect-clusters")
     public ResponseEntity<ApiResult> createConnectCluster(
             @PathVariable String clusterName,
-            @RequestBody ConnectCluster connect) {
+            @RequestBody ConnectCluster connect) throws Exception {
         try {
             connect.setClusterName(clusterName);
             ConnectCluster saved = connectClusterService.create(connect);
             return ResponseEntity.ok(ApiResult.ok(saved, "Connect 实例创建成功"));
         } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
         }
     }
 
@@ -70,14 +68,14 @@ public class KafkaConnectController {
     @PutMapping("/connect-clusters/{id}")
     public ResponseEntity<ApiResult> updateConnectCluster(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> updates) {
+            @RequestBody Map<String, Object> updates) throws Exception {
         try {
             ConnectCluster updated = connectClusterService.update(id, updates);
             return ResponseEntity.ok(ApiResult.ok(updated, "Connect 实例更新成功"));
         } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
         }
     }
 
@@ -85,14 +83,14 @@ public class KafkaConnectController {
     @RequirePermission(PermCodes.CONNECT_MANAGE)
     @Audit(action = "CONNECT_CLUSTER_DELETE", resourceType = "CONNECT")
     @DeleteMapping("/connect-clusters/{id}")
-    public ResponseEntity<ApiResult> deleteConnectCluster(@PathVariable Long id) {
+    public ResponseEntity<ApiResult> deleteConnectCluster(@PathVariable Long id) throws Exception {
         try {
             connectClusterService.delete(id);
             return ResponseEntity.ok(ApiResult.ok(null, "Connect 实例已删除"));
         } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
         }
     }
 
@@ -102,7 +100,7 @@ public class KafkaConnectController {
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/test")
     public ApiResult testConnection(
             @PathVariable String clusterName,
-            @PathVariable String connectName) {
+            @PathVariable String connectName) throws Exception {
         // 服务层返回历史封套 Map，这里转换为 ApiResult 并保留 url/version/commit 等顶层字段
         Map<String, Object> result = connectService.testConnection(clusterName, connectName);
         boolean success = Boolean.TRUE.equals(result.get("success"));
@@ -121,13 +119,9 @@ public class KafkaConnectController {
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/connectors")
     public ApiResult listConnectors(
             @PathVariable String clusterName,
-            @PathVariable String connectName) {
-        try {
-            var connectors = connectService.listConnectors(clusterName, connectName);
-            return ApiResult.ok(connectors).with("count", connectors.size());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String connectName) throws Exception {
+        var connectors = connectService.listConnectors(clusterName, connectName);
+        return ApiResult.ok(connectors).with("count", connectors.size());
     }
 
     /** 获取单个 Connector 详情 */
@@ -135,12 +129,8 @@ public class KafkaConnectController {
     public ApiResult getConnectorDetail(
             @PathVariable String clusterName,
             @PathVariable String connectName,
-            @PathVariable String name) {
-        try {
-            return ApiResult.ok(connectService.getConnectorDetail(clusterName, connectName, name));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String name) throws Exception {
+        return ApiResult.ok(connectService.getConnectorDetail(clusterName, connectName, name));
     }
 
     /** 创建 Connector */
@@ -150,12 +140,8 @@ public class KafkaConnectController {
     public ApiResult createConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
-            @RequestBody Map<String, Object> config) {
-        try {
-            return ApiResult.ok(connectService.createConnector(clusterName, connectName, config), "Connector 创建成功");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, Object> config) throws Exception {
+        return ApiResult.ok(connectService.createConnector(clusterName, connectName, config), "Connector 创建成功");
     }
 
     /** 更新 Connector 配置（完整覆盖式） */
@@ -166,12 +152,8 @@ public class KafkaConnectController {
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name,
-            @RequestBody Map<String, Object> config) {
-        try {
-            return ApiResult.ok(connectService.updateConnectorConfig(clusterName, connectName, name, config), "Connector 配置已更新");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, Object> config) throws Exception {
+        return ApiResult.ok(connectService.updateConnectorConfig(clusterName, connectName, name, config), "Connector 配置已更新");
     }
 
     /** 删除 Connector */
@@ -181,13 +163,9 @@ public class KafkaConnectController {
     public ApiResult deleteConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
-            @PathVariable String name) {
-        try {
-            connectService.deleteConnector(clusterName, connectName, name);
-            return ApiResult.ok(null, "Connector 已删除");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String name) throws Exception {
+        connectService.deleteConnector(clusterName, connectName, name);
+        return ApiResult.ok(null, "Connector 已删除");
     }
 
     /** 暂停 Connector */
@@ -197,13 +175,9 @@ public class KafkaConnectController {
     public ApiResult pauseConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
-            @PathVariable String name) {
-        try {
-            connectService.pauseConnector(clusterName, connectName, name);
-            return ApiResult.ok(null, "Connector 已暂停");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String name) throws Exception {
+        connectService.pauseConnector(clusterName, connectName, name);
+        return ApiResult.ok(null, "Connector 已暂停");
     }
 
     /** 恢复 Connector */
@@ -213,13 +187,9 @@ public class KafkaConnectController {
     public ApiResult resumeConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
-            @PathVariable String name) {
-        try {
-            connectService.resumeConnector(clusterName, connectName, name);
-            return ApiResult.ok(null, "Connector 已恢复");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String name) throws Exception {
+        connectService.resumeConnector(clusterName, connectName, name);
+        return ApiResult.ok(null, "Connector 已恢复");
     }
 
     /** 重启 Connector */
@@ -229,13 +199,9 @@ public class KafkaConnectController {
     public ApiResult restartConnector(
             @PathVariable String clusterName,
             @PathVariable String connectName,
-            @PathVariable String name) {
-        try {
-            connectService.restartConnector(clusterName, connectName, name);
-            return ApiResult.ok(null, "Connector 已重启");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String name) throws Exception {
+        connectService.restartConnector(clusterName, connectName, name);
+        return ApiResult.ok(null, "Connector 已重启");
     }
 
     /** 重启 Connector 内的 Task */
@@ -246,25 +212,17 @@ public class KafkaConnectController {
             @PathVariable String clusterName,
             @PathVariable String connectName,
             @PathVariable String name,
-            @PathVariable int taskId) {
-        try {
-            connectService.restartTask(clusterName, connectName, name, taskId);
-            return ApiResult.ok(null, "Task " + taskId + " 已重启");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable int taskId) throws Exception {
+        connectService.restartTask(clusterName, connectName, name, taskId);
+        return ApiResult.ok(null, "Task " + taskId + " 已重启");
     }
 
     /** 列出可用的 Connector 插件 */
     @GetMapping("/kafka/{clusterName}/connect/{connectName}/connector-plugins")
     public ApiResult listConnectorPlugins(
             @PathVariable String clusterName,
-            @PathVariable String connectName) {
-        try {
-            var plugins = connectService.listConnectorPlugins(clusterName, connectName);
-            return ApiResult.ok(plugins).with("count", plugins.size());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String connectName) throws Exception {
+        var plugins = connectService.listConnectorPlugins(clusterName, connectName);
+        return ApiResult.ok(plugins).with("count", plugins.size());
     }
 }

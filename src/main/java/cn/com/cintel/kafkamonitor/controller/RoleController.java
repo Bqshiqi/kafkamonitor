@@ -10,8 +10,10 @@ import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.PermissionService;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
@@ -149,6 +151,6 @@ public class RoleController {
     }
 
     private ResponseEntity<ApiResult> bad(String error) {
-        return ResponseEntity.badRequest().body(ApiResult.fail(error));
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
     }
 }

@@ -46,13 +46,9 @@ public class KafkaAclController {
             @RequestParam(required = false) String resourceName,
             @RequestParam(required = false) String patternType,
             @RequestParam(required = false) String operation,
-            @RequestParam(required = false) String permissionType) {
-        try {
-            return ApiResult.ok(aclService.describeAcls(clusterName, principal, host,
-                    resourceType, resourceName, patternType, operation, permissionType));
-        } catch (Exception e) {
-            return ApiResult.fail(rootMessage(e));
-        }
+            @RequestParam(required = false) String permissionType) throws Exception {
+        return ApiResult.ok(aclService.describeAcls(clusterName, principal, host,
+                resourceType, resourceName, patternType, operation, permissionType));
     }
 
     /**
@@ -63,13 +59,9 @@ public class KafkaAclController {
     @Audit(action = "ACL_CREATE", resourceType = "ACL")
     @PostMapping("/{clusterName}/acls")
     public ApiResult createAcl(@PathVariable String clusterName,
-                               @RequestBody Map<String, Object> body) {
-        try {
-            aclService.createAcl(clusterName, body);
-            return ApiResult.ok();
-        } catch (Exception e) {
-            return ApiResult.fail(rootMessage(e));
-        }
+                               @RequestBody Map<String, Object> body) throws Exception {
+        aclService.createAcl(clusterName, body);
+        return ApiResult.ok();
     }
 
     /**
@@ -86,23 +78,9 @@ public class KafkaAclController {
             @RequestParam(required = false) String resourceName,
             @RequestParam(required = false) String patternType,
             @RequestParam(required = false) String operation,
-            @RequestParam(required = false) String permissionType) {
-        try {
-            int deleted = aclService.deleteAcls(clusterName, principal, host,
-                    resourceType, resourceName, patternType, operation, permissionType);
-            return ApiResult.ok(deleted);
-        } catch (Exception e) {
-            return ApiResult.fail(rootMessage(e));
-        }
-    }
-
-    /** 取最内层异常消息，避免把 ExecutionException 的包装信息直接抛给前端 */
-    private String rootMessage(Throwable e) {
-        Throwable cause = e;
-        while (cause.getCause() != null && cause.getCause() != cause) {
-            cause = cause.getCause();
-        }
-        String msg = cause.getMessage();
-        return (msg == null || msg.isBlank()) ? cause.getClass().getSimpleName() : msg;
+            @RequestParam(required = false) String permissionType) throws Exception {
+        int deleted = aclService.deleteAcls(clusterName, principal, host,
+                resourceType, resourceName, patternType, operation, permissionType);
+        return ApiResult.ok(deleted);
     }
 }

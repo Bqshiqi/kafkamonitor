@@ -11,9 +11,11 @@ import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.PermissionService;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -229,6 +231,6 @@ public class UserController {
     }
 
     private ResponseEntity<ApiResult> bad(String error) {
-        return ResponseEntity.badRequest().body(ApiResult.fail(error));
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
     }
 }

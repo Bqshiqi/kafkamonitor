@@ -40,15 +40,11 @@ public class ConsumptionStatController {
                           @RequestParam(value = "type", defaultValue = ConsumptionStatService.TYPE_CONSUME) String type,
                           @RequestParam(value = "granularity", defaultValue = ConsumptionStatService.GRAN_HOUR) String granularity,
                           @RequestParam(value = "range", required = false) Integer range,
-                          @RequestParam(value = "group", required = false) List<String> groups) {
+                          @RequestParam(value = "group", required = false) List<String> groups) throws Exception {
         if (cluster == null || cluster.isBlank() || topic == null || topic.isBlank()) {
             return ApiResult.fail("缺少集群或 Topic 参数");
         }
-        try {
-            return ApiResult.ok(statService.query(cluster, topic, type, granularity, range, groups));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+        return ApiResult.ok(statService.query(cluster, topic, type, granularity, range, groups));
     }
 
     /** 生产量 vs 消费量对比（复用同一批时间桶，供双线图） */
@@ -58,15 +54,11 @@ public class ConsumptionStatController {
                              @RequestParam("topic") String topic,
                              @RequestParam(value = "granularity", defaultValue = ConsumptionStatService.GRAN_HOUR) String granularity,
                              @RequestParam(value = "range", required = false) Integer range,
-                             @RequestParam(value = "group", required = false) List<String> groups) {
+                             @RequestParam(value = "group", required = false) List<String> groups) throws Exception {
         if (cluster == null || cluster.isBlank() || topic == null || topic.isBlank()) {
             return ApiResult.fail("缺少集群或 Topic 参数");
         }
-        try {
-            return ApiResult.ok(statService.compare(cluster, topic, granularity, range, groups));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+        return ApiResult.ok(statService.compare(cluster, topic, granularity, range, groups));
     }
 
     /** 按分区拆解（实时位点快照；group 可选，指定后附带已提交位点与积压） */
@@ -74,15 +66,11 @@ public class ConsumptionStatController {
     @RequirePermission(PermCodes.CONSUMPTION_VIEW)
     public ApiResult partitions(@RequestParam("cluster") String cluster,
                                 @RequestParam("topic") String topic,
-                                @RequestParam(value = "group", required = false) String group) {
+                                @RequestParam(value = "group", required = false) String group) throws Exception {
         if (cluster == null || cluster.isBlank() || topic == null || topic.isBlank()) {
             return ApiResult.fail("缺少集群或 Topic 参数");
         }
-        try {
-            return ApiResult.ok(statService.partitionBreakdown(cluster, topic, group));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+        return ApiResult.ok(statService.partitionBreakdown(cluster, topic, group));
     }
 
     /** 消费量骤降检测（检测点=最近一个完整小时，与基线窗口均值比较） */
@@ -93,54 +81,38 @@ public class ConsumptionStatController {
                            @RequestParam(value = "group", required = false) List<String> groups,
                            @RequestParam(value = "hours", required = false) Integer hours,
                            @RequestParam(value = "threshold", required = false) Double threshold,
-                           @RequestParam(value = "minBaseline", required = false) Long minBaseline) {
+                           @RequestParam(value = "minBaseline", required = false) Long minBaseline) throws Exception {
         if (cluster == null || cluster.isBlank()) {
             return ApiResult.fail("缺少集群参数");
         }
-        try {
-            return ApiResult.ok(statService.declineReport(cluster, topic, groups, hours, threshold, minBaseline));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+        return ApiResult.ok(statService.declineReport(cluster, topic, groups, hours, threshold, minBaseline));
     }
 
     /** Topic 列表：candidates（全部候选，配置用）/ statTopics（已配置，查询用） */
     @GetMapping("/topics")
     @RequirePermission(PermCodes.CONSUMPTION_VIEW)
-    public ApiResult topics(@RequestParam("cluster") String cluster) {
-        try {
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("candidates", statService.listCandidateTopics(cluster));
-            data.put("statTopics", statService.listStatTopics(cluster));
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult topics(@RequestParam("cluster") String cluster) throws Exception {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("candidates", statService.listCandidateTopics(cluster));
+        data.put("statTopics", statService.listStatTopics(cluster));
+        return ApiResult.ok(data);
     }
 
     /** 查询统计范围配置 */
     @GetMapping("/config")
     @RequirePermission(PermCodes.CONSUMPTION_VIEW)
-    public ApiResult getConfig(@RequestParam("cluster") String cluster) {
-        try {
-            return ApiResult.ok(statService.getConfig(cluster));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getConfig(@RequestParam("cluster") String cluster) throws Exception {
+        return ApiResult.ok(statService.getConfig(cluster));
     }
 
     /** 更新统计范围配置（全量覆盖） */
     @PutMapping("/config")
     @RequirePermission(PermCodes.CONSUMPTION_CONFIG)
-    public ApiResult updateConfig(@RequestBody ConsumptionStatConfigView body, HttpSession session) {
-        try {
-            if (body == null || body.getClusterName() == null || body.getClusterName().isBlank()) {
-                return ApiResult.fail("缺少集群参数");
-            }
-            return ApiResult.ok(statService.updateConfig(body.getClusterName(), body, currentUsername(session)));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
+    public ApiResult updateConfig(@RequestBody ConsumptionStatConfigView body, HttpSession session) throws Exception {
+        if (body == null || body.getClusterName() == null || body.getClusterName().isBlank()) {
+            return ApiResult.fail("缺少集群参数");
         }
+        return ApiResult.ok(statService.updateConfig(body.getClusterName(), body, currentUsername(session)));
     }
 
     private static String currentUsername(HttpSession session) {

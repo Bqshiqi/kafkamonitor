@@ -32,19 +32,15 @@ public class KafkaClusterController {
      * <p>不返回 SASL / SSL 凭据，避免普通用户从下拉数据中拿到连接密码。
      */
     @GetMapping("/enabled")
-    public ResponseEntity<ApiResult> getAllEnabledClusters() {
-        try {
-            List<KafkaCluster> clusters = clusterService.getAllEnabledClusters();
-            List<KafkaCluster> masked = clusters == null
-                    ? Collections.emptyList()
-                    : clusters.stream()
-                            .filter(Objects::nonNull)
-                            .map(KafkaClusterController::copyWithoutCredentials)
-                            .collect(Collectors.toList());
-            return ResponseEntity.ok(ApiResult.ok(masked).with("count", masked.size()));
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
-        }
+    public ResponseEntity<ApiResult> getAllEnabledClusters() throws Exception {
+        List<KafkaCluster> clusters = clusterService.getAllEnabledClusters();
+        List<KafkaCluster> masked = clusters == null
+                ? Collections.emptyList()
+                : clusters.stream()
+                        .filter(Objects::nonNull)
+                        .map(KafkaClusterController::copyWithoutCredentials)
+                        .collect(Collectors.toList());
+        return ResponseEntity.ok(ApiResult.ok(masked).with("count", masked.size()));
     }
 
     /**
@@ -52,13 +48,9 @@ public class KafkaClusterController {
      */
     @RequirePermission(PermCodes.CLUSTER_MANAGE)
     @GetMapping
-    public ResponseEntity<ApiResult> getAllClusters() {
-        try {
-            List<KafkaCluster> clusters = clusterService.getAllClusters();
-            return ResponseEntity.ok(ApiResult.ok(clusters).with("count", clusters.size()));
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
-        }
+    public ResponseEntity<ApiResult> getAllClusters() throws Exception {
+        List<KafkaCluster> clusters = clusterService.getAllClusters();
+        return ResponseEntity.ok(ApiResult.ok(clusters).with("count", clusters.size()));
     }
 
     /**
@@ -66,16 +58,12 @@ public class KafkaClusterController {
      */
     @RequirePermission(PermCodes.CLUSTER_MANAGE)
     @GetMapping("/name/{clusterName}")
-    public ResponseEntity<ApiResult> getClusterByName(@PathVariable String clusterName) {
-        try {
-            Optional<KafkaCluster> cluster = clusterService.getClusterByName(clusterName);
-            if (cluster.isPresent()) {
-                return ResponseEntity.ok(ApiResult.ok(cluster.get()));
-            }
-            return ResponseEntity.notFound().build();
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
+    public ResponseEntity<ApiResult> getClusterByName(@PathVariable String clusterName) throws Exception {
+        Optional<KafkaCluster> cluster = clusterService.getClusterByName(clusterName);
+        if (cluster.isPresent()) {
+            return ResponseEntity.ok(ApiResult.ok(cluster.get()));
         }
+        return ResponseEntity.notFound().build();
     }
 
     /**
@@ -84,15 +72,9 @@ public class KafkaClusterController {
     @RequirePermission(PermCodes.CLUSTER_MANAGE)
     @Audit(action = "CLUSTER_CREATE", resourceType = "CLUSTER")
     @PostMapping
-    public ResponseEntity<ApiResult> createCluster(@RequestBody KafkaCluster cluster) {
-        try {
-            KafkaCluster savedCluster = clusterService.createCluster(cluster);
-            return ResponseEntity.ok(ApiResult.ok(savedCluster, "集群创建成功"));
-        } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
-        }
+    public ResponseEntity<ApiResult> createCluster(@RequestBody KafkaCluster cluster) throws Exception {
+        KafkaCluster savedCluster = clusterService.createCluster(cluster);
+        return ResponseEntity.ok(ApiResult.ok(savedCluster, "集群创建成功"));
     }
 
     /**
@@ -103,15 +85,9 @@ public class KafkaClusterController {
     @PutMapping("/{id}")
     public ResponseEntity<ApiResult> updateCluster(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> updates) {
-        try {
-            KafkaCluster updatedCluster = clusterService.updateCluster(id, updates);
-            return ResponseEntity.ok(ApiResult.ok(updatedCluster, "集群更新成功"));
-        } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
-        }
+            @RequestBody Map<String, Object> updates) throws Exception {
+        KafkaCluster updatedCluster = clusterService.updateCluster(id, updates);
+        return ResponseEntity.ok(ApiResult.ok(updatedCluster, "集群更新成功"));
     }
 
     /**
@@ -120,15 +96,9 @@ public class KafkaClusterController {
     @RequirePermission(PermCodes.CLUSTER_MANAGE)
     @Audit(action = "CLUSTER_DELETE", resourceType = "CLUSTER")
     @DeleteMapping("/{id}")
-    public ResponseEntity<ApiResult> deleteCluster(@PathVariable Long id) {
-        try {
-            clusterService.deleteCluster(id);
-            return ResponseEntity.ok(ApiResult.ok(null, "集群删除成功"));
-        } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
-        }
+    public ResponseEntity<ApiResult> deleteCluster(@PathVariable Long id) throws Exception {
+        clusterService.deleteCluster(id);
+        return ResponseEntity.ok(ApiResult.ok(null, "集群删除成功"));
     }
 
     /**
@@ -139,20 +109,14 @@ public class KafkaClusterController {
     @PatchMapping("/{id}/toggle")
     public ResponseEntity<ApiResult> toggleClusterStatus(
             @PathVariable Long id,
-            @RequestBody Map<String, Boolean> request) {
-        try {
-            Boolean enabled = request.get("enabled");
-            if (enabled == null) {
-                return ResponseEntity.badRequest().body(ApiResult.fail("请提供enabled参数"));
-            }
-
-            KafkaCluster cluster = clusterService.toggleClusterStatus(id, enabled);
-            return ResponseEntity.ok(ApiResult.ok(cluster, enabled ? "集群已启用" : "集群已禁用"));
-        } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(ApiResult.fail(e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body(ApiResult.fail(e.getMessage()));
+            @RequestBody Map<String, Boolean> request) throws Exception {
+        Boolean enabled = request.get("enabled");
+        if (enabled == null) {
+            return ResponseEntity.badRequest().body(ApiResult.fail("请提供enabled参数"));
         }
+
+        KafkaCluster cluster = clusterService.toggleClusterStatus(id, enabled);
+        return ResponseEntity.ok(ApiResult.ok(cluster, enabled ? "集群已启用" : "集群已禁用"));
     }
 
     /** 构造非托管的脱敏副本，仅保留可用于展示与选择的非敏感字段，不携带 SASL / SSL 凭据 */

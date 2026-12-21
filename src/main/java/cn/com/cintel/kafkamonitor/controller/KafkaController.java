@@ -35,13 +35,9 @@ public class KafkaController {
      * 获取集群节点列表
      */
     @GetMapping("/{clusterName}/brokers")
-    public ApiResult getBrokers(@PathVariable String clusterName) {
-        try {
-            List<BrokerInfo> brokers = clusterManager.getBrokers(clusterName);
-            return ApiResult.ok(brokers);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getBrokers(@PathVariable String clusterName) throws Exception {
+        List<BrokerInfo> brokers = clusterManager.getBrokers(clusterName);
+        return ApiResult.ok(brokers);
     }
     
     /**
@@ -53,13 +49,9 @@ public class KafkaController {
     public ApiResult updateBrokerConfig(
             @PathVariable String clusterName,
             @PathVariable int brokerId,
-            @RequestBody Map<String, String> configs) {
-        try {
-            clusterManager.updateBrokerConfig(clusterName, brokerId, configs);
-            return ApiResult.ok(null, "Broker configuration updated successfully");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, String> configs) throws Exception {
+        clusterManager.updateBrokerConfig(clusterName, brokerId, configs);
+        return ApiResult.ok(null, "Broker configuration updated successfully");
     }
     
     // ==================== Topic管理 ====================
@@ -68,13 +60,9 @@ public class KafkaController {
      * 获取 Topic 名称列表（供下拉框使用，从 MySQL 读取）
      */
     @GetMapping("/{clusterName}/topic-names")
-    public ApiResult getTopicNames(@PathVariable String clusterName) {
-        try {
-            List<String> names = clusterManager.getTopicNamesFromDb(clusterName);
-            return ApiResult.ok(names);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getTopicNames(@PathVariable String clusterName) throws Exception {
+        List<String> names = clusterManager.getTopicNamesFromDb(clusterName);
+        return ApiResult.ok(names);
     }
     
     /**
@@ -83,13 +71,9 @@ public class KafkaController {
     @GetMapping("/{clusterName}/topics")
     public ApiResult listTopics(
             @PathVariable String clusterName,
-            @RequestParam(defaultValue = "false") boolean includeInternal) {
-        try {
-            List<TopicInfo> topics = clusterManager.listTopics(clusterName, includeInternal);
-            return ApiResult.ok(topics);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestParam(defaultValue = "false") boolean includeInternal) throws Exception {
+        List<TopicInfo> topics = clusterManager.listTopics(clusterName, includeInternal);
+        return ApiResult.ok(topics);
     }
     
     /**
@@ -97,12 +81,8 @@ public class KafkaController {
      * 注意：该字面量路径优先于 /topics/{topicName} 匹配，因此名为 overview 的 Topic 详情请走列表数据。
      */
     @GetMapping("/{clusterName}/topics/overview")
-    public ApiResult getTopicsOverview(@PathVariable String clusterName) {
-        try {
-            return ApiResult.ok(clusterManager.getTopicsOverview(clusterName));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getTopicsOverview(@PathVariable String clusterName) throws Exception {
+        return ApiResult.ok(clusterManager.getTopicsOverview(clusterName));
     }
 
     /**
@@ -111,13 +91,9 @@ public class KafkaController {
     @GetMapping("/{clusterName}/topics/{topicName}")
     public ApiResult getTopicDetail(
             @PathVariable String clusterName,
-            @PathVariable String topicName) {
-        try {
-            TopicInfo topicDetail = clusterManager.getTopicDetail(clusterName, topicName);
-            return ApiResult.ok(topicDetail);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String topicName) throws Exception {
+        TopicInfo topicDetail = clusterManager.getTopicDetail(clusterName, topicName);
+        return ApiResult.ok(topicDetail);
     }
     
     /**
@@ -126,12 +102,8 @@ public class KafkaController {
     @GetMapping("/{clusterName}/topics/{topicName}/configs")
     public ApiResult getTopicConfigs(
             @PathVariable String clusterName,
-            @PathVariable String topicName) {
-        try {
-            return ApiResult.ok(clusterManager.getTopicConfigEntries(clusterName, topicName));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String topicName) throws Exception {
+        return ApiResult.ok(clusterManager.getTopicConfigEntries(clusterName, topicName));
     }
 
     /**
@@ -145,18 +117,14 @@ public class KafkaController {
     @PutMapping("/{clusterName}/topics/configs")
     public ApiResult updateTopicsConfig(
             @PathVariable String clusterName,
-            @RequestBody Map<String, Object> body) {
-        try {
-            @SuppressWarnings("unchecked")
-            List<String> topics = (List<String>) body.get("topics");
-            @SuppressWarnings("unchecked")
-            Map<String, String> configs = (Map<String, String>) body.get("configs");
+            @RequestBody Map<String, Object> body) throws Exception {
+        @SuppressWarnings("unchecked")
+        List<String> topics = (List<String>) body.get("topics");
+        @SuppressWarnings("unchecked")
+        Map<String, String> configs = (Map<String, String>) body.get("configs");
 
-            int count = clusterManager.updateTopicsConfig(clusterName, topics, configs);
-            return ApiResult.ok(count, "已更新 " + count + " 个 Topic 的配置");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+        int count = clusterManager.updateTopicsConfig(clusterName, topics, configs);
+        return ApiResult.ok(count, "已更新 " + count + " 个 Topic 的配置");
     }
 
     /**
@@ -167,20 +135,16 @@ public class KafkaController {
     @PostMapping("/{clusterName}/topics")
     public ApiResult createTopic(
             @PathVariable String clusterName,
-            @RequestBody Map<String, Object> request) {
-        try {
-            String topicName = (String) request.get("name");
-            int partitions = (Integer) request.getOrDefault("partitions", 1);
-            short replicationFactor = ((Number) request.getOrDefault("replicationFactor", 1)).shortValue();
-            
-            @SuppressWarnings("unchecked")
-            Map<String, String> configs = (Map<String, String>) request.get("configs");
-            
-            clusterManager.createTopic(clusterName, topicName, partitions, replicationFactor, configs);
-            return ApiResult.ok(null, "Topic created successfully");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, Object> request) throws Exception {
+        String topicName = (String) request.get("name");
+        int partitions = (Integer) request.getOrDefault("partitions", 1);
+        short replicationFactor = ((Number) request.getOrDefault("replicationFactor", 1)).shortValue();
+        
+        @SuppressWarnings("unchecked")
+        Map<String, String> configs = (Map<String, String>) request.get("configs");
+        
+        clusterManager.createTopic(clusterName, topicName, partitions, replicationFactor, configs);
+        return ApiResult.ok(null, "Topic created successfully");
     }
     
     /**
@@ -191,13 +155,9 @@ public class KafkaController {
     @PostMapping("/{clusterName}/topics/batch")
     public ApiResult createTopicsBatch(
             @PathVariable String clusterName,
-            @RequestBody List<Map<String, Object>> topics) {
-        try {
-            clusterManager.createTopicsBatch(clusterName, topics);
-            return ApiResult.ok(null, "Topics created successfully");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody List<Map<String, Object>> topics) throws Exception {
+        clusterManager.createTopicsBatch(clusterName, topics);
+        return ApiResult.ok(null, "Topics created successfully");
     }
     
     /**
@@ -208,13 +168,9 @@ public class KafkaController {
     @DeleteMapping("/{clusterName}/topics/{topicName}")
     public ApiResult deleteTopic(
             @PathVariable String clusterName,
-            @PathVariable String topicName) {
-        try {
-            clusterManager.deleteTopic(clusterName, topicName);
-            return ApiResult.ok(null, "Topic deleted successfully");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String topicName) throws Exception {
+        clusterManager.deleteTopic(clusterName, topicName);
+        return ApiResult.ok(null, "Topic deleted successfully");
     }
     
     /**
@@ -226,14 +182,10 @@ public class KafkaController {
     public ApiResult increasePartitions(
             @PathVariable String clusterName,
             @PathVariable String topicName,
-            @RequestBody Map<String, Integer> request) {
-        try {
-            int newPartitionCount = request.get("partitionCount");
-            clusterManager.increasePartitions(clusterName, topicName, newPartitionCount);
-            return ApiResult.ok(null, "Partitions increased successfully");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, Integer> request) throws Exception {
+        int newPartitionCount = request.get("partitionCount");
+        clusterManager.increasePartitions(clusterName, topicName, newPartitionCount);
+        return ApiResult.ok(null, "Partitions increased successfully");
     }
 
     /**
@@ -245,7 +197,7 @@ public class KafkaController {
     @Audit(action = "TOPIC_DELETE_BATCH", resourceType = "TOPIC")
     @PostMapping("/{clusterName}/topics/batch-delete")
     public ApiResult deleteTopicsBatch(@PathVariable String clusterName,
-                                                 @RequestBody(required = false) Map<String, Object> body) {
+                                                 @RequestBody(required = false) Map<String, Object> body) throws Exception {
         List<String> topics = toStringList(body == null ? null : body.get("topics"));
         if (topics.isEmpty()) {
             return ApiResult.fail("请至少选择一个 Topic");
@@ -297,7 +249,7 @@ public class KafkaController {
     @Audit(action = "TOPIC_PARTITION_INCREASE_BATCH", resourceType = "TOPIC")
     @PostMapping("/{clusterName}/topics/partitions/batch")
     public ApiResult increasePartitionsBatch(@PathVariable String clusterName,
-                                                       @RequestBody(required = false) Map<String, Object> body) {
+                                                       @RequestBody(required = false) Map<String, Object> body) throws Exception {
         List<String> topics = toStringList(body == null ? null : body.get("topics"));
         if (topics.isEmpty()) {
             return ApiResult.fail("请至少选择一个 Topic");
@@ -315,13 +267,9 @@ public class KafkaController {
 
         // 一次性拉取当前分区数（避免逐个 describeTopics）
         Map<String, Integer> currentPartitions = new HashMap<>();
-        try {
-            for (TopicInfo info : clusterManager.listTopics(clusterName, false)) {
-                int count = info.getPartitions() == null ? 0 : info.getPartitions().size();
-                currentPartitions.put(info.getName(), count);
-            }
-        } catch (Exception e) {
-            return ApiResult.fail("获取 Topic 分区信息失败: " + e.getMessage());
+        for (TopicInfo info : clusterManager.listTopics(clusterName, false)) {
+            int count = info.getPartitions() == null ? 0 : info.getPartitions().size();
+            currentPartitions.put(info.getName(), count);
         }
 
         List<Map<String, Object>> results = new ArrayList<>();
@@ -408,14 +356,10 @@ public class KafkaController {
      * 获取所有消费者组
      */
     @GetMapping("/{clusterName}/consumer-groups")
-    public ApiResult listConsumerGroups(@PathVariable String clusterName) {
-        try {
-            // 一次批量查询填充成员数，前端无需逐组请求详情（避免 N+1）
-            List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroupsWithMemberCount(clusterName);
-            return ApiResult.ok(groups);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult listConsumerGroups(@PathVariable String clusterName) throws Exception {
+        // 一次批量查询填充成员数，前端无需逐组请求详情（避免 N+1）
+        List<ConsumerGroupInfo> groups = clusterManager.listConsumerGroupsWithMemberCount(clusterName);
+        return ApiResult.ok(groups);
     }
     
     /**
@@ -424,13 +368,9 @@ public class KafkaController {
     @GetMapping("/{clusterName}/consumer-groups/{groupId}")
     public ApiResult getConsumerGroupDetail(
             @PathVariable String clusterName,
-            @PathVariable String groupId) {
-        try {
-            ConsumerGroupInfo groupDetail = clusterManager.getConsumerGroupDetail(clusterName, groupId);
-            return ApiResult.ok(groupDetail);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String groupId) throws Exception {
+        ConsumerGroupInfo groupDetail = clusterManager.getConsumerGroupDetail(clusterName, groupId);
+        return ApiResult.ok(groupDetail);
     }
 
     /**
@@ -439,13 +379,9 @@ public class KafkaController {
     @GetMapping("/{clusterName}/consumer-groups/{groupId}/stats")
     public ApiResult getConsumerGroupStats(
             @PathVariable String clusterName,
-            @PathVariable String groupId) {
-        try {
-            Map<String, Object> stats = clusterManager.getConsumerGroupStats(clusterName, groupId);
-            return ApiResult.ok(stats);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String groupId) throws Exception {
+        Map<String, Object> stats = clusterManager.getConsumerGroupStats(clusterName, groupId);
+        return ApiResult.ok(stats);
     }
     
     // ==================== 消息消费 ====================
@@ -457,20 +393,16 @@ public class KafkaController {
     @PostMapping("/{clusterName}/consume")
     public ApiResult consumeMessages(
             @PathVariable String clusterName,
-            @RequestBody Map<String, Object> request) {
-        try {
-            String topic = (String) request.get("topic");
-            String groupId = (String) request.getOrDefault("groupId", "temp-consumer-" + System.currentTimeMillis());
-            int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
-            long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
-            
-            List<MessageInfo> messages = messageService.consumeMessages(
-                    clusterName, topic, groupId, maxMessages, timeoutMs);
-            
-            return ApiResult.ok(messages).with("count", messages.size());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, Object> request) throws Exception {
+        String topic = (String) request.get("topic");
+        String groupId = (String) request.getOrDefault("groupId", "temp-consumer-" + System.currentTimeMillis());
+        int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
+        long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
+        
+        List<MessageInfo> messages = messageService.consumeMessages(
+                clusterName, topic, groupId, maxMessages, timeoutMs);
+        
+        return ApiResult.ok(messages).with("count", messages.size());
     }
     
     /**
@@ -480,21 +412,17 @@ public class KafkaController {
     @PostMapping("/{clusterName}/consume/from-offset")
     public ApiResult consumeFromOffset(
             @PathVariable String clusterName,
-            @RequestBody Map<String, Object> request) {
-        try {
-            String topic = (String) request.get("topic");
-            int partition = (Integer) request.get("partition");
-            long offset = ((Number) request.get("offset")).longValue();
-            int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
-            long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
-            
-            List<MessageInfo> messages = messageService.consumeFromOffset(
-                    clusterName, topic, partition, offset, maxMessages, timeoutMs);
-            
-            return ApiResult.ok(messages).with("count", messages.size());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody Map<String, Object> request) throws Exception {
+        String topic = (String) request.get("topic");
+        int partition = (Integer) request.get("partition");
+        long offset = ((Number) request.get("offset")).longValue();
+        int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
+        long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
+        
+        List<MessageInfo> messages = messageService.consumeFromOffset(
+                clusterName, topic, partition, offset, maxMessages, timeoutMs);
+        
+        return ApiResult.ok(messages).with("count", messages.size());
     }
     
     // ==================== 消息生产 ====================
@@ -506,17 +434,13 @@ public class KafkaController {
     @PostMapping("/{clusterName}/produce")
     public ApiResult produceMessage(
             @PathVariable String clusterName,
-            @RequestBody MessageInfo.ProduceRequest request) {
-        try {
-            RecordMetadata metadata = messageService.produceMessage(clusterName, request);
-            return ApiResult.ok(Map.of(
-                    "topic", metadata.topic(),
-                    "partition", metadata.partition(),
-                    "offset", metadata.offset()
-            ));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody MessageInfo.ProduceRequest request) throws Exception {
+        RecordMetadata metadata = messageService.produceMessage(clusterName, request);
+        return ApiResult.ok(Map.of(
+                "topic", metadata.topic(),
+                "partition", metadata.partition(),
+                "offset", metadata.offset()
+        ));
     }
     
     /**
@@ -526,17 +450,13 @@ public class KafkaController {
     @PostMapping("/{clusterName}/produce/batch")
     public ApiResult produceMessagesBatch(
             @PathVariable String clusterName,
-            @RequestBody List<MessageInfo.ProduceRequest> requests) {
-        try {
-            List<RecordMetadata> results = messageService.produceMessagesBatch(clusterName, requests);
-            return ApiResult.ok(results.stream().map(m -> Map.of(
-                    "topic", m.topic(),
-                    "partition", m.partition(),
-                    "offset", m.offset()
-            )).toList()).with("count", results.size());
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody List<MessageInfo.ProduceRequest> requests) throws Exception {
+        List<RecordMetadata> results = messageService.produceMessagesBatch(clusterName, requests);
+        return ApiResult.ok(results.stream().map(m -> Map.of(
+                "topic", m.topic(),
+                "partition", m.partition(),
+                "offset", m.offset()
+        )).toList()).with("count", results.size());
     }
     
     // ==================== 监控图表 ====================
@@ -546,13 +466,9 @@ public class KafkaController {
      * 含每个消费者组消费的分区、总偏移量、已消费偏移量、未消费偏移量（Lag）
      */
     @GetMapping("/{clusterName}/topology")
-    public ApiResult getTopology(@PathVariable String clusterName) {
-        try {
-            Map<String, Object> data = clusterManager.getTopology(clusterName);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getTopology(@PathVariable String clusterName) throws Exception {
+        Map<String, Object> data = clusterManager.getTopology(clusterName);
+        return ApiResult.ok(data);
     }
 
     // ==================== Topic 生产者监控 ====================
@@ -564,13 +480,9 @@ public class KafkaController {
     @GetMapping("/{clusterName}/producers")
     public ApiResult getProducerOverview(
             @PathVariable String clusterName,
-            @RequestParam(defaultValue = "60") int minutes) {
-        try {
-            Map<String, Object> data = clusterManager.getProducerOverview(clusterName, minutes);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestParam(defaultValue = "60") int minutes) throws Exception {
+        Map<String, Object> data = clusterManager.getProducerOverview(clusterName, minutes);
+        return ApiResult.ok(data);
     }
 
     /**
@@ -579,39 +491,27 @@ public class KafkaController {
     @GetMapping("/{clusterName}/producers/{topic}")
     public ApiResult getTopicProducers(
             @PathVariable String clusterName,
-            @PathVariable String topic) {
-        try {
-            Map<String, Object> data = clusterManager.getTopicProducers(clusterName, topic);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String topic) throws Exception {
+        Map<String, Object> data = clusterManager.getTopicProducers(clusterName, topic);
+        return ApiResult.ok(data);
     }
 
     /**
      * 获取集群监控概览（节点状态分布、Topic/消费者组统计）
      */
     @GetMapping("/{clusterName}/monitor/overview")
-    public ApiResult getMonitorOverview(@PathVariable String clusterName) {
-        try {
-            Map<String, Object> data = clusterManager.getMonitorOverview(clusterName);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getMonitorOverview(@PathVariable String clusterName) throws Exception {
+        Map<String, Object> data = clusterManager.getMonitorOverview(clusterName);
+        return ApiResult.ok(data);
     }
 
     /**
      * 获取消费者组 Lag 数据（供图表用）
      */
     @GetMapping("/{clusterName}/monitor/consumer-lag")
-    public ApiResult getConsumerLagData(@PathVariable String clusterName) {
-        try {
-            List<Map<String, Object>> data = clusterManager.getConsumerLagForChart(clusterName);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getConsumerLagData(@PathVariable String clusterName) throws Exception {
+        List<Map<String, Object>> data = clusterManager.getConsumerLagForChart(clusterName);
+        return ApiResult.ok(data);
     }
 
     /**
@@ -623,13 +523,9 @@ public class KafkaController {
     public ApiResult getTimeSeriesMetrics(
             @PathVariable String clusterName,
             @RequestParam String type,
-            @RequestParam(defaultValue = "1") int hours) {
-        try {
-            Map<String, Object> data = clusterManager.getTimeSeriesMetrics(clusterName, type, hours);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestParam(defaultValue = "1") int hours) throws Exception {
+        Map<String, Object> data = clusterManager.getTimeSeriesMetrics(clusterName, type, hours);
+        return ApiResult.ok(data);
     }
 
     /**
@@ -641,19 +537,15 @@ public class KafkaController {
     public ApiResult getMultiTimeSeriesMetrics(
             @PathVariable String clusterName,
             @RequestParam String types,
-            @RequestParam(defaultValue = "1") int hours) {
-        try {
-            List<String> typeList = new ArrayList<>();
-            for (String t : types.split(",")) {
-                if (!t.trim().isEmpty()) {
-                    typeList.add(t.trim());
-                }
+            @RequestParam(defaultValue = "1") int hours) throws Exception {
+        List<String> typeList = new ArrayList<>();
+        for (String t : types.split(",")) {
+            if (!t.trim().isEmpty()) {
+                typeList.add(t.trim());
             }
-            Map<String, Object> data = clusterManager.getMultiTimeSeriesMetrics(clusterName, typeList, hours);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
         }
+        Map<String, Object> data = clusterManager.getMultiTimeSeriesMetrics(clusterName, typeList, hours);
+        return ApiResult.ok(data);
     }
 
     /**
@@ -661,55 +553,39 @@ public class KafkaController {
      * 包含消息吞吐速率、读写速率、请求延迟、连接数等
      */
     @GetMapping("/{clusterName}/monitor/performance")
-    public ApiResult getPerformanceMetrics(@PathVariable String clusterName) {
-        try {
-            Map<String, Object> data = clusterManager.getPerformanceMetrics(clusterName);
-            if (data.containsKey("success") && !(Boolean) data.get("success")) {
-                return ApiResult.fail(String.valueOf(data.get("error")));
-            }
-            return ApiResult.ok(data.get("data"));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
+    public ApiResult getPerformanceMetrics(@PathVariable String clusterName) throws Exception {
+        Map<String, Object> data = clusterManager.getPerformanceMetrics(clusterName);
+        if (data.containsKey("success") && !(Boolean) data.get("success")) {
+            return ApiResult.fail(String.valueOf(data.get("error")));
         }
+        return ApiResult.ok(data.get("data"));
     }
 
     /**
      * 集群分区级健康指标（副本/ISR/离线分区/控制器/Leader分布）
      */
     @GetMapping("/{clusterName}/health/cluster")
-    public ApiResult getClusterHealth(@PathVariable String clusterName) {
-        try {
-            Map<String, Object> data = clusterManager.getClusterHealth(clusterName);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getClusterHealth(@PathVariable String clusterName) throws Exception {
+        Map<String, Object> data = clusterManager.getClusterHealth(clusterName);
+        return ApiResult.ok(data);
     }
 
     /**
      * 存在副本不足 / 离线分区的 Topic 明细
      */
     @GetMapping("/{clusterName}/health/partitions")
-    public ApiResult getPartitionIssues(@PathVariable String clusterName) {
-        try {
-            List<Map<String, Object>> data = clusterManager.getPartitionIssues(clusterName);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getPartitionIssues(@PathVariable String clusterName) throws Exception {
+        List<Map<String, Object>> data = clusterManager.getPartitionIssues(clusterName);
+        return ApiResult.ok(data);
     }
 
     /**
      * 消费者组重平衡概览（状态、成员数、分配分区数、总 Lag）
      */
     @GetMapping("/{clusterName}/consumer-groups/rebalance")
-    public ApiResult getRebalanceSummary(@PathVariable String clusterName) {
-        try {
-            List<Map<String, Object>> data = clusterManager.getConsumerGroupRebalanceSummary(clusterName);
-            return ApiResult.ok(data);
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult getRebalanceSummary(@PathVariable String clusterName) throws Exception {
+        List<Map<String, Object>> data = clusterManager.getConsumerGroupRebalanceSummary(clusterName);
+        return ApiResult.ok(data);
     }
 
     // ==================== 运维操作（位点重置 / 截断消息 / 消费组删除 / 副本与 Leader） ====================
@@ -726,16 +602,12 @@ public class KafkaController {
             @PathVariable String clusterName,
             @PathVariable String groupId,
             @RequestParam(defaultValue = "false") boolean preview,
-            @RequestBody(required = false) Map<String, Object> request) {
-        try {
-            Map<String, Object> data = clusterManager.resetConsumerGroupOffsets(
-                    clusterName, groupId, request != null ? request : new HashMap<>(), preview);
-            return ApiResult.ok(data, preview
-                    ? "预览完成，共 " + data.get("rowCount") + " 个分区"
-                    : "已重置 " + data.get("rowCount") + " 个分区的位点");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        Map<String, Object> data = clusterManager.resetConsumerGroupOffsets(
+                clusterName, groupId, request != null ? request : new HashMap<>(), preview);
+        return ApiResult.ok(data, preview
+                ? "预览完成，共 " + data.get("rowCount") + " 个分区"
+                : "已重置 " + data.get("rowCount") + " 个分区的位点");
     }
 
     /**
@@ -746,13 +618,9 @@ public class KafkaController {
     @DeleteMapping("/{clusterName}/consumer-groups/{groupId}")
     public ApiResult deleteConsumerGroup(
             @PathVariable String clusterName,
-            @PathVariable String groupId) {
-        try {
-            clusterManager.deleteConsumerGroup(clusterName, groupId);
-            return ApiResult.ok(null, "消费者组已删除");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @PathVariable String groupId) throws Exception {
+        clusterManager.deleteConsumerGroup(clusterName, groupId);
+        return ApiResult.ok(null, "消费者组已删除");
     }
 
     /**
@@ -768,16 +636,12 @@ public class KafkaController {
             @PathVariable String clusterName,
             @PathVariable String topicName,
             @RequestParam(defaultValue = "false") boolean preview,
-            @RequestBody(required = false) Map<String, Object> request) {
-        try {
-            Map<String, Object> data = clusterManager.truncateTopicRecords(
-                    clusterName, topicName, request != null ? request : new HashMap<>(), preview);
-            return ApiResult.ok(data, preview
-                    ? "预览完成，将删除约 " + data.get("totalWillDelete") + " 条消息"
-                    : "已截断消息，删除约 " + data.get("totalWillDelete") + " 条");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        Map<String, Object> data = clusterManager.truncateTopicRecords(
+                clusterName, topicName, request != null ? request : new HashMap<>(), preview);
+        return ApiResult.ok(data, preview
+                ? "预览完成，将删除约 " + data.get("totalWillDelete") + " 条消息"
+                : "已截断消息，删除约 " + data.get("totalWillDelete") + " 条");
     }
 
     /**
@@ -793,28 +657,20 @@ public class KafkaController {
     public ApiResult reassignPartitions(
             @PathVariable String clusterName,
             @RequestParam(defaultValue = "false") boolean preview,
-            @RequestBody(required = false) Map<String, Object> request) {
-        try {
-            Map<String, Object> data = clusterManager.reassignPartitions(
-                    clusterName, request != null ? request : new HashMap<>(), preview);
-            return ApiResult.ok(data, preview
-                    ? "方案生成完成，需调整 " + data.get("changedCount") + " 个分区"
-                    : "已提交重分配任务，涉及 " + data.get("changedCount") + " 个分区");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        Map<String, Object> data = clusterManager.reassignPartitions(
+                clusterName, request != null ? request : new HashMap<>(), preview);
+        return ApiResult.ok(data, preview
+                ? "方案生成完成，需调整 " + data.get("changedCount") + " 个分区"
+                : "已提交重分配任务，涉及 " + data.get("changedCount") + " 个分区");
     }
 
     /**
      * 进行中的副本重分配任务（异步进度）
      */
     @GetMapping("/{clusterName}/partitions/reassignments")
-    public ApiResult listPartitionReassignments(@PathVariable String clusterName) {
-        try {
-            return ApiResult.ok(clusterManager.listPartitionReassignments(clusterName));
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+    public ApiResult listPartitionReassignments(@PathVariable String clusterName) throws Exception {
+        return ApiResult.ok(clusterManager.listPartitionReassignments(clusterName));
     }
 
     /**
@@ -827,14 +683,10 @@ public class KafkaController {
     @PostMapping("/{clusterName}/partitions/elect-leaders")
     public ApiResult electLeaders(
             @PathVariable String clusterName,
-            @RequestBody(required = false) Map<String, Object> request) {
-        try {
-            Map<String, Object> data = clusterManager.electLeaders(
-                    clusterName, request != null ? request : new HashMap<>());
-            return ApiResult.ok(data, "已发起 " + data.get("electionType")
-                    + " 选举（" + data.get("scope") + "）");
-        } catch (Exception e) {
-            return ApiResult.fail(e.getMessage());
-        }
+            @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        Map<String, Object> data = clusterManager.electLeaders(
+                clusterName, request != null ? request : new HashMap<>());
+        return ApiResult.ok(data, "已发起 " + data.get("electionType")
+                + " 选举（" + data.get("scope") + "）");
     }
 }

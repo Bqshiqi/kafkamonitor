@@ -46,7 +46,7 @@ class TopicModuleTest {
         topicRecordRepository = mock(TopicRecordRepository.class);
         statTopicRepository = mock(ConsumerStatTopicRepository.class);
         module = new TopicModule(adminService, new DefaultAdminCall(), topicRecordRepository,
-                statTopicRepository, mock(ConsumerGroupModule.class));
+                statTopicRepository, mock(ConsumerGroupModule.class), new TopologyAssembler());
     }
 
     // ---------- 成功路径：持久化 ----------
