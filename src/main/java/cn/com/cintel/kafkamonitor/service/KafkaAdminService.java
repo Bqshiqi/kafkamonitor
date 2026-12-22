@@ -49,10 +49,6 @@ public class KafkaAdminService {
     /** 集群变更时失效派生缓存；改名时旧名与新名都要清理。 */
     @EventListener
     public void onClusterConfigChanged(ClusterConfigChangedEvent event) {
-        String oldName = event.getOldClusterName();
-        if (oldName != null && !oldName.equals(event.getClusterName())) {
-            closeAdminClient(oldName);
-        }
-        closeAdminClient(event.getClusterName());
+        event.forEachAffectedName(this::closeAdminClient);
     }
 }

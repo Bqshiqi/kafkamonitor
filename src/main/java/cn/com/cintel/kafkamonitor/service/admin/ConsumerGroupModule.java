@@ -69,11 +69,7 @@ public class ConsumerGroupModule {
     /** 集群连接配置变更后清缓存；改名时旧名与新名一并清理。 */
     @EventListener
     public void onClusterConfigChanged(ClusterConfigChangedEvent event) {
-        invalidateCache(event.getClusterName());
-        String oldName = event.getOldClusterName();
-        if (oldName != null && !oldName.equals(event.getClusterName())) {
-            invalidateCache(oldName);
-        }
+        event.forEachAffectedName(this::invalidateCache);
     }
 
     // ==================== 列表（缓存 + 熔断）====================

@@ -108,10 +108,6 @@ public class ClusterScopedCache {
     /** 集群配置变更：旧名与新名一并失效，覆盖所有命名缓存实例。 */
     @EventListener
     public void onClusterConfigChanged(ClusterConfigChangedEvent event) {
-        invalidateAll(event.getClusterName());
-        String oldName = event.getOldClusterName();
-        if (oldName != null && !oldName.equals(event.getClusterName())) {
-            invalidateAll(oldName);
-        }
+        event.forEachAffectedName(this::invalidateAll);
     }
 }

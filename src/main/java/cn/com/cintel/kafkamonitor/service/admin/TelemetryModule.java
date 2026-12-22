@@ -98,11 +98,7 @@ public class TelemetryModule {
     /** 集群连接配置变更后清时序缓存；改名时旧名与新名一并清理（其余缓存由 ClusterScopedCache 统一清）。 */
     @EventListener
     public void onClusterConfigChanged(ClusterConfigChangedEvent event) {
-        invalidateCache(event.getClusterName());
-        String oldName = event.getOldClusterName();
-        if (oldName != null && !oldName.equals(event.getClusterName())) {
-            invalidateCache(oldName);
-        }
+        event.forEachAffectedName(this::invalidateCache);
     }
 
     /** 失效指定集群的时序缓存；其余三个纯 TTL 缓存由 {@link ClusterScopedCache} 统一清理。 */
