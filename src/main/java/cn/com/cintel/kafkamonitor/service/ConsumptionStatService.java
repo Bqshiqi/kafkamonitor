@@ -12,24 +12,29 @@ import cn.com.cintel.kafkamonitor.repository.ConsumerHourlyStatRepository;
 import cn.com.cintel.kafkamonitor.repository.ConsumerStatTopicRepository;
 import cn.com.cintel.kafkamonitor.repository.ProduceHourlyStatRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
+import cn.com.cintel.kafkamonitor.service.consumption.CompareResult;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.BucketPlan;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.ConsumeAggregate;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.HourlyRow;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.ProduceAggregate;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatSource;
+import cn.com.cintel.kafkamonitor.service.consumption.DeclineReport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -51,41 +56,38 @@ public class ConsumptionStatService {
     public static final String GRAN_HOUR = "HOUR";
     public static final String GRAN_DAY = "DAY";
 
-    /** 小时粒度最大查询跨度（7 天） */
-    private static final int MAX_HOUR_RANGE = 168;
-    /** 天粒度最大查询跨度（保留期 7 天） */
-    private static final int MAX_DAY_RANGE = 7;
-
-    /** 骤降检测默认基线窗口（小时） */
-    private static final int DEFAULT_DROP_BASELINE_HOURS = 6;
-    /** 骤降检测默认阈值（降幅 50%） */
-    private static final double DEFAULT_DROP_THRESHOLD = 0.5;
-    /** 骤降检测默认最小基线量（条/小时），低于该值不做判断，避免小流量噪声 */
-    private static final long DEFAULT_DROP_MIN_BASELINE = 100L;
-    /** 骤降检测允许的最大基线窗口（48 小时） */
-    private static final int MAX_DROP_BASELINE_HOURS = 48;
-
-    private static final DateTimeFormatter HOUR_LABEL = DateTimeFormatter.ofPattern("MM-dd HH:00");
-    private static final DateTimeFormatter DAY_LABEL = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-
     private static final String PRODUCE_SERIES_NAME = "生产量";
 
     private final ConsumerStatTopicRepository statTopicRepository;
     private final ConsumerHourlyStatRepository consumerStatRepository;
     private final ProduceHourlyStatRepository produceStatRepository;
     private final TopicRecordRepository topicRecordRepository;
-    private final KafkaClusterManager clusterManager;
+    private final ConsumptionStatSource statSource;
+    private final Clock clock;
 
+    @Autowired
     public ConsumptionStatService(ConsumerStatTopicRepository statTopicRepository,
                                   ConsumerHourlyStatRepository consumerStatRepository,
                                   ProduceHourlyStatRepository produceStatRepository,
                                   TopicRecordRepository topicRecordRepository,
-                                  KafkaClusterManager clusterManager) {
+                                  ConsumptionStatSource statSource) {
+        this(statTopicRepository, consumerStatRepository, produceStatRepository,
+                topicRecordRepository, statSource, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock，使时间桶与检测点可测（不连 DB/Kafka）。 */
+    public ConsumptionStatService(ConsumerStatTopicRepository statTopicRepository,
+                                  ConsumerHourlyStatRepository consumerStatRepository,
+                                  ProduceHourlyStatRepository produceStatRepository,
+                                  TopicRecordRepository topicRecordRepository,
+                                  ConsumptionStatSource statSource,
+                                  Clock clock) {
         this.statTopicRepository = statTopicRepository;
         this.consumerStatRepository = consumerStatRepository;
         this.produceStatRepository = produceStatRepository;
         this.topicRecordRepository = topicRecordRepository;
-        this.clusterManager = clusterManager;
+        this.statSource = statSource;
+        this.clock = clock;
     }
 
     // ==================================================================
@@ -166,7 +168,7 @@ public class ConsumptionStatService {
      */
     public List<String> listCandidateTopics(String cluster) {
         try {
-            List<TopicInfo> live = clusterManager.listTopics(cluster, false);
+            List<TopicInfo> live = statSource.listTopics(cluster);
             if (live != null && !live.isEmpty()) {
                 return live.stream()
                         .map(TopicInfo::getName)
@@ -215,147 +217,66 @@ public class ConsumptionStatService {
     public ConsumptionStatResult query(String cluster, String topic, String type, String granularity,
                                        Integer range, List<String> groups) {
         boolean isProduce = TYPE_PRODUCE.equalsIgnoreCase(type);
-        boolean byDay = GRAN_DAY.equalsIgnoreCase(granularity);
-        int r = (range == null || range <= 0) ? (byDay ? MAX_DAY_RANGE : 24) : range;
-        r = Math.max(1, Math.min(r, byDay ? MAX_DAY_RANGE : MAX_HOUR_RANGE));
+        BucketPlan plan = ConsumptionStatPlanner.generateBuckets(LocalDateTime.now(clock), granularity, range);
 
-        // 1. 生成时间桶（连续，便于前端按时间轴对齐）
-        List<LocalDateTime> bucketTimes = new ArrayList<>();
-        LocalDateTime from;
-        LocalDateTime to;
-        if (byDay) {
-            LocalDate end = LocalDate.now();
-            LocalDate start = end.minusDays(r - 1L);
-            for (int i = 0; i < r; i++) {
-                bucketTimes.add(start.plusDays(i).atStartOfDay());
-            }
-            from = start.atStartOfDay();
-            to = end.plusDays(1).atStartOfDay();
-        } else {
-            LocalDateTime endHour = LocalDateTime.now().withMinute(0).withSecond(0).withNano(0);
-            for (int i = r - 1; i >= 0; i--) {
-                bucketTimes.add(endHour.minusHours(i));
-            }
-            from = bucketTimes.get(0);
-            to = endHour.plusHours(1);
-        }
-
-        Map<LocalDateTime, Integer> index = new HashMap<>();
-        for (int i = 0; i < bucketTimes.size(); i++) {
-            index.put(bucketTimes.get(i), i);
-        }
-        Function<LocalDateTime, LocalDateTime> keyOf = byDay
-                ? t -> t.toLocalDate().atStartOfDay()
-                : t -> t.withMinute(0).withSecond(0).withNano(0);
-
-        List<String> buckets = bucketTimes.stream()
-                .map(t -> byDay ? t.format(DAY_LABEL) : t.format(HOUR_LABEL))
-                .collect(Collectors.toList());
-
-        long[] totals = new long[bucketTimes.size()];
-        List<ConsumptionStatSeries> series = new ArrayList<>();
-        List<String> groupNames = new ArrayList<>();
+        long[] totals;
+        List<ConsumptionStatSeries> series;
+        List<String> groupNames;
         Double avgActiveProducers = null;
 
         if (isProduce) {
-            Long[] values = new Long[bucketTimes.size()];
-            List<Integer> producerCounts = new ArrayList<>();
-            List<ProduceHourlyStat> rows = produceStatRepository
+            List<HourlyRow> rows = produceStatRepository
                     .findByClusterNameAndTopicNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(
-                            cluster, topic, from, to);
-            for (ProduceHourlyStat row : rows) {
-                Integer idx = index.get(keyOf.apply(row.getStatHour()));
-                if (idx == null) continue;
-                long v = row.getMsgCount() == null ? 0L : row.getMsgCount();
-                values[idx] = (values[idx] == null ? 0L : values[idx]) + v;
-                totals[idx] += v;
-                if (row.getActiveProducers() != null && row.getActiveProducers() >= 0) {
-                    producerCounts.add(row.getActiveProducers());
-                }
-            }
-            long total = sumNonNull(values);
-            series.add(ConsumptionStatSeries.builder()
-                    .name(PRODUCE_SERIES_NAME)
-                    .values(Arrays.asList(values))
-                    .total(total)
-                    .build());
-            if (!producerCounts.isEmpty()) {
-                avgActiveProducers = producerCounts.stream().mapToInt(Integer::intValue).average().orElse(0d);
-            }
+                            cluster, topic, plan.from(), plan.to()).stream()
+                    .map(r -> new HourlyRow(r.getStatHour(), r.getTopicName(), null,
+                            r.getMsgCount(), r.getActiveProducers()))
+                    .collect(Collectors.toList());
+            ProduceAggregate agg = ConsumptionStatPlanner.aggregateProduce(rows, plan, PRODUCE_SERIES_NAME);
+            totals = agg.totals();
+            series = agg.series().stream()
+                    .map(s -> ConsumptionStatSeries.builder()
+                            .name(s.name()).values(s.values()).total(s.total()).build())
+                    .collect(Collectors.toList());
+            avgActiveProducers = agg.avgActiveProducers();
+            groupNames = new ArrayList<>();
         } else {
-            Map<String, Long[]> seriesMap = new HashMap<>();
-            Set<String> seenGroups = new TreeSet<>();
-            List<ConsumerHourlyStat> rows = consumerStatRepository
+            List<HourlyRow> rows = consumerStatRepository
                     .findByClusterNameAndTopicNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(
-                            cluster, topic, from, to);
-            for (ConsumerHourlyStat row : rows) {
-                Integer idx = index.get(keyOf.apply(row.getStatHour()));
-                if (idx == null) continue;
-                String g = row.getGroupId();
-                if (g == null) continue;
-                seenGroups.add(g);
-                long v = row.getMsgCount() == null ? 0L : row.getMsgCount();
-                Long[] arr = seriesMap.computeIfAbsent(g, k -> new Long[bucketTimes.size()]);
-                arr[idx] = (arr[idx] == null ? 0L : arr[idx]) + v;
-                totals[idx] += v;
-            }
-            groupNames.addAll(seenGroups);
-
+                            cluster, topic, plan.from(), plan.to()).stream()
+                    .map(r -> new HourlyRow(r.getStatHour(), r.getTopicName(), r.getGroupId(),
+                            r.getMsgCount(), null))
+                    .collect(Collectors.toList());
             Set<String> filter = (groups == null || groups.isEmpty())
                     ? null
                     : groups.stream().filter(s -> s != null && !s.isBlank()).collect(Collectors.toSet());
-
-            series = seriesMap.entrySet().stream()
-                    .filter(e -> filter == null || filter.contains(e.getKey()))
-                    .map(e -> ConsumptionStatSeries.builder()
-                            .name(e.getKey())
-                            .values(Arrays.asList(e.getValue()))
-                            .total(sumNonNull(e.getValue()))
-                            .build())
-                    .sorted(Comparator.comparing(ConsumptionStatSeries::getTotal,
-                            Comparator.nullsLast(Comparator.reverseOrder()))
-                            .thenComparing(ConsumptionStatSeries::getName))
+            ConsumeAggregate agg = ConsumptionStatPlanner.aggregateConsume(rows, plan, filter);
+            totals = agg.totals();
+            series = agg.series().stream()
+                    .map(s -> ConsumptionStatSeries.builder()
+                            .name(s.name()).values(s.values()).total(s.total()).build())
                     .collect(Collectors.toList());
-
-            // 有组过滤时，合计与时间桶合计需按过滤后的序列重算，避免与展示不一致
-            if (filter != null) {
-                long[] filteredTotals = new long[bucketTimes.size()];
-                for (ConsumptionStatSeries s : series) {
-                    List<Long> vs = s.getValues();
-                    for (int i = 0; i < filteredTotals.length && i < vs.size(); i++) {
-                        Long v = vs.get(i);
-                        if (v != null) filteredTotals[i] += v;
-                    }
-                }
-                totals = filteredTotals;
-            }
+            groupNames = agg.groupNames();
         }
 
         long grandTotal = 0;
-        for (long v : totals) grandTotal += v;
+        for (long v : totals) {
+            grandTotal += v;
+        }
 
         return ConsumptionStatResult.builder()
                 .clusterName(cluster)
                 .topicName(topic)
                 .type(isProduce ? TYPE_PRODUCE : TYPE_CONSUME)
-                .granularity(byDay ? GRAN_DAY : GRAN_HOUR)
-                .from(from)
-                .to(to)
-                .buckets(buckets)
+                .granularity(plan.byDay() ? GRAN_DAY : GRAN_HOUR)
+                .from(plan.from())
+                .to(plan.to())
+                .buckets(plan.labels())
                 .totals(Arrays.stream(totals).boxed().collect(Collectors.toList()))
                 .grandTotal(grandTotal)
                 .series(series)
                 .groups(groupNames)
                 .avgActiveProducers(avgActiveProducers)
                 .build();
-    }
-
-    private static long sumNonNull(Long[] values) {
-        long sum = 0;
-        for (Long v : values) {
-            if (v != null) sum += v;
-        }
-        return sum;
     }
 
     // ==================================================================
@@ -370,26 +291,19 @@ public class ConsumptionStatService {
         ConsumptionStatResult consume = query(cluster, topic, TYPE_CONSUME, granularity, range, groups);
         ConsumptionStatResult produce = query(cluster, topic, TYPE_PRODUCE, granularity, range, null);
 
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("clusterName", cluster);
-        data.put("topicName", topic);
-        data.put("granularity", consume.getGranularity());
-        data.put("from", consume.getFrom());
-        data.put("to", consume.getTo());
-        data.put("buckets", consume.getBuckets());
-        data.put("consumeTotals", consume.getTotals());
-        data.put("produceTotals", produce.getTotals());
-        data.put("consumeGrandTotal", consume.getGrandTotal());
-        data.put("produceGrandTotal", produce.getGrandTotal());
-        data.put("groups", consume.getGroups());
-        return data;
+        CompareResult result = ConsumptionStatPlanner.buildCompareResult(
+                cluster, topic, consume.getGranularity(),
+                consume.getFrom(), consume.getTo(), consume.getBuckets(),
+                consume.getTotals(), produce.getTotals(),
+                consume.getGrandTotal(), produce.getGrandTotal(), consume.getGroups());
+        return result.toMap();
     }
 
     /**
      * 按分区拆解（实时快照）：各分区的起始/最新位点、存量消息数；指定消费者组时附带已提交位点与积压。
      */
     public Map<String, Object> partitionBreakdown(String cluster, String topic, String group) throws Exception {
-        return clusterManager.getTopicPartitionOffsets(cluster, topic, group);
+        return statSource.getTopicPartitionOffsets(cluster, topic, group);
     }
 
     /**
@@ -407,96 +321,24 @@ public class ConsumptionStatService {
      */
     public Map<String, Object> declineReport(String cluster, String topic, List<String> groups,
                                              Integer baselineHours, Double threshold, Long minBaseline) {
-        int hours = baselineHours == null ? DEFAULT_DROP_BASELINE_HOURS
-                : Math.max(1, Math.min(baselineHours, MAX_DROP_BASELINE_HOURS));
-        double th = threshold == null ? DEFAULT_DROP_THRESHOLD : Math.max(0.01, Math.min(threshold, 1.0));
-        long minBase = minBaseline == null ? DEFAULT_DROP_MIN_BASELINE : Math.max(0L, minBaseline);
-
-        // 检测点：最近一个完整小时（当前小时仍在累加，不参与判断）
-        LocalDateTime detectHour = LocalDateTime.now().withMinute(0).withSecond(0).withNano(0).minusHours(1);
-        LocalDateTime from = detectHour.minusHours(hours);
-        LocalDateTime to = detectHour.plusHours(1);
-
-        List<ConsumerHourlyStat> rows = consumerStatRepository
-                .findByClusterNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(cluster, from, to);
-
         Set<String> groupFilter = (groups == null || groups.isEmpty())
                 ? null
                 : groups.stream().filter(g -> g != null && !g.isBlank()).map(String::trim).collect(Collectors.toSet());
 
-        int bucketCount = hours + 1; // 前 hours 个为基线，最后一个为检测点
-        Map<String, long[]> sums = new LinkedHashMap<>();
-        Map<String, boolean[]> covered = new HashMap<>();
-        for (ConsumerHourlyStat row : rows) {
-            if (topic != null && !topic.isBlank() && !topic.equals(row.getTopicName())) continue;
-            if (groupFilter != null && !groupFilter.contains(row.getGroupId())) continue;
-            if (row.getTopicName() == null || row.getGroupId() == null) continue;
-            int idx = (int) java.time.temporal.ChronoUnit.HOURS.between(from, row.getStatHour());
-            if (idx < 0 || idx >= bucketCount) continue;
-            String key = row.getTopicName() + '\u0001' + row.getGroupId();
-            long[] values = sums.computeIfAbsent(key, k -> new long[bucketCount]);
-            values[idx] += (row.getMsgCount() == null ? 0L : row.getMsgCount());
-            covered.computeIfAbsent(key, k -> new boolean[bucketCount])[idx] = true;
-        }
-
-        List<Map<String, Object>> all = new ArrayList<>();
-        for (Map.Entry<String, long[]> e : sums.entrySet()) {
-            String[] parts = e.getKey().split("\u0001", 2);
-            long[] values = e.getValue();
-            boolean[] cov = covered.getOrDefault(e.getKey(), new boolean[bucketCount]);
-
-            long baselineTotal = 0;
-            int coveredHours = 0;
-            for (int i = 0; i < hours; i++) {
-                baselineTotal += values[i];
-                if (cov[i]) coveredHours++;
-            }
-            long current = values[hours];
-            double baseline = baselineTotal / (double) hours;
-            double drop = baseline > 0 ? (baseline - current) / baseline : 0d;
-            if (drop < 0) drop = 0;
-
-            String status;
-            if (coveredHours < Math.min(2, hours) || baseline < minBase) {
-                status = "INSUFFICIENT";
-            } else if (drop >= th) {
-                status = "HIT";
-            } else {
-                status = "NORMAL";
-            }
-
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("topicName", parts.length > 0 ? parts[0] : null);
-            item.put("groupId", parts.length > 1 ? parts[1] : null);
-            item.put("current", current);
-            item.put("baseline", Math.round(baseline * 10) / 10.0);
-            item.put("dropPercent", Math.round(drop * 1000) / 10.0);
-            item.put("coveredHours", coveredHours);
-            item.put("detectCovered", cov[hours]);
-            item.put("status", status);
-            all.add(item);
-        }
-        all.sort(Comparator.comparingDouble((Map<String, Object> m) -> ((Number) m.get("dropPercent")).doubleValue())
-                .reversed()
-                .thenComparing(m -> String.valueOf(m.get("topicName")))
-                .thenComparing(m -> String.valueOf(m.get("groupId"))));
-
-        List<Map<String, Object>> hits = all.stream()
-                .filter(m -> "HIT".equals(m.get("status")))
+        // 检测点：最近一个完整小时（当前小时仍在累加，不参与判断）
+        LocalDateTime now = LocalDateTime.now(clock);
+        ConsumptionStatPlanner.DeclineWindow window = ConsumptionStatPlanner.declineWindow(now, baselineHours);
+        List<HourlyRow> rows = consumerStatRepository
+                .findByClusterNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(
+                        cluster, window.from(), window.to()).stream()
+                .filter(r -> topic == null || topic.isBlank() || topic.equals(r.getTopicName()))
+                .filter(r -> groupFilter == null || groupFilter.contains(r.getGroupId()))
+                .map(r -> new HourlyRow(r.getStatHour(), r.getTopicName(), r.getGroupId(),
+                        r.getMsgCount(), null))
                 .collect(Collectors.toList());
 
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("clusterName", cluster);
-        data.put("topicName", topic);
-        data.put("detectHour", detectHour.format(HOUR_LABEL));
-        data.put("baselineFrom", from.format(HOUR_LABEL));
-        data.put("baselineHours", hours);
-        data.put("threshold", th);
-        data.put("minBaseline", minBase);
-        data.put("hitCount", hits.size());
-        data.put("checkedCount", all.size());
-        data.put("items", hits);
-        data.put("all", all);
-        return data;
+        DeclineReport report = ConsumptionStatPlanner.analyzeDecline(
+                now, rows, cluster, topic, baselineHours, threshold, minBaseline);
+        return report.toMap();
     }
 }

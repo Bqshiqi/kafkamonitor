@@ -1,7 +1,6 @@
 package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.dto.ConsumptionStatConfigView;
-import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.entity.ConsumerHourlyStat;
 import cn.com.cintel.kafkamonitor.entity.ConsumerOffsetBaseline;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
@@ -12,8 +11,13 @@ import cn.com.cintel.kafkamonitor.repository.ConsumerOffsetBaselineRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.repository.ProduceHourlyStatRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicOffsetBaselineRepository;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner;
+import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatSource;
+import cn.com.cintel.kafkamonitor.service.consumption.OffsetSample;
+import cn.com.cintel.kafkamonitor.service.consumption.ProducerCount;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -21,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -60,7 +65,8 @@ public class ConsumptionStatCollectorService {
     private static final char SEP = '\u0001';
 
     private final ConsumptionStatService statService;
-    private final KafkaClusterManager clusterManager;
+    private final ConsumptionStatSource statSource;
+    private final Clock clock;
     private final KafkaClusterRepository clusterRepository;
     private final ConsumerOffsetBaselineRepository consumerBaselineRepository;
     private final ConsumerHourlyStatRepository consumerStatRepository;
@@ -72,16 +78,33 @@ public class ConsumptionStatCollectorService {
     @Value("${consumption.retention-days:7}")
     private int retentionDays;
 
+    @Autowired
     public ConsumptionStatCollectorService(ConsumptionStatService statService,
-                                           KafkaClusterManager clusterManager,
+                                           ConsumptionStatSource statSource,
                                            KafkaClusterRepository clusterRepository,
                                            ConsumerOffsetBaselineRepository consumerBaselineRepository,
                                            ConsumerHourlyStatRepository consumerStatRepository,
                                            TopicOffsetBaselineRepository topicBaselineRepository,
                                            ProduceHourlyStatRepository produceStatRepository,
                                            PlatformTransactionManager transactionManager) {
+        this(statService, statSource, clusterRepository, consumerBaselineRepository,
+                consumerStatRepository, topicBaselineRepository, produceStatRepository,
+                transactionManager, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock，使采样的归属小时可测。 */
+    public ConsumptionStatCollectorService(ConsumptionStatService statService,
+                                           ConsumptionStatSource statSource,
+                                           KafkaClusterRepository clusterRepository,
+                                           ConsumerOffsetBaselineRepository consumerBaselineRepository,
+                                           ConsumerHourlyStatRepository consumerStatRepository,
+                                           TopicOffsetBaselineRepository topicBaselineRepository,
+                                           ProduceHourlyStatRepository produceStatRepository,
+                                           PlatformTransactionManager transactionManager,
+                                           Clock clock) {
         this.statService = statService;
-        this.clusterManager = clusterManager;
+        this.statSource = statSource;
+        this.clock = clock;
         this.clusterRepository = clusterRepository;
         this.consumerBaselineRepository = consumerBaselineRepository;
         this.consumerStatRepository = consumerStatRepository;
@@ -121,25 +144,26 @@ public class ConsumptionStatCollectorService {
             return;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime statHour = now.withMinute(0).withSecond(0).withNano(0);
 
         // 2. 拉取数据（Kafka 调用放在事务外）
-        List<ConsumerGroupInfo> groups = null;
+        List<OffsetSample> samples;
         try {
-            groups = clusterManager.listConsumerGroupsWithOffsets(cluster);
+            samples = statSource.listConsumerOffsetSamples(cluster);
         } catch (Exception e) {
             log.warn("拉取消费者组位点失败 {}: {}", cluster, e.getMessage());
+            samples = List.of();
         }
 
-        Map<String, Long> produceOffsets = clusterManager.getTopicEndOffsetsForTopics(cluster, topics);
+        Map<String, Long> produceOffsets = statSource.getTopicEndOffsetsForTopics(cluster, topics);
 
         Map<String, Integer> producerCounts = collectActiveProducers(cluster, topics);
 
         // 3. 落库（短事务）
-        final List<ConsumerGroupInfo> groupList = groups;
+        final List<OffsetSample> sampleList = samples;
         transactionTemplate.executeWithoutResult(status ->
-                persistRound(cluster, statHour, now, topics, groupList, produceOffsets, producerCounts));
+                persistRound(cluster, statHour, now, topics, sampleList, produceOffsets, producerCounts));
     }
 
     /** 统计范围：SPECIFIED 取配置列表；ALL 取集群全部非内部 Topic */
@@ -164,17 +188,14 @@ public class ConsumptionStatCollectorService {
         }
         for (String topic : topics) {
             try {
-                Map<String, Object> res = clusterManager.getTopicProducers(cluster, topic);
-                Object listObj = res == null ? null : res.get("producers");
-                if (!(listObj instanceof List<?> list)) {
+                List<ProducerCount> producers = statSource.getTopicProducers(cluster, topic);
+                if (producers == null) {
                     counts.put(topic, -1);
                     continue;
                 }
-                Set<Object> ids = new HashSet<>();
-                for (Object o : list) {
-                    if (o instanceof Map<?, ?> m && m.get("producerId") != null) {
-                        ids.add(m.get("producerId"));
-                    }
+                Set<Long> ids = new HashSet<>();
+                for (ProducerCount p : producers) {
+                    ids.add(p.producerId());
                 }
                 counts.put(topic, ids.size());
             } catch (Exception e) {
@@ -189,7 +210,7 @@ public class ConsumptionStatCollectorService {
     // ==================================================================
 
     private void persistRound(String cluster, LocalDateTime statHour, LocalDateTime now,
-                              Set<String> topics, List<ConsumerGroupInfo> groups,
+                              Set<String> topics, List<OffsetSample> samples,
                               Map<String, Long> produceOffsets, Map<String, Integer> producerCounts) {
 
         // ---------- 消费侧 ----------
@@ -205,54 +226,49 @@ public class ConsumptionStatCollectorService {
         List<ConsumerOffsetBaseline> baselineSaves = new ArrayList<>();
         Set<String> dirtyStatKeys = new HashSet<>();
 
-        if (groups != null) {
-            for (ConsumerGroupInfo g : groups) {
-                if (g.getGroupId() == null || g.getOffsets() == null) continue;
-                for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
-                    if (o.getTopic() == null || !topics.contains(o.getTopic())) continue;
-                    long current = o.getCurrentOffset();
-                    String bKey = consumerBaselineKey(o.getTopic(), g.getGroupId(), o.getPartition());
-                    ConsumerOffsetBaseline base = baselineIndex.get(bKey);
-                    if (base == null) {
-                        // 首次出现：只建基线，不累加（避免把历史累计量误计为当期消费）
-                        base = ConsumerOffsetBaseline.builder()
-                                .clusterName(cluster)
-                                .topicName(o.getTopic())
-                                .groupId(g.getGroupId())
-                                .partition(o.getPartition())
-                                .lastOffset(current)
-                                .updatedAt(now)
-                                .build();
-                        baselineIndex.put(bKey, base);
-                        baselineSaves.add(base);
-                        continue;
-                    }
-                    long previous = base.getLastOffset() == null ? 0L : base.getLastOffset();
-                    long delta = current - previous;
-                    if (delta > 0) {
-                        String sKey = consumerStatKey(o.getTopic(), g.getGroupId());
-                        ConsumerHourlyStat stat = statIndex.get(sKey);
-                        if (stat == null) {
-                            stat = ConsumerHourlyStat.builder()
-                                    .statHour(statHour)
-                                    .clusterName(cluster)
-                                    .topicName(o.getTopic())
-                                    .groupId(g.getGroupId())
-                                    .msgCount(0L)
-                                    .updatedAt(now)
-                                    .build();
-                            statIndex.put(sKey, stat);
-                        }
-                        stat.setMsgCount((stat.getMsgCount() == null ? 0L : stat.getMsgCount()) + delta);
-                        stat.setUpdatedAt(now);
-                        dirtyStatKeys.add(sKey);
-                    }
-                    // delta <= 0：位点重置/重建，按 0 处理，仅刷新基线
-                    base.setLastOffset(current);
-                    base.setUpdatedAt(now);
-                    baselineSaves.add(base);
-                }
+        for (OffsetSample o : samples) {
+            if (o.topic() == null || !topics.contains(o.topic())) continue;
+            long current = o.currentOffset();
+            String bKey = consumerBaselineKey(o.topic(), o.groupId(), o.partition());
+            ConsumerOffsetBaseline base = baselineIndex.get(bKey);
+            if (base == null) {
+                // 首次出现：只建基线，不累加（避免把历史累计量误计为当期消费）
+                base = ConsumerOffsetBaseline.builder()
+                        .clusterName(cluster)
+                        .topicName(o.topic())
+                        .groupId(o.groupId())
+                        .partition(o.partition())
+                        .lastOffset(current)
+                        .updatedAt(now)
+                        .build();
+                baselineIndex.put(bKey, base);
+                baselineSaves.add(base);
+                continue;
             }
+            long previous = base.getLastOffset() == null ? 0L : base.getLastOffset();
+            long delta = ConsumptionStatPlanner.delta(current, previous);
+            if (delta > 0) {
+                String sKey = consumerStatKey(o.topic(), o.groupId());
+                ConsumerHourlyStat stat = statIndex.get(sKey);
+                if (stat == null) {
+                    stat = ConsumerHourlyStat.builder()
+                            .statHour(statHour)
+                            .clusterName(cluster)
+                            .topicName(o.topic())
+                            .groupId(o.groupId())
+                            .msgCount(0L)
+                            .updatedAt(now)
+                            .build();
+                    statIndex.put(sKey, stat);
+                }
+                stat.setMsgCount((stat.getMsgCount() == null ? 0L : stat.getMsgCount()) + delta);
+                stat.setUpdatedAt(now);
+                dirtyStatKeys.add(sKey);
+            }
+            // delta <= 0：位点重置/重建，按 0 处理，仅刷新基线
+            base.setLastOffset(current);
+            base.setUpdatedAt(now);
+            baselineSaves.add(base);
         }
         if (!baselineSaves.isEmpty()) {
             consumerBaselineRepository.saveAll(baselineSaves);
@@ -296,7 +312,7 @@ public class ConsumptionStatCollectorService {
                 continue;
             }
             long previous = base.getLastOffset() == null ? 0L : base.getLastOffset();
-            long delta = current - previous;
+            long delta = ConsumptionStatPlanner.delta(current, previous);
             Integer producers = producerCounts.get(topic);
             if (delta > 0 || producers != null) {
                 ProduceHourlyStat stat = produceStatIndex.get(topic);
@@ -337,7 +353,7 @@ public class ConsumptionStatCollectorService {
         }
 
         log.debug("消费量采集完成 cluster={} topics={} groups={} 消费累计键={} 生产累计键={}",
-                cluster, topics.size(), groups == null ? 0 : groups.size(),
+                cluster, topics.size(), samples.size(),
                 dirtyStatKeys.size(), dirtyProduceKeys.size());
     }
 
