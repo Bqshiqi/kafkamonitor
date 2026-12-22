@@ -2,6 +2,7 @@ package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.entity.AlertEvent;
 import cn.com.cintel.kafkamonitor.entity.AlertNotificationConfig;
+import cn.com.cintel.kafkamonitor.service.alert.NotificationPort;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import jakarta.mail.internet.MimeMessage;
@@ -24,7 +25,7 @@ import java.util.Properties;
  * 告警通知发送服务：支持系统内通知（IN_APP）、Webhook（通用 HTTP POST，兼容钉钉/企业微信/Slack/自定义）与邮件。
  */
 @Service
-public class NotificationService {
+public class NotificationService implements NotificationPort {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
@@ -47,6 +48,7 @@ public class NotificationService {
         send(dummy, cfg);
     }
 
+    @Override
     public void send(AlertEvent event, AlertNotificationConfig cfg) {
         if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
         String type = cfg.getChannelType();
