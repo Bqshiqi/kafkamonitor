@@ -111,6 +111,17 @@ document.addEventListener('DOMContentLoaded', function() {
 async function initPage() {
     var path = window.location.pathname;
 
+    // 页面注册 seam：初始化入口统一走 pageRegistry，不再按全局函数名 dispatch。
+    // 页面 module / 注册脚本在 DOMContentLoaded 前已完成注册；compat.js 也已挂好命名空间。
+    // pageKey 取 pathname 文件名（如 /page/alerts -> alerts）。
+    const pageKey = path.split('/').filter(Boolean).pop() || '';
+    const registry = window.kafkamonitor && window.kafkamonitor.pageRegistry;
+    const runPageInit = function () {
+        if (registry && typeof registry.runPageInitializer === 'function') {
+            registry.runPageInitializer(pageKey);
+        }
+    };
+
     // 集群选择门户：只需加载集群列表，无需已选集群
     if (isPortalPage()) {
         loadPortalClusters();
@@ -159,26 +170,26 @@ async function initPage() {
         loadConnectors();
     } else if (path.endsWith('/page/acl')) {
         // 注意：用 endsWith 精确匹配，避免被 /page/alerts 的 includes 规则命中
-        loadAcls();
+        runPageInit();
     } else if (path.includes('/page/overview')) {
         // 集群总览（当前集群）：二级页签 总览 / 节点 / 拓扑，按页签懒加载
         initClusterTabs();
     } else if (path.includes('/page/alerts')) {
-        loadAlerts();
+        runPageInit();
     } else if (path.includes('/page/broker-health')) {
-        loadBrokerHealth();
+        runPageInit();
     } else if (path.includes('/page/rebalance')) {
-        loadRebalance();
+        runPageInit();
     } else if (path.includes('/page/inspection-report')) {
-        initInspectionPage();
+        runPageInit();
     } else if (path.includes('/page/consumption-stat')) {
-        initConsumptionStatPage();
+        runPageInit();
     } else if (path.includes('/page/users')) {
-        loadUsers();
+        runPageInit();
     } else if (path.includes('/page/roles')) {
-        loadRoles();
+        runPageInit();
     } else if (path.includes('/page/audit')) {
-        loadAuditLogs(0);
+        runPageInit();
     } else {
         console.warn('initPage 未匹配到页面加载逻辑, path =', path);
     }

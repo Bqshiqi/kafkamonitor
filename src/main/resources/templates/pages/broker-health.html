@@ -45,6 +45,7 @@
     <script type="module">
       import { currentCluster } from '/js/shared/cluster-context.js';
       import { API_BASE, httpGet } from '/js/shared/http-request.js';
+      import { registerPageInitializer } from '/js/shared/page-registry.js';
 
       let bhTimer = null;
       let leaderChart = null;
@@ -127,8 +128,9 @@
         if (on) bhTimer = setInterval(loadBrokerHealth, 60000);
       }
 
-      // 兼容桥：app.js 的 initPage() 仍按全局函数调用 loadBrokerHealth；
-      // 模板中的 onclick/onchange 也引用全局函数名。两者都从 window 解析。
+      // 页面注册 seam：顶层注册初始化入口，app.js 的 initPage() 统一走 runPageInitializer。
+      registerPageInitializer('broker-health', loadBrokerHealth);
+      // window 桥保留：模板 onclick/onchange 仍引用全局函数名（onclick 不追求零全局）。
       window.loadBrokerHealth = loadBrokerHealth;
       window.toggleBrokerHealthAuto = toggleBrokerHealthAuto;
 

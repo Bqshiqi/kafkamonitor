@@ -581,5 +581,10 @@
       function condText(op) { return { GT: '>', GTE: '≥', LT: '<', LTE: '≤', EQ: '=' }[op] || op; }
       function severityBadge(s) { return s === 'CRITICAL' ? 'badge-danger' : (s === 'WARNING' ? 'badge-warning' : 'badge-info'); }
     </script>
+    <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->
+    <script type="module">
+      import { registerPageInitializer } from '/js/shared/page-registry.js';
+      registerPageInitializer('alerts', window.loadAlerts);
+    </script>
 </th:block>
 </html>

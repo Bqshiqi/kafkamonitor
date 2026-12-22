@@ -161,5 +161,10 @@
         window.location.href = '/api/audit-logs/export?' + params.toString();
       }
     </script>
+    <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->
+    <script type="module">
+      import { registerPageInitializer } from '/js/shared/page-registry.js';
+      registerPageInitializer('audit', window.loadAuditLogs);
+    </script>
 </th:block>
 </html>

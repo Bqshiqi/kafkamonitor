@@ -137,5 +137,10 @@
         return n;
       }
     </script>
+    <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->
+    <script type="module">
+      import { registerPageInitializer } from '/js/shared/page-registry.js';
+      registerPageInitializer('rebalance', window.loadRebalance);
+    </script>
 </th:block>
 </html>
