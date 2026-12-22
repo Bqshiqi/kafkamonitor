@@ -2,6 +2,7 @@ package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
+import cn.com.cintel.kafkamonitor.dto.ConnectTestResult;
 import cn.com.cintel.kafkamonitor.dto.ConnectorInfo;
 import cn.com.cintel.kafkamonitor.dto.ConnectorPluginInfo;
 import cn.com.cintel.kafkamonitor.entity.ConnectCluster;
@@ -10,10 +11,8 @@ import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.ConnectClusterService;
 import cn.com.cintel.kafkamonitor.service.KafkaConnectService;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
@@ -52,15 +51,8 @@ public class KafkaConnectController {
     public ResponseEntity<ApiResult> createConnectCluster(
             @PathVariable String clusterName,
             @RequestBody ConnectCluster connect) throws Exception {
-        try {
-            connect.setClusterName(clusterName);
-            ConnectCluster saved = connectClusterService.create(connect);
-            return ResponseEntity.ok(ApiResult.ok(saved, "Connect 实例创建成功"));
-        } catch (RuntimeException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
-        }
+        ConnectCluster saved = connectService.createConnectCluster(clusterName, connect);
+        return ResponseEntity.ok(ApiResult.ok(saved, "Connect 实例创建成功"));
     }
 
     /** 更新 Connect 实例 */
@@ -70,14 +62,8 @@ public class KafkaConnectController {
     public ResponseEntity<ApiResult> updateConnectCluster(
             @PathVariable Long id,
             @RequestBody Map<String, Object> updates) throws Exception {
-        try {
-            ConnectCluster updated = connectClusterService.update(id, updates);
-            return ResponseEntity.ok(ApiResult.ok(updated, "Connect 实例更新成功"));
-        } catch (RuntimeException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
-        }
+        ConnectCluster updated = connectService.updateConnectCluster(id, updates);
+        return ResponseEntity.ok(ApiResult.ok(updated, "Connect 实例更新成功"));
     }
 
     /** 删除 Connect 实例 */
@@ -85,14 +71,8 @@ public class KafkaConnectController {
     @Audit(action = "CONNECT_CLUSTER_DELETE", resourceType = "CONNECT")
     @DeleteMapping("/connect-clusters/{id}")
     public ResponseEntity<ApiResult> deleteConnectCluster(@PathVariable Long id) throws Exception {
-        try {
-            connectClusterService.delete(id);
-            return ResponseEntity.ok(ApiResult.ok(null, "Connect 实例已删除"));
-        } catch (RuntimeException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
-        }
+        connectService.deleteConnectCluster(id);
+        return ResponseEntity.ok(ApiResult.ok(null, "Connect 实例已删除"));
     }
 
     // ==================== Connector 管理（按 connectName 定位） ====================
@@ -102,16 +82,18 @@ public class KafkaConnectController {
     public ApiResult testConnection(
             @PathVariable String clusterName,
             @PathVariable String connectName) throws Exception {
-        // 服务层返回历史封套 Map，这里转换为 ApiResult 并保留 url/version/commit 等顶层字段
-        Map<String, Object> result = connectService.testConnection(clusterName, connectName);
-        boolean success = Boolean.TRUE.equals(result.get("success"));
-        ApiResultAdapter adapter = ApiResultAdapter.of(success
-                ? ApiResult.ok()
-                : ApiResult.fail(String.valueOf(result.get("error"))));
-        for (String key : new String[]{"url", "version", "commit", "kafka_cluster_id"}) {
-            if (result.containsKey(key)) {
-                adapter.with(key, result.get(key));
-            }
+        // typed 结果平铺为历史顶层字段；data 保持为 null，字段名与取值不变。
+        // 原 Map 仅在 success 时含 version/commit/kafka_cluster_id 键，失败时只有 url，
+        // 这里保持同样的键集合，避免失败响应凭空多出 null 顶层键。
+        ConnectTestResult result = connectService.testConnection(clusterName, connectName);
+        ApiResultAdapter adapter = ApiResultAdapter.of(result.isSuccess()
+                        ? ApiResult.ok()
+                        : ApiResult.fail(result.getError()))
+                .withUrl(result.getUrl());
+        if (result.isSuccess()) {
+            adapter.withVersion(result.getVersion())
+                    .withCommit(result.getCommit())
+                    .withKafkaClusterId(result.getKafkaClusterId());
         }
         return adapter.build();
     }
