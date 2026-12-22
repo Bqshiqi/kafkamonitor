@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
+import cn.com.cintel.kafkamonitor.common.ClusterScopedCache;
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
@@ -32,6 +33,7 @@ class TelemetryModuleTest {
 
     private KafkaAdminService adminService;
     private Admin admin;
+    private ClusterScopedCache cache;
     private TelemetryModule module;
 
     @BeforeEach
@@ -39,8 +41,15 @@ class TelemetryModuleTest {
         adminService = mock(KafkaAdminService.class);
         admin = mock(Admin.class);
         when(adminService.getAdminClient(CLUSTER)).thenReturn(admin);
+        cache = new ClusterScopedCache();
         module = new TelemetryModule(adminService, new DefaultAdminCall(),
-                mock(MetricsSnapshotStore.class), mock(TopicModule.class));
+                mock(MetricsSnapshotStore.class), mock(TopicModule.class), cache);
+    }
+
+    /** 模拟 Spring 把同一事件广播给两个监听器（本模块清时序缓存 + Cache 清三个纯 TTL 缓存）。 */
+    private void fireConfigChanged(ClusterConfigChangedEvent event) {
+        module.onClusterConfigChanged(event);
+        cache.onClusterConfigChanged(event);
     }
 
     // ---------- 失败降级：health -> success:false ----------
@@ -80,9 +89,18 @@ class TelemetryModuleTest {
         module.getClusterHealth(CLUSTER);
         verify(admin, times(1)).describeCluster();
 
-        module.onClusterConfigChanged(new ClusterConfigChangedEvent(CLUSTER));
+        fireConfigChanged(new ClusterConfigChangedEvent(CLUSTER));
         module.getClusterHealth(CLUSTER);
         verify(admin, times(2)).describeCluster();
+    }
+
+    @Test
+    void partitionIssuesCacheHitSkipsSecondAdminCall() {
+        stubSuccessfulHealth();
+
+        assertTrue(module.getPartitionIssues(CLUSTER).isEmpty());
+        assertTrue(module.getPartitionIssues(CLUSTER).isEmpty());
+        verify(admin, times(1)).listTopics();
     }
 
     @Test
@@ -99,7 +117,7 @@ class TelemetryModuleTest {
         verify(newClient, times(1)).describeLogDirs(anyCollection());
         verify(oldClient, times(1)).describeLogDirs(anyCollection());
 
-        module.onClusterConfigChanged(new ClusterConfigChangedEvent("new", "old"));
+        fireConfigChanged(new ClusterConfigChangedEvent("new", "old"));
 
         assertEquals(50.0, module.getDiskUsagePercent("new"));
         assertEquals(10.0, module.getDiskUsagePercent("old"));

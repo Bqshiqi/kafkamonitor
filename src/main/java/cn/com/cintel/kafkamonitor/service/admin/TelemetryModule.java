@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
+import cn.com.cintel.kafkamonitor.common.ClusterScopedCache;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
@@ -29,8 +30,9 @@ import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
  * <p>
  * 所有 Admin Future 的等待统一经 {@link AdminCall} seam（仅机械部分：超时、中断恢复、
  * 异常包装、debug 日志）；降级策略（{@code success:false} / 空列表 / null / message）
- * 留在本模块的各调用点。缓存按其 owner 从 KafkaClusterManager 搬入本模块，
- * 并通过 {@link ClusterConfigChangedEvent} 失效（改名时旧名与新名一并清理）。
+ * 留在本模块的各调用点。健康 / 分区问题 / 磁盘三个纯 TTL 缓存统一交给
+ * {@link ClusterScopedCache}（含改名时旧名与新名一并清理）；时序缓存因复合 key +
+ * 容量淘汰仍由本模块自管，并通过 {@link ClusterConfigChangedEvent} 失效。
  */
 @Service
 public class TelemetryModule {
@@ -51,6 +53,10 @@ public class TelemetryModule {
     private static final long CLUSTER_HEALTH_CACHE_MS = 30_000L;
     /** 磁盘使用率缓存有效期（毫秒）：describeLogDirs 较重 */
     private static final long DISK_USAGE_CACHE_MS = 300_000L;
+    /** 交给 ClusterScopedCache 的命名缓存实例名 */
+    private static final String CACHE_HEALTH = "telemetry-health";
+    private static final String CACHE_PARTITION_ISSUES = "telemetry-partition-issues";
+    private static final String CACHE_DISK_USAGE = "telemetry-disk-usage";
 
     /** 健康 / 分区问题 / 磁盘读取的单次等待超时（毫秒） */
     private static final long READ_TIMEOUT_MS = 10_000L;
@@ -58,18 +64,6 @@ public class TelemetryModule {
     private static final long NODE_TIMEOUT_MS = 5_000L;
 
     private final Map<String, CachedTimeSeries> timeSeriesCache = new ConcurrentHashMap<>();
-    private final Map<String, CachedValue<Map<String, Object>>> clusterHealthCache = new ConcurrentHashMap<>();
-    private final Map<String, CachedValue<List<Map<String, Object>>>> partitionIssuesCache = new ConcurrentHashMap<>();
-    private final Map<String, CachedValue<Double>> diskUsageCache = new ConcurrentHashMap<>();
-
-    private static class CachedValue<T> {
-        final T data;
-        final long expireAt;
-        CachedValue(T data, long expireAt) {
-            this.data = data;
-            this.expireAt = expireAt;
-        }
-    }
 
     private static class CachedTimeSeries {
         final Map<String, Object> data;
@@ -87,18 +81,21 @@ public class TelemetryModule {
     private final AdminCall adminCall;
     private final MetricsSnapshotStore metricsSnapshotStore;
     private final TopicModule topicModule;
+    private final ClusterScopedCache cache;
 
     public TelemetryModule(KafkaAdminService adminService, AdminCall adminCall,
-                           MetricsSnapshotStore metricsSnapshotStore, TopicModule topicModule) {
+                           MetricsSnapshotStore metricsSnapshotStore, TopicModule topicModule,
+                           ClusterScopedCache cache) {
         this.adminService = adminService;
         this.adminCall = adminCall;
         this.metricsSnapshotStore = metricsSnapshotStore;
         this.topicModule = topicModule;
+        this.cache = cache;
     }
 
     // ==================== 缓存失效 ====================
 
-    /** 集群连接配置变更后清缓存；改名时旧名与新名一并清理。 */
+    /** 集群连接配置变更后清时序缓存；改名时旧名与新名一并清理（其余缓存由 ClusterScopedCache 统一清）。 */
     @EventListener
     public void onClusterConfigChanged(ClusterConfigChangedEvent event) {
         invalidateCache(event.getClusterName());
@@ -108,31 +105,27 @@ public class TelemetryModule {
         }
     }
 
-    /** 失效指定集群的全部遥测缓存（供写路径 / 测试调用） */
+    /** 失效指定集群的时序缓存；其余三个纯 TTL 缓存由 {@link ClusterScopedCache} 统一清理。 */
     public void invalidateCache(String clusterName) {
         if (clusterName == null) {
             return;
         }
         String prefix = clusterName + "|";
         timeSeriesCache.keySet().removeIf(key -> key.startsWith(prefix));
-        clusterHealthCache.remove(clusterName);
-        partitionIssuesCache.remove(clusterName);
-        diskUsageCache.remove(clusterName);
     }
 
     // ==================== 集群健康 / 分区问题 ====================
 
     /** 获取集群分区级健康指标（含副本/ISR/离线分区/控制器/Leader分布），带 30s TTL 缓存。 */
     public Map<String, Object> getClusterHealth(String clusterName) {
-        long nowMs = System.currentTimeMillis();
-        CachedValue<Map<String, Object>> cached = clusterHealthCache.get(clusterName);
-        if (cached != null && cached.expireAt > nowMs) {
-            return cached.data;
+        Map<String, Object> cached = cache.get(CACHE_HEALTH, clusterName, CLUSTER_HEALTH_CACHE_MS);
+        if (cached != null) {
+            return cached;
         }
         Map<String, Object> data = computeClusterHealth(clusterName);
         // 仅缓存成功结果：失败时下次调用立即重试，避免把异常状态缓存住
         if (Boolean.TRUE.equals(data.get("success"))) {
-            clusterHealthCache.put(clusterName, new CachedValue<>(data, nowMs + CLUSTER_HEALTH_CACHE_MS));
+            cache.put(CACHE_HEALTH, clusterName, data, CLUSTER_HEALTH_CACHE_MS);
         }
         return data;
     }
@@ -228,13 +221,13 @@ public class TelemetryModule {
 
     /** 获取存在副本不足 / 离线分区的 Topic 明细，带 30s TTL 缓存。 */
     public List<Map<String, Object>> getPartitionIssues(String clusterName) {
-        long nowMs = System.currentTimeMillis();
-        CachedValue<List<Map<String, Object>>> cached = partitionIssuesCache.get(clusterName);
-        if (cached != null && cached.expireAt > nowMs) {
-            return cached.data;
+        List<Map<String, Object>> cached = cache.get(CACHE_PARTITION_ISSUES, clusterName, CLUSTER_HEALTH_CACHE_MS);
+        if (cached != null) {
+            return cached;
         }
         List<Map<String, Object>> result = computePartitionIssues(clusterName);
-        partitionIssuesCache.put(clusterName, new CachedValue<>(result, nowMs + CLUSTER_HEALTH_CACHE_MS));
+        // 无条件缓存（失败空列表也缓存），与迁移前语义一致
+        cache.put(CACHE_PARTITION_ISSUES, clusterName, result, CLUSTER_HEALTH_CACHE_MS);
         return result;
     }
 
@@ -274,14 +267,13 @@ public class TelemetryModule {
 
     /** 获取日志目录所在磁盘的最高使用率（0~100，1 位小数）；失败返回 null。 */
     public Double getDiskUsagePercent(String clusterName) {
-        long nowMs = System.currentTimeMillis();
-        CachedValue<Double> cached = diskUsageCache.get(clusterName);
-        if (cached != null && cached.expireAt > nowMs) {
-            return cached.data;
+        Double cached = cache.get(CACHE_DISK_USAGE, clusterName, DISK_USAGE_CACHE_MS);
+        if (cached != null) {
+            return cached;
         }
         Double pct = computeDiskUsagePercent(clusterName);
         if (pct != null) {
-            diskUsageCache.put(clusterName, new CachedValue<>(pct, nowMs + DISK_USAGE_CACHE_MS));
+            cache.put(CACHE_DISK_USAGE, clusterName, pct, DISK_USAGE_CACHE_MS);
         }
         return pct;
     }
