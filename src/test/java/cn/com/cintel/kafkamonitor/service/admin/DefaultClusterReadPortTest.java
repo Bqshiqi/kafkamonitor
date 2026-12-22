@@ -3,6 +3,8 @@ package cn.com.cintel.kafkamonitor.service.admin;
 import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
+import cn.com.cintel.kafkamonitor.service.telemetry.HealthSample;
+import cn.com.cintel.kafkamonitor.service.telemetry.TelemetrySamplePort;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.ListPartitionReassignmentsResult;
 import org.apache.kafka.clients.admin.PartitionReassignment;
@@ -25,6 +27,7 @@ class DefaultClusterReadPortTest {
 
     private Admin admin;
     private TelemetryModule telemetryModule;
+    private TelemetrySamplePort telemetrySamplePort;
     private TopicModule topicModule;
     private ConsumerGroupModule consumerGroupModule;
     private DefaultClusterReadPort port;
@@ -44,18 +47,19 @@ class DefaultClusterReadPortTest {
                 .thenAnswer(inv -> ((KafkaFuture<?>) inv.getArgument(0)).get());
 
         telemetryModule = mock(TelemetryModule.class);
+        telemetrySamplePort = mock(TelemetrySamplePort.class);
         topicModule = mock(TopicModule.class);
         consumerGroupModule = mock(ConsumerGroupModule.class);
         port = new DefaultClusterReadPort(adminService, adminCall,
-                telemetryModule, topicModule, consumerGroupModule);
+                telemetryModule, telemetrySamplePort, topicModule, consumerGroupModule);
     }
 
     @Test
     void readDecodesSixTypedFields() {
-        when(telemetryModule.getClusterHealth(CLUSTER)).thenReturn(Map.of(
-                "success", true, "controllerId", 1, "controllerHost", "h:9092", "clusterId", "cid",
-                "totalReplicas", 6, "inSyncReplicas", 5, "underReplicatedPartitions", 1,
-                "offlinePartitions", 0, "leaderDistribution", Map.of(0, 2, 1, 1)));
+        when(telemetrySamplePort.readHealthSample(CLUSTER)).thenReturn(HealthSample.builder()
+                .success(true).controllerId(1).controllerHost("h:9092").clusterId("cid")
+                .totalReplicas(6).inSyncReplicas(5).underReplicatedPartitions(1)
+                .offlinePartitions(0).leaderDistribution(Map.of(0, 2, 1, 1)).build());
         when(topicModule.getTopicsOverview(CLUSTER)).thenReturn(Map.of("topics", List.of(
                 Map.of("name", "biz", "internal", false, "replicationFactor", 3, "partitionCount", 2),
                 Map.of("name", "__consumer_offsets", "internal", true, "replicationFactor", 3))));
@@ -93,7 +97,7 @@ class DefaultClusterReadPortTest {
 
     @Test
     void readDegradesToDefaultsWhenCalledModulesFail() {
-        when(telemetryModule.getClusterHealth(CLUSTER)).thenThrow(new RuntimeException("down"));
+        when(telemetrySamplePort.readHealthSample(CLUSTER)).thenThrow(new RuntimeException("down"));
         when(topicModule.getTopicsOverview(CLUSTER)).thenThrow(new RuntimeException("down"));
         when(telemetryModule.getPartitionIssues(CLUSTER)).thenThrow(new RuntimeException("down"));
         when(consumerGroupModule.listConsumerGroupsWithOffsets(CLUSTER)).thenThrow(new RuntimeException("down"));

@@ -6,6 +6,9 @@ import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
+import cn.com.cintel.kafkamonitor.service.telemetry.HealthSample;
+import cn.com.cintel.kafkamonitor.service.telemetry.PerformanceSample;
+import cn.com.cintel.kafkamonitor.service.telemetry.TelemetrySamplePort;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.common.KafkaFuture;
@@ -14,9 +17,11 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -35,7 +40,7 @@ import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
  * 容量淘汰仍由本模块自管，并通过 {@link ClusterConfigChangedEvent} 失效。
  */
 @Service
-public class TelemetryModule {
+public class TelemetryModule implements TelemetrySamplePort {
 
     private static final Logger log = LoggerFactory.getLogger(TelemetryModule.class);
 
@@ -82,15 +87,25 @@ public class TelemetryModule {
     private final MetricsSnapshotStore metricsSnapshotStore;
     private final TopicModule topicModule;
     private final ClusterScopedCache cache;
+    private final Clock clock;
 
+    @Autowired
     public TelemetryModule(KafkaAdminService adminService, AdminCall adminCall,
                            MetricsSnapshotStore metricsSnapshotStore, TopicModule topicModule,
                            ClusterScopedCache cache) {
+        this(adminService, adminCall, metricsSnapshotStore, topicModule, cache, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock 使时序 / 性能 / 生产者窗口可断言。 */
+    public TelemetryModule(KafkaAdminService adminService, AdminCall adminCall,
+                           MetricsSnapshotStore metricsSnapshotStore, TopicModule topicModule,
+                           ClusterScopedCache cache, Clock clock) {
         this.adminService = adminService;
         this.adminCall = adminCall;
         this.metricsSnapshotStore = metricsSnapshotStore;
         this.topicModule = topicModule;
         this.cache = cache;
+        this.clock = clock;
     }
 
     // ==================== 缓存失效 ====================
@@ -317,7 +332,7 @@ public class TelemetryModule {
         }
 
         Map<String, Object> result = new HashMap<>();
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = LocalDateTime.now(clock);
         LocalDateTime start = end.minusHours(Math.min(hours, 24));
 
         List<MetricsSnapshot> snapshots = metricsSnapshotStore.range(clusterName, type, null, start, end);
@@ -381,7 +396,7 @@ public class TelemetryModule {
     }
 
     private Map<String, Object> buildMultiTimeSeries(String clusterName, List<String> types, int hours) {
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = LocalDateTime.now(clock);
         LocalDateTime start = end.minusHours(Math.min(hours, 24));
 
         Map<String, List<MetricsSnapshot>> byType = new LinkedHashMap<>();
@@ -550,7 +565,7 @@ public class TelemetryModule {
             }
 
             try {
-                LocalDateTime end = LocalDateTime.now();
+                LocalDateTime end = LocalDateTime.now(clock);
                 LocalDateTime start = end.minusMinutes(1);
                 // 原实现读取从未写入的位点指标，导致 estimatedMsgRate 恒为 0；
                 // 改为读取实际采集的 topic_msg_rate 速率样本。
@@ -580,7 +595,7 @@ public class TelemetryModule {
     /** Topic 生产者监控概览：各 Topic 的消息总量与生产速率 */
     public Map<String, Object> getProducerOverview(String clusterName, int minutes) {
         int window = Math.max(5, Math.min(minutes, 1440));
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = LocalDateTime.now(clock);
         LocalDateTime start = end.minusMinutes(window);
 
         Map<String, List<MetricsSnapshot>> rateByTopic = new LinkedHashMap<>();
@@ -720,5 +735,22 @@ public class TelemetryModule {
         result.put("producers", producers);
         result.put("message", message);
         return result;
+    }
+
+    // ==================== typed 样本 seam ====================
+
+    /**
+     * 复用 {@link #getClusterHealth(String)} 的 Admin 调用与缓存，仅把结果弱转为 typed；
+     * 不额外发起 Admin 往返，也不改变原 Map 方法（KCM 的 clusterId 缓存副作用保留在 KCM）。
+     */
+    @Override
+    public HealthSample readHealthSample(String cluster) {
+        return HealthSample.fromMap(getClusterHealth(cluster));
+    }
+
+    /** 复用 {@link #getPerformanceMetrics(String)} 的 Admin 调用，仅把嵌套 data 弱转为 typed。 */
+    @Override
+    public PerformanceSample readPerformanceSample(String cluster) {
+        return PerformanceSample.fromMap(getPerformanceMetrics(cluster));
     }
 }

@@ -6,13 +6,18 @@ import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
+import cn.com.cintel.kafkamonitor.service.telemetry.HealthSample;
+import cn.com.cintel.kafkamonitor.service.telemetry.OffsetRateCalculator;
+import cn.com.cintel.kafkamonitor.service.telemetry.PerformanceSample;
+import cn.com.cintel.kafkamonitor.service.telemetry.TelemetrySamplePort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
@@ -34,7 +39,9 @@ public class MetricsCollectorService {
 
     private final KafkaClusterRepository clusterRepository;
     private final KafkaClusterManager clusterManager;
+    private final TelemetrySamplePort telemetrySamplePort;
     private final MetricsSnapshotRepository repository;
+    private final Clock clock;
 
     /**
      * 上一次 offset 快照缓存，用于计算消息速率（offset 差值法）
@@ -49,12 +56,29 @@ public class MetricsCollectorService {
     /** 上次清理过期指标的时间戳（毫秒） */
     private volatile long lastCleanupAt = 0L;
 
+    /**
+     * 保留 KCM 供节点 / 消费组 / 磁盘 / offset 等取数；健康的 typed 样本改走中性
+     * {@link TelemetrySamplePort}，避免为了取健康样本而让 collector 依赖 facade。
+     */
+    @Autowired
     public MetricsCollectorService(KafkaClusterRepository clusterRepository,
                                    KafkaClusterManager clusterManager,
+                                   TelemetrySamplePort telemetrySamplePort,
                                    MetricsSnapshotRepository repository) {
+        this(clusterRepository, clusterManager, telemetrySamplePort, repository, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock 使速率归一化的时间窗可断言。 */
+    public MetricsCollectorService(KafkaClusterRepository clusterRepository,
+                                   KafkaClusterManager clusterManager,
+                                   TelemetrySamplePort telemetrySamplePort,
+                                   MetricsSnapshotRepository repository,
+                                   Clock clock) {
         this.clusterRepository = clusterRepository;
         this.clusterManager = clusterManager;
+        this.telemetrySamplePort = telemetrySamplePort;
         this.repository = repository;
+        this.clock = clock;
     }
 
     /** offset 快照（上次的值 + 时间） */
@@ -71,7 +95,7 @@ public class MetricsCollectorService {
     @Scheduled(fixedDelay = 30000, initialDelay = 15000)
     public void collectMetrics() {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
 
         for (KafkaCluster cluster : clusters) {
             try {
@@ -171,31 +195,26 @@ public class MetricsCollectorService {
      * 采集 AdminClient 内置性能指标并落库（读写速率、延迟、IO 比例、连接数）
      * 说明：io-ratio / io-wait-ratio 为 0~1 的比例值，此处按原值存储，前端展示时换算为百分比
      */
-    @SuppressWarnings("unchecked")
     private void collectPerformanceMetrics(String clusterName, LocalDateTime now) {
-        Map<String, Object> result = clusterManager.getPerformanceMetrics(clusterName);
-        if (result == null || !Boolean.TRUE.equals(result.get("success"))) {
+        PerformanceSample perf = telemetrySamplePort.readPerformanceSample(clusterName);
+        if (perf == null || perf.isEmpty()) {
             return;
         }
-        Object dataObj = result.get("data");
-        if (!(dataObj instanceof Map)) {
-            return;
-        }
-        Map<String, Object> perf = (Map<String, Object>) dataObj;
 
         // 说明：incoming/outgoing-byte-rate 是 AdminClient 自身的 socket 流量（非消息吞吐），
         // 消息写入/读取速率改由 offset 差值统计的 produce_rate_total / consume_rate_total 提供
-        savePerfMetric(clusterName, PERF_LATENCY_AVG, perf.get("requestLatencyAvg"), now);
-        savePerfMetric(clusterName, PERF_LATENCY_MAX, perf.get("requestLatencyMax"), now);
-        savePerfMetric(clusterName, PERF_IO_RATIO, perf.get("ioRatio"), now);
-        savePerfMetric(clusterName, PERF_IO_WAIT_RATIO, perf.get("ioWaitRatio"), now);
-        savePerfMetric(clusterName, PERF_CONN_COUNT, perf.get("connectionCount"), now);
-        savePerfMetric(clusterName, PERF_CONN_RATE, perf.get("connectionCreationRate"), now);
+        savePerfMetric(clusterName, PERF_LATENCY_AVG, perf.getRequestLatencyAvg(), now);
+        savePerfMetric(clusterName, PERF_LATENCY_MAX, perf.getRequestLatencyMax(), now);
+        savePerfMetric(clusterName, PERF_IO_RATIO, perf.getIoRatio(), now);
+        savePerfMetric(clusterName, PERF_IO_WAIT_RATIO, perf.getIoWaitRatio(), now);
+        savePerfMetric(clusterName, PERF_CONN_COUNT, perf.getConnectionCount(), now);
+        savePerfMetric(clusterName, PERF_CONN_RATE, perf.getConnectionCreationRate(), now);
     }
 
-    private void savePerfMetric(String clusterName, String type, Object value, LocalDateTime now) {
-        if (value instanceof Number) {
-            saveMetric(clusterName, type, clusterKey(), ((Number) value).doubleValue(), now);
+    /** 保持原「仅 Number 落库」语义：typed 字段为 null（非 Number / 缺键）时跳过。 */
+    private void savePerfMetric(String clusterName, String type, Double value, LocalDateTime now) {
+        if (value != null) {
+            saveMetric(clusterName, type, clusterKey(), value, now);
         }
     }
 
@@ -207,7 +226,7 @@ public class MetricsCollectorService {
     @Scheduled(fixedDelay = 60000, initialDelay = 30000)
     public void collectMessageRate() {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
 
         for (KafkaCluster cluster : clusters) {
             String clusterName = cluster.getClusterName();
@@ -241,17 +260,15 @@ public class MetricsCollectorService {
             offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
 
             if (prev == null) {
-                // 首次采集，无基线，速率为 0
-                saveMetric(clusterName, TOPIC_MSG_RATE, topicKey(topic), 0.0, now);
+                // 首次采集，无基线：previous 传 -1 作为哨兵，delta 归 0
+                saveMetric(clusterName, TOPIC_MSG_RATE, topicKey(topic),
+                        OffsetRateCalculator.delta(currentOffset, -1L), now);
                 continue;
             }
 
-            long delta = currentOffset - prev.value;
-            double ratePerMin = normalizeRate(delta, prev.time, now);
-            // 保护：offset 回退（如 topic 删除重建、compact）按 0 处理
-            if (delta < 0) {
-                ratePerMin = 0.0;
-            }
+            // delta 已内含 offset 回退（topic 删除重建、compact）归 0 的保护
+            long delta = OffsetRateCalculator.delta(currentOffset, prev.value);
+            double ratePerMin = OffsetRateCalculator.normalizeRate(delta, prev.time, now);
             saveMetric(clusterName, TOPIC_MSG_RATE, topicKey(topic), ratePerMin, now);
             totalRate += ratePerMin;
         }
@@ -280,15 +297,13 @@ public class MetricsCollectorService {
             offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
 
             if (prev == null) {
-                saveMetric(clusterName, GROUP_MSG_RATE, groupKey(groupId), 0.0, now);
+                saveMetric(clusterName, GROUP_MSG_RATE, groupKey(groupId),
+                        OffsetRateCalculator.delta(currentOffset, -1L), now);
                 continue;
             }
 
-            long delta = currentOffset - prev.value;
-            double ratePerMin = normalizeRate(delta, prev.time, now);
-            if (delta < 0) {
-                ratePerMin = 0.0;
-            }
+            long delta = OffsetRateCalculator.delta(currentOffset, prev.value);
+            double ratePerMin = OffsetRateCalculator.normalizeRate(delta, prev.time, now);
             saveMetric(clusterName, GROUP_MSG_RATE, groupKey(groupId), ratePerMin, now);
             totalRate += ratePerMin;
         }
@@ -307,47 +322,29 @@ public class MetricsCollectorService {
     @Scheduled(fixedDelay = 300000, initialDelay = 10000)
     public void collectClusterHealthMetrics() {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         for (KafkaCluster cluster : clusters) {
             String clusterName = cluster.getClusterName();
             try {
-                Map<String, Object> health = clusterManager.getClusterHealth(clusterName);
-                if (!Boolean.TRUE.equals(health.get("success"))) continue;
+                HealthSample health = telemetrySamplePort.readHealthSample(clusterName);
+                if (health == null || health.isEmpty()) continue;
                 saveMetric(clusterName, UNDER_REPLICATED_PARTITIONS, clusterKey(),
-                        ((Number) health.get("underReplicatedPartitions")).doubleValue(), now);
+                        health.getUnderReplicatedPartitions(), now);
                 saveMetric(clusterName, OFFLINE_PARTITIONS, clusterKey(),
-                        ((Number) health.get("offlinePartitions")).doubleValue(), now);
+                        health.getOfflinePartitions(), now);
                 saveMetric(clusterName, TOTAL_PARTITIONS, clusterKey(),
-                        ((Number) health.get("totalPartitions")).doubleValue(), now);
-                double isr = ((Number) health.get("inSyncReplicas")).doubleValue();
-                double total = ((Number) health.get("totalReplicas")).doubleValue();
+                        health.getTotalPartitions(), now);
+                double isr = health.getInSyncReplicas();
+                double total = health.getTotalReplicas();
                 double isrRatio = total > 0 ? Math.round(isr / total * 1000.0) / 10.0 : 100.0;
                 saveMetric(clusterName, ISR_RATIO, clusterKey(), isrRatio, now);
-                saveMetric(clusterName, CONTROLLER_ID, clusterKey(),
-                        ((Number) health.get("controllerId")).doubleValue(), now);
-                saveMetric(clusterName, TOTAL_REPLICAS, clusterKey(),
-                        ((Number) health.get("totalReplicas")).doubleValue(), now);
-                saveMetric(clusterName, IN_SYNC_REPLICAS, clusterKey(),
-                        ((Number) health.get("inSyncReplicas")).doubleValue(), now);
+                saveMetric(clusterName, CONTROLLER_ID, clusterKey(), health.getControllerId(), now);
+                saveMetric(clusterName, TOTAL_REPLICAS, clusterKey(), health.getTotalReplicas(), now);
+                saveMetric(clusterName, IN_SYNC_REPLICAS, clusterKey(), health.getInSyncReplicas(), now);
             } catch (Exception e) {
                 log.debug("采集集群 {} 分区健康指标失败: {}", clusterName, e.getMessage());
             }
         }
-    }
-
-    /**
-     * 将 offset 差值归一化为"每分钟条数"
-     * 考虑到定时任务可能延迟，按实际间隔换算
-     */
-    private double normalizeRate(long delta, LocalDateTime prevTime, LocalDateTime now) {
-        if (delta <= 0) {
-            return 0.0;
-        }
-        long seconds = Duration.between(prevTime, now).getSeconds();
-        if (seconds <= 0) {
-            seconds = 60;
-        }
-        return delta * 60.0 / seconds;
     }
 
     private void saveMetric(String clusterName, String type, String key, double value, LocalDateTime time) {

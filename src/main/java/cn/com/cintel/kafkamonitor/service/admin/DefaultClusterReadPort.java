@@ -8,6 +8,8 @@ import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.TopicPartitionSn
 import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.TopicSnapshot;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
+import cn.com.cintel.kafkamonitor.service.telemetry.HealthSample;
+import cn.com.cintel.kafkamonitor.service.telemetry.TelemetrySamplePort;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.PartitionReassignment;
 import org.apache.kafka.common.TopicPartition;
@@ -17,7 +19,6 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,15 +44,17 @@ public class DefaultClusterReadPort implements ClusterReadPort {
     private final KafkaAdminService adminService;
     private final AdminCall adminCall;
     private final TelemetryModule telemetryModule;
+    private final TelemetrySamplePort telemetrySamplePort;
     private final TopicModule topicModule;
     private final ConsumerGroupModule consumerGroupModule;
 
     public DefaultClusterReadPort(KafkaAdminService adminService, AdminCall adminCall,
-                                  TelemetryModule telemetryModule, TopicModule topicModule,
-                                  ConsumerGroupModule consumerGroupModule) {
+                                  TelemetryModule telemetryModule, TelemetrySamplePort telemetrySamplePort,
+                                  TopicModule topicModule, ConsumerGroupModule consumerGroupModule) {
         this.adminService = adminService;
         this.adminCall = adminCall;
         this.telemetryModule = telemetryModule;
+        this.telemetrySamplePort = telemetrySamplePort;
         this.topicModule = topicModule;
         this.consumerGroupModule = consumerGroupModule;
     }
@@ -73,19 +76,19 @@ public class DefaultClusterReadPort implements ClusterReadPort {
 
     private ClusterHealthSnapshot readHealth(String cluster) {
         try {
-            Map<String, Object> h = telemetryModule.getClusterHealth(cluster);
-            if (h == null || !Boolean.TRUE.equals(h.get("success"))) {
+            HealthSample h = telemetrySamplePort.readHealthSample(cluster);
+            if (h == null || h.isEmpty()) {
                 return ClusterHealthSnapshot.builder().success(false).build();
             }
             return ClusterHealthSnapshot.builder()
-                    .controllerId(intVal(h.get("controllerId"), -1))
-                    .controllerHost(str(h.get("controllerHost")))
-                    .clusterId(str(h.get("clusterId")))
-                    .underReplicatedPartitions(intVal(h.get("underReplicatedPartitions"), 0))
-                    .offlinePartitions(intVal(h.get("offlinePartitions"), 0))
-                    .totalReplicas(intVal(h.get("totalReplicas"), 0))
-                    .inSyncReplicas(intVal(h.get("inSyncReplicas"), 0))
-                    .leaderDistribution(intMap(h.get("leaderDistribution")))
+                    .controllerId(h.getControllerId())
+                    .controllerHost(h.getControllerHost())
+                    .clusterId(h.getClusterId())
+                    .underReplicatedPartitions(h.getUnderReplicatedPartitions())
+                    .offlinePartitions(h.getOfflinePartitions())
+                    .totalReplicas(h.getTotalReplicas())
+                    .inSyncReplicas(h.getInSyncReplicas())
+                    .leaderDistribution(h.getLeaderDistribution())
                     .success(true)
                     .build();
         } catch (Exception e) {
@@ -251,14 +254,4 @@ public class DefaultClusterReadPort implements ClusterReadPort {
         return out;
     }
 
-    private static Map<Integer, Integer> intMap(Object o) {
-        if (!(o instanceof Map<?, ?> raw)) return Collections.emptyMap();
-        Map<Integer, Integer> out = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> e : raw.entrySet()) {
-            if (e.getKey() instanceof Number k && e.getValue() instanceof Number v) {
-                out.put(k.intValue(), v.intValue());
-            }
-        }
-        return out;
-    }
 }
