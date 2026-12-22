@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
+import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
 import cn.com.cintel.kafkamonitor.dto.ConnectorInfo;
 import cn.com.cintel.kafkamonitor.dto.ConnectorPluginInfo;
 import cn.com.cintel.kafkamonitor.entity.ConnectCluster;
@@ -41,7 +42,7 @@ public class KafkaConnectController {
     @GetMapping("/kafka/{clusterName}/connect-clusters")
     public ApiResult listConnectClusters(@PathVariable String clusterName) throws Exception {
         var clusters = connectClusterService.listByCluster(clusterName);
-        return ApiResult.ok(clusters).with("count", clusters.size());
+        return ApiResultAdapter.ok(clusters).withCount(clusters.size()).build();
     }
 
     /** 创建 Connect 实例 */
@@ -104,15 +105,15 @@ public class KafkaConnectController {
         // 服务层返回历史封套 Map，这里转换为 ApiResult 并保留 url/version/commit 等顶层字段
         Map<String, Object> result = connectService.testConnection(clusterName, connectName);
         boolean success = Boolean.TRUE.equals(result.get("success"));
-        ApiResult apiResult = success
+        ApiResultAdapter adapter = ApiResultAdapter.of(success
                 ? ApiResult.ok()
-                : ApiResult.fail(String.valueOf(result.get("error")));
+                : ApiResult.fail(String.valueOf(result.get("error"))));
         for (String key : new String[]{"url", "version", "commit", "kafka_cluster_id"}) {
             if (result.containsKey(key)) {
-                apiResult = apiResult.with(key, result.get(key));
+                adapter.with(key, result.get(key));
             }
         }
-        return apiResult;
+        return adapter.build();
     }
 
     /** 列出所有 Connector（含状态） */
@@ -121,7 +122,7 @@ public class KafkaConnectController {
             @PathVariable String clusterName,
             @PathVariable String connectName) throws Exception {
         var connectors = connectService.listConnectors(clusterName, connectName);
-        return ApiResult.ok(connectors).with("count", connectors.size());
+        return ApiResultAdapter.ok(connectors).withCount(connectors.size()).build();
     }
 
     /** 获取单个 Connector 详情 */
@@ -223,6 +224,6 @@ public class KafkaConnectController {
             @PathVariable String clusterName,
             @PathVariable String connectName) throws Exception {
         var plugins = connectService.listConnectorPlugins(clusterName, connectName);
-        return ApiResult.ok(plugins).with("count", plugins.size());
+        return ApiResultAdapter.ok(plugins).withCount(plugins.size()).build();
     }
 }

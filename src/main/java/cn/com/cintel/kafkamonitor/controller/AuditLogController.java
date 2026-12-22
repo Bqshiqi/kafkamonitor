@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
+import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
 import cn.com.cintel.kafkamonitor.entity.AuditLog;
 import cn.com.cintel.kafkamonitor.repository.AuditLogRepository;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
@@ -49,18 +50,20 @@ public class AuditLogController {
                 buildSpec(username, action, cluster, result, from, to),
                 PageRequest.of(p, s, Sort.by(Sort.Direction.DESC, "id")));
 
-        return ResponseEntity.ok(ApiResult.ok(pageData.getContent())
-                .with("total", pageData.getTotalElements())
-                .with("page", p)
-                .with("size", s));
+        return ResponseEntity.ok(ApiResultAdapter.ok(pageData.getContent())
+                .withTotal(pageData.getTotalElements())
+                .withPage(p)
+                .withSize(s)
+                .build());
     }
 
     /** 供筛选下拉使用的元数据 */
     @GetMapping("/meta")
     public ResponseEntity<ApiResult> meta() {
-        return ResponseEntity.ok(ApiResult.ok()
-                .with("actions", auditLogRepository.findDistinctActions())
-                .with("clusters", auditLogRepository.findDistinctClusters()));
+        return ResponseEntity.ok(ApiResultAdapter.ok()
+                .withActions(auditLogRepository.findDistinctActions())
+                .withClusters(auditLogRepository.findDistinctClusters())
+                .build());
     }
 
     @GetMapping("/export")

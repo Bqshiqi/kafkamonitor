@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
+import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
 import cn.com.cintel.kafkamonitor.dto.*;
 import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
@@ -402,7 +403,7 @@ public class KafkaController {
         List<MessageInfo> messages = messageService.consumeMessages(
                 clusterName, topic, groupId, maxMessages, timeoutMs);
         
-        return ApiResult.ok(messages).with("count", messages.size());
+        return ApiResultAdapter.ok(messages).withCount(messages.size()).build();
     }
     
     /**
@@ -422,7 +423,7 @@ public class KafkaController {
         List<MessageInfo> messages = messageService.consumeFromOffset(
                 clusterName, topic, partition, offset, maxMessages, timeoutMs);
         
-        return ApiResult.ok(messages).with("count", messages.size());
+        return ApiResultAdapter.ok(messages).withCount(messages.size()).build();
     }
     
     // ==================== 消息生产 ====================
@@ -452,11 +453,11 @@ public class KafkaController {
             @PathVariable String clusterName,
             @RequestBody List<MessageInfo.ProduceRequest> requests) throws Exception {
         List<RecordMetadata> results = messageService.produceMessagesBatch(clusterName, requests);
-        return ApiResult.ok(results.stream().map(m -> Map.of(
+        return ApiResultAdapter.ok(results.stream().map(m -> Map.of(
                 "topic", m.topic(),
                 "partition", m.partition(),
                 "offset", m.offset()
-        )).toList()).with("count", results.size());
+        )).toList()).withCount(results.size()).build();
     }
     
     // ==================== 监控图表 ====================

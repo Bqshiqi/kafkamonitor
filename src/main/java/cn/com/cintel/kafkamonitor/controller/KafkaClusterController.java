@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
+import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
@@ -40,7 +41,7 @@ public class KafkaClusterController {
                         .filter(Objects::nonNull)
                         .map(KafkaClusterController::copyWithoutCredentials)
                         .collect(Collectors.toList());
-        return ResponseEntity.ok(ApiResult.ok(masked).with("count", masked.size()));
+        return ResponseEntity.ok(ApiResultAdapter.ok(masked).withCount(masked.size()).build());
     }
 
     /**
@@ -50,7 +51,7 @@ public class KafkaClusterController {
     @GetMapping
     public ResponseEntity<ApiResult> getAllClusters() throws Exception {
         List<KafkaCluster> clusters = clusterService.getAllClusters();
-        return ResponseEntity.ok(ApiResult.ok(clusters).with("count", clusters.size()));
+        return ResponseEntity.ok(ApiResultAdapter.ok(clusters).withCount(clusters.size()).build());
     }
 
     /**

@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
+import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
 import cn.com.cintel.kafkamonitor.entity.AlertEvent;
 import cn.com.cintel.kafkamonitor.entity.AlertNotificationConfig;
 import cn.com.cintel.kafkamonitor.entity.AlertRule;
@@ -53,7 +54,7 @@ public class AlertController {
         List<AlertRule> rules = (cluster != null && !cluster.isBlank())
                 ? ruleRepository.findByClusterScopeIn(List.of(cluster, "ALL"))
                 : ruleRepository.findAll();
-        return ok("rules", rules);
+        return ResponseEntity.ok(ApiResultAdapter.ok().withRules(rules).build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -61,7 +62,7 @@ public class AlertController {
     @PostMapping("/rules")
     public ResponseEntity<ApiResult> createRule(@RequestBody AlertRule rule) throws Exception {
         AlertRule saved = ruleRepository.save(rule);
-        return ok("rule", saved, "规则创建成功");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "规则创建成功").withRule(saved).build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -75,7 +76,7 @@ public class AlertController {
             if (rule.getSilenceReason() == null) rule.setSilenceReason(existing.getSilenceReason());
         });
         AlertRule saved = ruleRepository.save(rule);
-        return ok("rule", saved, "规则更新成功");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "规则更新成功").withRule(saved).build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -83,7 +84,7 @@ public class AlertController {
     @DeleteMapping("/rules/{id}")
     public ResponseEntity<ApiResult> deleteRule(@PathVariable Long id) throws Exception {
         ruleRepository.deleteById(id);
-        return ok("message", "规则已删除");
+        return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("规则已删除").build());
     }
 
     /**
@@ -122,7 +123,7 @@ public class AlertController {
         rule.setSilenceUntil(LocalDateTime.now().plusMinutes(minutes));
         rule.setSilenceReason(reason);
         ruleRepository.save(rule);
-        return ok("rule", rule, "已静默 " + minutes + " 分钟");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "已静默 " + minutes + " 分钟").withRule(rule).build());
     }
 
     /** 取消静默 */
@@ -136,14 +137,14 @@ public class AlertController {
         rule.setSilenceUntil(null);
         rule.setSilenceReason(null);
         ruleRepository.save(rule);
-        return ok("rule", rule, "已取消静默");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "已取消静默").withRule(rule).build());
     }
 
     // ==================== 通知渠道 ====================
 
     @GetMapping("/notifications")
     public ResponseEntity<ApiResult> listNotifications() throws Exception {
-        return ok("channels", configRepository.findAll());
+        return ResponseEntity.ok(ApiResultAdapter.ok().withChannels(configRepository.findAll()).build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -151,7 +152,7 @@ public class AlertController {
     @PostMapping("/notifications")
     public ResponseEntity<ApiResult> createNotification(@RequestBody AlertNotificationConfig cfg) throws Exception {
         AlertNotificationConfig saved = configRepository.save(cfg);
-        return ok("channel", saved, "渠道创建成功");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "渠道创建成功").withChannel(saved).build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -160,7 +161,7 @@ public class AlertController {
     public ResponseEntity<ApiResult> updateNotification(@PathVariable Long id, @RequestBody AlertNotificationConfig cfg) throws Exception {
         cfg.setId(id);
         AlertNotificationConfig saved = configRepository.save(cfg);
-        return ok("channel", saved, "渠道更新成功");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "渠道更新成功").withChannel(saved).build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -168,7 +169,7 @@ public class AlertController {
     @DeleteMapping("/notifications/{id}")
     public ResponseEntity<ApiResult> deleteNotification(@PathVariable Long id) throws Exception {
         configRepository.deleteById(id);
-        return ok("message", "渠道已删除");
+        return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("渠道已删除").build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -179,7 +180,7 @@ public class AlertController {
             return bad("渠道不存在");
         }
         notificationService.sendTest(cfg.get());
-        return ok("message", "测试通知已发送，请检查接收端");
+        return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("测试通知已发送，请检查接收端").build());
     }
 
     // ==================== 事件 ====================
@@ -198,7 +199,7 @@ public class AlertController {
         } else {
             events = eventRepository.findAll(pageable).getContent();
         }
-        return ok("events", events);
+        return ResponseEntity.ok(ApiResultAdapter.ok().withEvents(events).build());
     }
 
     @RequirePermission(PermCodes.ALERT_HANDLE)
@@ -211,7 +212,7 @@ public class AlertController {
         event.setStatus("RESOLVED");
         event.setResolvedAt(java.time.LocalDateTime.now());
         eventRepository.save(event);
-        return ok("message", "事件已恢复");
+        return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("事件已恢复").build());
     }
 
     @RequirePermission(PermCodes.ALERT_MANAGE)
@@ -219,7 +220,7 @@ public class AlertController {
     @DeleteMapping("/events")
     public ResponseEntity<ApiResult> cleanupEvents() throws Exception {
         eventRepository.deleteResolvedBefore(java.time.LocalDateTime.now().minusDays(7));
-        return ok("message", "已清理 7 天前已恢复的事件");
+        return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("已清理 7 天前已恢复的事件").build());
     }
 
     // ==================== 系统内通知（已读） ====================
@@ -233,7 +234,7 @@ public class AlertController {
         AlertEvent event = opt.get();
         event.setReadFlag(true);
         eventRepository.save(event);
-        return ok("message", "已标记为已读");
+        return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("已标记为已读").build());
     }
 
     /** 一键已读：不传 cluster 时标记全部未读事件，传 cluster 时仅标记该集群 */
@@ -246,7 +247,7 @@ public class AlertController {
         } else {
             count = eventRepository.markAllRead(java.time.LocalDateTime.now());
         }
-        return ok("count", count, "已标记 " + count + " 条为已读");
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "已标记 " + count + " 条为已读").withCount(count).build());
     }
 
     /** 未读数量：不传 cluster 时统计全部 */
@@ -255,18 +256,10 @@ public class AlertController {
         long count = (cluster != null && !cluster.isBlank())
                 ? eventRepository.countByReadFlagFalseAndClusterName(cluster)
                 : eventRepository.countByReadFlagFalse();
-        return ok("count", count);
+        return ResponseEntity.ok(ApiResultAdapter.ok().withCount(count).build());
     }
 
     // ==================== 辅助 ====================
-
-    private ResponseEntity<ApiResult> ok(String key, Object data) {
-        return ResponseEntity.ok(ApiResult.ok().with(key, data));
-    }
-
-    private ResponseEntity<ApiResult> ok(String key, Object data, String message) {
-        return ResponseEntity.ok(ApiResult.ok(null, message).with(key, data));
-    }
 
     private ResponseEntity<ApiResult> bad(String error) {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);

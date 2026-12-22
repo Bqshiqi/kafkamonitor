@@ -62,7 +62,12 @@ public class ApiResult {
     /**
      * 附加一个历史顶层字段（如 count / rules / total）。
      * 这样可以在统一封套的同时保持既有响应结构，前端无需改动。
+     *
+     * @deprecated 字符串键无白名单与冲突校验，请改用 {@link ApiResultAdapter} 的具名链式方法
+     *             （如 {@code ApiResultAdapter.of(ApiResult.ok(data)).withCount(n).build()}）。
+     *             本方法行为不变，仅为兼容尚未迁移的端点保留。
      */
+    @Deprecated
     public ApiResult with(String key, Object value) {
         if (extra == null) {
             extra = new LinkedHashMap<>();
