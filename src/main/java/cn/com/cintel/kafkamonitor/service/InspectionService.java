@@ -1,5 +1,9 @@
 package cn.com.cintel.kafkamonitor.service;
 
+import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot;
+import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.ClusterHealthSnapshot;
+import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.GroupLagSnapshot;
+import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.TopicSnapshot;
 import cn.com.cintel.kafkamonitor.dto.InspectionDimensionResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemConfigView;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemResult;
@@ -14,8 +18,10 @@ import cn.com.cintel.kafkamonitor.repository.AlertEventRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionItemRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionReportRepository;
+import cn.com.cintel.kafkamonitor.service.admin.ClusterReadPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +31,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -96,7 +103,7 @@ public class InspectionService {
 
     private static final DateTimeFormatter REPORT_NO_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
-    private final KafkaClusterManager clusterManager;
+    private final ClusterReadPort clusterReadPort;
     private final BrokerNodeRepository brokerNodeRepository;
     private final MetricsSnapshotStore metricsSnapshotStore;
     private final AlertEventRepository alertEventRepository;
@@ -104,8 +111,10 @@ public class InspectionService {
     private final InspectionItemRepository inspectionItemRepository;
     private final InspectionConfigService configService;
     private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
 
-    public InspectionService(KafkaClusterManager clusterManager,
+    @Autowired
+    public InspectionService(ClusterReadPort clusterReadPort,
                              BrokerNodeRepository brokerNodeRepository,
                              MetricsSnapshotStore metricsSnapshotStore,
                              AlertEventRepository alertEventRepository,
@@ -113,7 +122,22 @@ public class InspectionService {
                              InspectionItemRepository inspectionItemRepository,
                              InspectionConfigService configService,
                              PlatformTransactionManager transactionManager) {
-        this.clusterManager = clusterManager;
+        this(clusterReadPort, brokerNodeRepository, metricsSnapshotStore, alertEventRepository,
+                inspectionReportRepository, inspectionItemRepository, configService,
+                transactionManager, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock，使时间窗与评分报告时间可测。 */
+    public InspectionService(ClusterReadPort clusterReadPort,
+                             BrokerNodeRepository brokerNodeRepository,
+                             MetricsSnapshotStore metricsSnapshotStore,
+                             AlertEventRepository alertEventRepository,
+                             InspectionReportRepository inspectionReportRepository,
+                             InspectionItemRepository inspectionItemRepository,
+                             InspectionConfigService configService,
+                             PlatformTransactionManager transactionManager,
+                             Clock clock) {
+        this.clusterReadPort = clusterReadPort;
         this.brokerNodeRepository = brokerNodeRepository;
         this.metricsSnapshotStore = metricsSnapshotStore;
         this.alertEventRepository = alertEventRepository;
@@ -122,6 +146,7 @@ public class InspectionService {
         this.configService = configService;
         // 报告与明细必须同一事务：避免「主表已提交、明细写失败」产生无明细的空报告
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.clock = clock;
     }
 
     // ==================================================================
@@ -139,7 +164,7 @@ public class InspectionService {
      * @param createdBy 触发人（定时任务传 SYSTEM 或 null）
      */
     public InspectionReportResult runInspection(String clusterName, String triggerType, String rangeType, String createdBy) {
-        LocalDateTime start = LocalDateTime.now();
+        LocalDateTime start = LocalDateTime.now(clock);
         Map<String, InspectionItemConfigView> cfgs = configService.loadConfigs();
         InspectionContext ctx = collect(clusterName);
         ItemCtx ictx = new ItemCtx(cfgs);
@@ -149,7 +174,7 @@ public class InspectionService {
         inspectGroup(ctx, ictx);
         inspectPerformance(ctx, ictx);
 
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = LocalDateTime.now(clock);
         InspectionReportResult result = buildReport(clusterName, triggerType, rangeType, start, end, ictx.results());
         persist(result, createdBy);
         return result;
@@ -259,7 +284,7 @@ public class InspectionService {
                         .startTime(r.getStartTime())
                         .endTime(r.getEndTime())
                         .createdBy(createdBy)
-                        .createdAt(LocalDateTime.now())
+                        .createdAt(LocalDateTime.now(clock))
                         .build();
                 entity = inspectionReportRepository.save(entity);
                 r.setId(entity.getId());
@@ -396,15 +421,10 @@ public class InspectionService {
     private static final class InspectionContext {
         String cluster;
         List<BrokerNode> nodes = Collections.emptyList();
-        Map<String, Object> health;
-        boolean healthOk;
-        List<Map<String, Object>> nonInternalTopics;
-        List<Map<String, Object>> partitionIssues;
-        List<Map<String, Object>> groupLag;
+        ClusterInspectionSnapshot snapshot = ClusterInspectionSnapshot.empty();
         int activeAlerts;
     }
 
-    @SuppressWarnings("unchecked")
     private InspectionContext collect(String cluster) {
         InspectionContext ctx = new InspectionContext();
         ctx.cluster = cluster;
@@ -414,36 +434,8 @@ public class InspectionService {
         } catch (Exception e) {
             log.debug("巡检获取节点失败: {}", e.getMessage());
         }
-        try {
-            Map<String, Object> h = clusterManager.getClusterHealth(cluster);
-            if (h != null && Boolean.TRUE.equals(h.get("success"))) {
-                ctx.health = h;
-                ctx.healthOk = true;
-            }
-        } catch (Exception e) {
-            log.debug("巡检获取集群健康失败: {}", e.getMessage());
-        }
-        try {
-            Map<String, Object> overview = clusterManager.getTopicsOverview(cluster);
-            if (overview != null && overview.get("topics") instanceof List) {
-                List<Map<String, Object>> topics = (List<Map<String, Object>>) overview.get("topics");
-                ctx.nonInternalTopics = topics.stream()
-                        .filter(t -> !Boolean.TRUE.equals(t.get("internal")))
-                        .collect(Collectors.toList());
-            }
-        } catch (Exception e) {
-            log.debug("巡检获取 Topic 概览失败: {}", e.getMessage());
-        }
-        try {
-            ctx.partitionIssues = clusterManager.getPartitionIssues(cluster);
-        } catch (Exception e) {
-            log.debug("巡检获取分区问题失败: {}", e.getMessage());
-        }
-        try {
-            ctx.groupLag = clusterManager.getConsumerLagForChart(cluster);
-        } catch (Exception e) {
-            log.debug("巡检获取消费组 Lag 失败: {}", e.getMessage());
-        }
+        // 六份集群实时取数收口到 port；降级已在 port 实现内完成
+        ctx.snapshot = clusterReadPort.read(cluster);
         try {
             ctx.activeAlerts = (int) alertEventRepository.countByClusterNameAndStatus(cluster, "FIRING");
         } catch (Exception e) {
@@ -473,43 +465,42 @@ public class InspectionService {
                     msg, msg, msg, null);
         }
 
-        if (!ctx.healthOk) {
+        ClusterHealthSnapshot h = ctx.snapshot.getHealth();
+        if (h == null || !h.isSuccess()) {
             ictx.addDirect(cat, "CLUSTER_CONTROLLER", "-", COLLECT_FAILED, null, null, null, "未获取到集群健康信息");
             ictx.addDirect(cat, "CLUSTER_ID", "-", COLLECT_FAILED, null, null, null, "未获取到集群健康信息");
             ictx.add(cat, "CLUSTER_UNDER_REPLICATED", "-", null, null, null, null, "未获取到集群健康信息");
             ictx.add(cat, "CLUSTER_OFFLINE_PARTITION", "-", null, null, null, null, "未获取到集群健康信息");
             ictx.add(cat, "CLUSTER_ISR_RATIO", "-", null, null, null, null, "未获取到集群健康信息");
         } else {
-            Map<String, Object> h = ctx.health;
-
             // Controller
-            int cid = intVal(h.get("controllerId"), -1);
-            String host = str(h.get("controllerHost"));
+            int cid = h.getControllerId() == null ? -1 : h.getControllerId();
+            String host = h.getControllerHost();
             String cidMetric = cid >= 0 ? ("Broker-" + cid + (host != null ? " (" + host + ")" : "")) : "无";
             ictx.addDirect(cat, "CLUSTER_CONTROLLER", cidMetric, cid >= 0 ? PASS : FAIL,
                     "Controller 选举正常", null, "当前集群无可用 Controller", null);
 
             // 集群 ID
-            String clusterId = str(h.get("clusterId"));
+            String clusterId = h.getClusterId();
             boolean idOk = clusterId != null && !clusterId.isBlank();
             ictx.addDirect(cat, "CLUSTER_ID", idOk ? clusterId : "-", idOk ? PASS : FAIL,
                     "集群标识正常", null, "未获取到集群 ID", null);
 
             // 副本不足分区
-            int ur = intVal(h.get("underReplicatedPartitions"), -1);
+            int ur = h.getUnderReplicatedPartitions();
             ictx.addNum(cat, "CLUSTER_UNDER_REPLICATED", " 个", ur < 0 ? null : (double) ur,
                     "无副本不足分区", "存在 " + ur + " 个副本不足分区", "存在 " + ur + " 个副本不足分区",
                     "未获取到集群健康信息");
 
             // 离线分区
-            int offline = intVal(h.get("offlinePartitions"), -1);
+            int offline = h.getOfflinePartitions();
             ictx.addNum(cat, "CLUSTER_OFFLINE_PARTITION", " 个", offline < 0 ? null : (double) offline,
                     "无离线分区", null, "存在 " + offline + " 个离线分区，业务可能不可用",
                     "未获取到集群健康信息");
 
             // ISR 比例
-            int totalRep = intVal(h.get("totalReplicas"), 0);
-            int isr = intVal(h.get("inSyncReplicas"), 0);
+            int totalRep = h.getTotalReplicas();
+            int isr = h.getInSyncReplicas();
             if (totalRep <= 0) {
                 ictx.add(cat, "CLUSTER_ISR_RATIO", "-", null, null, null, null, "未获取到副本数据");
             } else {
@@ -541,17 +532,12 @@ public class InspectionService {
                 "连接数正常", "客户端连接数偏高，关注连接泄漏",
                 "客户端连接数偏高，关注连接泄漏", "未采集到连接数指标");
 
-        // 分区重分配进行中
-        try {
-            int reassigning = clusterManager.listPartitionReassignments(ctx.cluster).size();
-            ictx.addNum(cat, "CLUSTER_REASSIGNMENT_ACTIVE", " 个", (double) reassigning,
-                    "无进行中的分区重分配",
-                    "有 " + reassigning + " 个分区正在重分配",
-                    "有 " + reassigning + " 个分区正在重分配", null);
-        } catch (Exception e) {
-            ictx.add(cat, "CLUSTER_REASSIGNMENT_ACTIVE", "-", null, null, null, null,
-                    "未获取到分区重分配状态");
-        }
+        // 分区重分配进行中（失败在 port 内降级为 0）
+        int reassigning = ctx.snapshot.getReassignments();
+        ictx.addNum(cat, "CLUSTER_REASSIGNMENT_ACTIVE", " 个", (double) reassigning,
+                "无进行中的分区重分配",
+                "有 " + reassigning + " 个分区正在重分配",
+                "有 " + reassigning + " 个分区正在重分配", null);
     }
 
     // ==================================================================
@@ -560,13 +546,15 @@ public class InspectionService {
 
     private void inspectTopic(InspectionContext ctx, ItemCtx ictx) {
         String cat = CAT_TOPIC;
-        List<Map<String, Object>> topics = ctx.nonInternalTopics;
+        List<TopicSnapshot> allTopics = ctx.snapshot.getTopics();
+        List<TopicSnapshot> topics = allTopics == null ? null : allTopics.stream()
+                .filter(t -> !t.isInternal()).collect(Collectors.toList());
 
         // 1. 单副本 Topic
         if (topics == null) {
             ictx.add(cat, "TOPIC_SINGLE_REPLICA", "-", null, null, null, null, "未获取到 Topic 列表");
         } else {
-            long single = topics.stream().filter(t -> intVal(t.get("replicationFactor"), 1) <= 1).count();
+            long single = topics.stream().filter(t -> t.getReplicationFactor() <= 1).count();
             ictx.addNum(cat, "TOPIC_SINGLE_REPLICA", " 个", (double) single,
                     "无单副本 Topic",
                     "存在 " + single + " 个单副本 Topic，存在单点故障风险",
@@ -577,12 +565,12 @@ public class InspectionService {
         checkTopicConfigRisks(ctx, ictx, topics);
 
         // 3. 内部 Topic 健康
-        if (ctx.partitionIssues == null) {
+        if (ctx.snapshot.getPartitionIssues() == null) {
             ictx.add(cat, "TOPIC_INTERNAL_HEALTH", "-", null, null, null, null, "未获取到分区信息");
         } else {
-            long internalBad = ctx.partitionIssues.stream()
+            long internalBad = ctx.snapshot.getPartitionIssues().stream()
                     .filter(p -> {
-                        String t = str(p.get("topic"));
+                        String t = p.getTopic();
                         return t != null && t.startsWith("__");
                     }).count();
             ictx.addNum(cat, "TOPIC_INTERNAL_HEALTH", " 个", (double) internalBad,
@@ -593,7 +581,7 @@ public class InspectionService {
         if (topics == null) {
             ictx.add(cat, "TOPIC_NO_TRAFFIC", "-", null, null, null, null, "未获取到 Topic 列表");
         } else {
-            LocalDateTime end = LocalDateTime.now();
+            LocalDateTime end = LocalDateTime.now(clock);
             LocalDateTime start = end.minusMinutes(TRAFFIC_WINDOW_MINUTES);
             List<MetricsSnapshot> rows = metricsSnapshotStore.range(ctx.cluster, TOPIC_MSG_RATE, null, start, end);
             Map<String, Double> built = new HashMap<>();
@@ -609,7 +597,7 @@ public class InspectionService {
                         "近 " + TRAFFIC_WINDOW_MINUTES + " 分钟无速率采集数据");
             } else {
                 long idle = topics.stream().filter(t -> {
-                    Double r = rateMap.get(str(t.get("name")));
+                    Double r = rateMap.get(t.getName());
                     // 窗口内无采样点的 Topic 视为「数据未知」，不计入无流量，避免新建 Topic 与刚重启采集时误报
                     return r != null && r <= 0.0;
                 }).count();
@@ -620,31 +608,26 @@ public class InspectionService {
         }
 
         // 5. 分区分布均衡性
-        if (!ctx.healthOk || ctx.health == null) {
+        ClusterHealthSnapshot h = ctx.snapshot.getHealth();
+        Map<Integer, Integer> dist = h == null || !h.isSuccess() ? null : h.getLeaderDistribution();
+        if (dist == null || dist.isEmpty()) {
             ictx.add(cat, "TOPIC_PARTITION_BALANCE", "-", null, null, null, null, "未获取到 Leader 分布");
+        } else if (dist.size() < 2) {
+            ictx.addDirect(cat, "TOPIC_PARTITION_BALANCE", "单 Broker", PASS,
+                    "仅 1 个 Broker，无需均衡", null, null, null);
         } else {
-            Object distObj = ctx.health.get("leaderDistribution");
-            Map<?, ?> dist = distObj instanceof Map ? (Map<?, ?>) distObj : null;
-            if (dist == null || dist.isEmpty()) {
-                ictx.add(cat, "TOPIC_PARTITION_BALANCE", "-", null, null, null, null, "未获取到 Leader 分布");
-            } else if (dist.size() < 2) {
-                ictx.addDirect(cat, "TOPIC_PARTITION_BALANCE", "单 Broker", PASS,
-                        "仅 1 个 Broker，无需均衡", null, null, null);
-            } else {
-                int max = Integer.MIN_VALUE, min = Integer.MAX_VALUE;
-                long sum = 0;
-                for (Object v : dist.values()) {
-                    int c = v instanceof Number ? ((Number) v).intValue() : 0;
-                    max = Math.max(max, c);
-                    min = Math.min(min, c);
-                    sum += c;
-                }
-                double avg = sum * 1.0 / dist.size();
-                double dev = avg > 0 ? (max - min) * 100.0 / avg : 0;
-                ictx.add(cat, "TOPIC_PARTITION_BALANCE",
-                        "偏差 " + fmt1(dev) + "%（最多 " + max + " / 最少 " + min + "）", dev,
-                        "Leader 分布较均衡", "Leader 分布存在倾斜", "Leader 分布存在倾斜", null);
+            int max = Integer.MIN_VALUE, min = Integer.MAX_VALUE;
+            long sum = 0;
+            for (int c : dist.values()) {
+                max = Math.max(max, c);
+                min = Math.min(min, c);
+                sum += c;
             }
+            double avg = sum * 1.0 / dist.size();
+            double dev = avg > 0 ? (max - min) * 100.0 / avg : 0;
+            ictx.add(cat, "TOPIC_PARTITION_BALANCE",
+                    "偏差 " + fmt1(dev) + "%（最多 " + max + " / 最少 " + min + "）", dev,
+                    "Leader 分布较均衡", "Leader 分布存在倾斜", "Leader 分布存在倾斜", null);
         }
     }
 
@@ -654,7 +637,7 @@ public class InspectionService {
      * <p>两项检查共用一次 {@code getTopicDetail} 遍历（读取配置开销大），并受
      * {@link #MAX_RF_CONFIG_CHECK} 上限保护，避免巡检耗时失控。
      */
-    private void checkTopicConfigRisks(InspectionContext ctx, ItemCtx ictx, List<Map<String, Object>> topics) {
+    private void checkTopicConfigRisks(InspectionContext ctx, ItemCtx ictx, List<TopicSnapshot> topics) {
         String cat = CAT_TOPIC;
         String code = "TOPIC_RF_LT_MIN_ISR";
         String uncleanCode = "TOPIC_UNCLEAN_LEADER";
@@ -684,22 +667,22 @@ public class InspectionService {
 
         // 一次性批量读取全部 Topic 配置（1 次 describeConfigs），替代逐 Topic 两次往返
         List<String> topicNames = new ArrayList<>();
-        for (Map<String, Object> t : topics) {
-            String name = str(t.get("name"));
+        for (TopicSnapshot t : topics) {
+            String name = t.getName();
             if (name != null) topicNames.add(name);
         }
-        Map<String, Map<String, String>> configsByTopic =
-                clusterManager.getTopicsConfigs(ctx.cluster, topicNames);
+        Map<String, Map<String, String>> configsByTopic = ctx.snapshot.getTopicConfigs();
+        if (configsByTopic == null) configsByTopic = Collections.emptyMap();
 
-        for (Map<String, Object> t : topics) {
-            String topicName = str(t.get("name"));
+        for (TopicSnapshot t : topics) {
+            String topicName = t.getName();
             if (topicName == null) continue;
             Map<String, String> configs = configsByTopic.get(topicName);
             if (configs == null) {
                 failed++;
                 continue;
             }
-            int rf = intVal(t.get("replicationFactor"), 1);
+            int rf = t.getReplicationFactor();
             int minIsr = parseInt(configs.get("min.insync.replicas"), 1);
             if (rf < minIsr) {
                 risky.add(topicName + "(RF=" + rf + "<min.ISR=" + minIsr + ")");
@@ -735,7 +718,7 @@ public class InspectionService {
 
     private void inspectGroup(InspectionContext ctx, ItemCtx ictx) {
         String cat = CAT_GROUP;
-        List<Map<String, Object>> groups = ctx.groupLag;
+        List<GroupLagSnapshot> groups = ctx.snapshot.getGroupLag();
 
         // 1. 总积压
         Double totalLag = metricsSnapshotStore.latestDoubleOrNull(ctx.cluster, CONSUMER_LAG_TOTAL, clusterKey());
@@ -754,11 +737,11 @@ public class InspectionService {
         } else if (groups.isEmpty()) {
             ictx.addDirect(cat, "GROUP_TOP_LAG", "无消费组", PASS, "当前集群无消费组", null, null, null);
         } else {
-            Map<String, Object> top = groups.stream()
-                    .max((a, b) -> Long.compare(longVal(a.get("totalLag")), longVal(b.get("totalLag"))))
+            GroupLagSnapshot top = groups.stream()
+                    .max((a, b) -> Long.compare(a.getTotalLag(), b.getTotalLag()))
                     .orElse(null);
-            long maxLag = top == null ? 0 : longVal(top.get("totalLag"));
-            String groupId = top == null ? "-" : str(top.get("groupId"));
+            long maxLag = top == null ? 0 : top.getTotalLag();
+            String groupId = top == null ? "-" : top.getGroupId();
             ictx.add(cat, "GROUP_TOP_LAG", formatLong(maxLag) + " 条（" + groupId + "）", (double) maxLag,
                     "各消费组积压正常", "消费组 " + groupId + " 积压较高", "消费组 " + groupId + " 积压较高", null);
         }
@@ -769,7 +752,7 @@ public class InspectionService {
         } else {
             long unstable = groups.stream()
                     .filter(g -> {
-                        String s = str(g.get("state"));
+                        String s = g.getState();
                         return s != null && !"Stable".equalsIgnoreCase(s);
                     }).count();
             ictx.addNum(cat, "GROUP_REBALANCE_ACTIVE", " 个", (double) unstable,
@@ -782,7 +765,7 @@ public class InspectionService {
             ictx.add(cat, "GROUP_NO_CONSUMER_LAG", "-", null, null, null, null, "未获取到消费组数据");
         } else {
             long noConsumer = groups.stream()
-                    .filter(g -> longVal(g.get("totalLag")) > 0 && intVal(g.get("memberCount"), 0) == 0)
+                    .filter(g -> g.getTotalLag() > 0 && g.getMemberCount() == 0)
                     .count();
             ictx.addNum(cat, "GROUP_NO_CONSUMER_LAG", " 个", (double) noConsumer,
                     "无该情况", null, "存在 " + noConsumer + " 个消费组无在线消费者但仍有积压", null);
@@ -804,7 +787,7 @@ public class InspectionService {
         }
 
         // 6. 近期是否发生过重平衡（稀疏事件统计，弥补「瞬时 state 抓不到重平衡」的盲区）
-        LocalDateTime rbEnd = LocalDateTime.now();
+        LocalDateTime rbEnd = LocalDateTime.now(clock);
         LocalDateTime rbStart = rbEnd.minusHours(REBALANCE_WINDOW_HOURS);
         List<MetricsSnapshot> rbRows = metricsSnapshotStore.greaterThanRange(
                 ctx.cluster, REBALANCE_COUNT, 0.0, rbStart, rbEnd);
@@ -866,7 +849,7 @@ public class InspectionService {
 
     /** 速率突降项：与历史窗口内峰值比较的下降幅度 */
     private void addRateDrop(InspectionContext ctx, ItemCtx ictx, String cat, String code, String metricType) {
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = LocalDateTime.now(clock);
         LocalDateTime start = end.minusHours(RATE_WINDOW_HOURS);
         List<MetricsSnapshot> rows = metricsSnapshotStore.range(
                 ctx.cluster, metricType, clusterKey(), start, end);
@@ -997,27 +980,6 @@ public class InspectionService {
         if (score >= 75) return "良好";
         if (score >= 60) return "警告";
         return "危险";
-    }
-
-    private static int intVal(Object o, int def) {
-        if (o instanceof Number) return ((Number) o).intValue();
-        return def;
-    }
-
-    private static long longVal(Object o) {
-        if (o instanceof Number) return ((Number) o).longValue();
-        if (o instanceof String) {
-            try {
-                return Long.parseLong(((String) o).trim());
-            } catch (Exception ignore) {
-                return 0L;
-            }
-        }
-        return 0L;
-    }
-
-    private static String str(Object o) {
-        return o == null ? null : String.valueOf(o);
     }
 
     private static int parseInt(String s, int def) {
