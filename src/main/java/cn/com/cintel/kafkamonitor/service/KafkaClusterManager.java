@@ -13,6 +13,7 @@ import cn.com.cintel.kafkamonitor.service.admin.ConsumerGroupModule;
 import cn.com.cintel.kafkamonitor.service.admin.TelemetryModule;
 import cn.com.cintel.kafkamonitor.service.admin.TopicModule;
 import cn.com.cintel.kafkamonitor.service.admin.TopologyAssembler;
+import cn.com.cintel.kafkamonitor.service.admin.WriteGateway;
 import cn.com.cintel.kafkamonitor.repository.ConsumerStatTopicRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
@@ -63,8 +64,9 @@ public class KafkaClusterManager {
     /** 当前判定为不可达的集群：连接状态切换时只打印一次日志，避免每轮采集刷屏 */
     private final Set<String> unreachableClusters = ConcurrentHashMap.newKeySet();
 
-    /** facade 依赖的读取模块；写操作仍在本类内实现，保持原语义 */
+    /** facade 依赖的读取模块；写操作经 gateway 执行，校验/降级仍在本类内 */
     private final KafkaAdminService adminService;
+    private final WriteGateway writeGateway;
     private final ConsumerGroupModule consumerGroupModule;
     private final TelemetryModule telemetryModule;
     private final TopicModule topicModule;
@@ -84,8 +86,10 @@ public class KafkaClusterManager {
                                TopicRecordRepository topicRecordRepository,
                                ConsumerStatTopicRepository statTopicRepository,
                                MetricsSnapshotRepository metricsSnapshotRepository,
-                               KafkaMessageService messageService) {
+                               KafkaMessageService messageService,
+                               WriteGateway writeGateway) {
         this.adminService = adminService;
+        this.writeGateway = writeGateway;
         this.consumerGroupModule = consumerGroupModule;
         this.telemetryModule = telemetryModule;
         this.topicModule = topicModule;
@@ -423,15 +427,12 @@ public class KafkaClusterManager {
      */
     public void createTopic(String clusterName, String topicName, int partitions, short replicationFactor, 
                            Map<String, String> configs) throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-        
         NewTopic newTopic = new NewTopic(topicName, partitions, replicationFactor);
         if (configs != null && !configs.isEmpty()) {
             newTopic.configs(configs);
         }
         
-        CreateTopicsResult result = adminClient.createTopics(Collections.singletonList(newTopic));
-        result.all().get(); // Wait for completion
+        writeGateway.createTopics(clusterName, Collections.singletonList(newTopic));
     }
     
     /**
@@ -439,8 +440,6 @@ public class KafkaClusterManager {
      */
     public void createTopicsBatch(String clusterName, List<Map<String, Object>> topics) 
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-        
         List<NewTopic> newTopics = topics.stream().map(topic -> {
             NewTopic newTopic = new NewTopic(
                     (String) topic.get("name"),
@@ -457,8 +456,7 @@ public class KafkaClusterManager {
             return newTopic;
         }).collect(Collectors.toList());
         
-        CreateTopicsResult result = adminClient.createTopics(newTopics);
-        result.all().get();
+        writeGateway.createTopics(clusterName, newTopics);
     }
     
     /**
@@ -466,9 +464,7 @@ public class KafkaClusterManager {
      */
     public void deleteTopic(String clusterName, String topicName) 
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-        DeleteTopicsResult result = adminClient.deleteTopics(Collections.singletonList(topicName));
-        result.all().get();
+        writeGateway.deleteTopics(clusterName, Collections.singletonList(topicName));
         topicModule.cleanupDeletedTopic(clusterName, topicName);
     }
     
@@ -477,8 +473,6 @@ public class KafkaClusterManager {
      */
     public void increasePartitions(String clusterName, String topicName, int newPartitionCount) 
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-
         // 前置校验：Kafka 仅支持增加分区，减少分区会直接失败，这里给出明确提示
         TopicInfo current = topicModule.getTopicDetail(clusterName, topicName);
         int currentCount = current != null && current.getPartitions() != null
@@ -491,8 +485,7 @@ public class KafkaClusterManager {
         Map<String, NewPartitions> newPartitionsMap = new HashMap<>();
         newPartitionsMap.put(topicName, NewPartitions.increaseTo(newPartitionCount));
         
-        CreatePartitionsResult result = adminClient.createPartitions(newPartitionsMap);
-        result.all().get();
+        writeGateway.createPartitions(clusterName, newPartitionsMap);
     }
     
     /**
@@ -500,8 +493,6 @@ public class KafkaClusterManager {
      */
     public void updateBrokerConfig(String clusterName, int brokerId, Map<String, String> configs) 
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-        
         ConfigResource resource = new ConfigResource(ConfigResource.Type.BROKER, String.valueOf(brokerId));
         List<AlterConfigOp> alterConfigOps = configs.entrySet().stream()
                 .map(entry -> new AlterConfigOp(
@@ -511,8 +502,7 @@ public class KafkaClusterManager {
                 .collect(Collectors.toList());
         
         Map<ConfigResource, Collection<AlterConfigOp>> operations = Collections.singletonMap(resource, alterConfigOps);
-        AlterConfigsResult result = adminClient.incrementalAlterConfigs(operations);
-        result.all().get();
+        writeGateway.incrementalAlterConfigs(clusterName, operations);
     }
 
     // ==================== Topic 配置编辑（incrementalAlterConfigs） ====================
@@ -580,8 +570,7 @@ public class KafkaClusterManager {
             throw new IllegalArgumentException("请至少选择一个 Topic");
         }
 
-        adminService.getAdminClient(clusterName).incrementalAlterConfigs(operations)
-                .all().get(15, TimeUnit.SECONDS);
+        writeGateway.incrementalAlterConfigs(clusterName, operations, 15, TimeUnit.SECONDS);
         log.info("批量修改 Topic 配置: cluster={} topics={} configs={}",
                 clusterName, operations.keySet().size(), effective.keySet());
         return operations.size();
@@ -763,7 +752,7 @@ public class KafkaClusterManager {
                 throw new IllegalArgumentException("消费组仍有 " + memberCount
                         + " 个活跃成员，请先停止所有消费者实例后再重置位点");
             }
-            adminClient.alterConsumerGroupOffsets(groupId, newOffsets).all().get();
+            writeGateway.alterConsumerGroupOffsets(clusterName, groupId, newOffsets);
             consumerGroupModule.invalidateCache(clusterName);
             log.info("已重置消费组 {} 位点: mode={}, 分区数={}", groupId, mode, newOffsets.size());
         }
@@ -791,7 +780,7 @@ public class KafkaClusterManager {
             throw new IllegalArgumentException("消费组仍有 " + memberCount
                     + " 个活跃成员，请先停止所有消费者实例后再删除");
         }
-        adminClient.deleteConsumerGroups(Collections.singletonList(groupId)).all().get();
+        writeGateway.deleteConsumerGroups(clusterName, Collections.singletonList(groupId));
         consumerGroupModule.invalidateCache(clusterName);
         log.info("已删除消费组: {}/{}", clusterName, groupId);
     }
@@ -905,7 +894,7 @@ public class KafkaClusterManager {
             if (deleteMap.isEmpty()) {
                 throw new IllegalArgumentException("没有可截断的数据（目标位点未超过当前最早位点）");
             }
-            adminClient.deleteRecords(deleteMap).all().get();
+            writeGateway.deleteRecords(clusterName, deleteMap);
             log.info("已截断 Topic {} 消息: mode={}, 分区数={}, 删除条数≈{}", topicName, mode, deleteMap.size(), totalWillDelete);
         }
 
@@ -1015,7 +1004,7 @@ public class KafkaClusterManager {
             if (plans.isEmpty()) {
                 throw new IllegalArgumentException("没有需要调整的分区（副本分布已均衡，或分区正在重分配中）");
             }
-            adminClient.alterPartitionReassignments(plans).all().get();
+            writeGateway.alterPartitionReassignments(clusterName, plans);
             log.info("已提交副本重分配: mode={}, 分区数={}", mode, plans.size());
         }
 
@@ -1070,7 +1059,6 @@ public class KafkaClusterManager {
      */
     public Map<String, Object> electLeaders(String clusterName, Map<String, Object> request)
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
         String electionType = String.valueOf(request.getOrDefault("electionType", "PREFERRED")).toUpperCase(Locale.ROOT);
         boolean unclean = "UNCLEAN".equals(electionType);
 
@@ -1090,8 +1078,8 @@ public class KafkaClusterManager {
         }
 
         try {
-            adminClient.electLeaders(unclean ? ElectionType.UNCLEAN : ElectionType.PREFERRED,
-                    partitions.isEmpty() ? null : partitions).all().get();
+            writeGateway.electLeaders(clusterName, unclean ? ElectionType.UNCLEAN : ElectionType.PREFERRED,
+                    partitions.isEmpty() ? null : partitions);
         } catch (ExecutionException e) {
             throw new IllegalStateException("Leader 选举失败: " + rootMessage(e));
         }
