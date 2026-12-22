@@ -112,7 +112,7 @@ test('契约：模拟页面 module 注册后 initPage 调用路径，命中注�
     assert.equal(globalCalled, 0);
 });
 
-test('契约：app.js initPage 中 9 个页面函数分支统一走 runPageInitializer', () => {
+test('契约：app.js initPage 中 9 个页面函数分支统一走 runPageInitializer（inspection-report 已迁 module，其 initInspectionPage 模块私有）', () => {
     const src = fs.readFileSync(APP_PATH, 'utf8');
     const start = src.indexOf('async function initPage()');
     const end = src.indexOf('// 全局告警轮询');
@@ -135,4 +135,66 @@ test('契约：app.js initPage 中 9 个页面函数分支统一走 runPageIniti
     assert.match(initPage, /loadTopics\(\)/);
     assert.match(initPage, /initClusterTabs\(\)/);
     assert.match(initPage, /loadPortalClusters\(\)/);
+});
+
+test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/onchange 函数均挂 window 桥', async () => {
+    const htmlPath = path.join(__dirname, '../../main/resources/templates/pages/inspection-report.html');
+    const sharedDir = path.join(__dirname, '../../main/resources/static/js/shared');
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1, 'inspection-report 只应保留一个 module script');
+    assert.match(scripts[0][1], /type="module"/);
+    assert.ok(!/<script(?![^>]*type="module")/.test(html), '不应残留经典 script');
+
+    const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
+    const registryUrl = toDataUrl(
+        fs.readFileSync(path.join(sharedDir, 'page-registry.js'), 'utf8') + '\n// nonce=' + (++nonce));
+    const sharedUrls = {
+        'cluster-context.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'cluster-context.js'), 'utf8')),
+        'http-request.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'http-request.js'), 'utf8')),
+        'dom-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'dom-utils.js'), 'utf8')),
+        'page-registry.js': registryUrl
+    };
+    const moduleSrc = scripts[0][2]
+        .replace(/from '\/js\/shared\/([^']+)'/g, (_, name) => `from '${sharedUrls[name]}'`)
+        + '\n// nonce=' + (++nonce);
+
+    freshGlobals();
+    await import(toDataUrl(moduleSrc));
+    const registry = await import(registryUrl);
+    const init = registry.getPageInitializer('inspection-report');
+    assert.equal(init instanceof Function, true);
+    assert.equal(init.name, 'initInspectionPage');
+    assert.equal(globalThis.window.initInspectionPage, undefined, '初始化入口不再依赖 window.initInspectionPage');
+
+    const handlers = [...html.matchAll(/on(?:click|change)="([A-Za-z_$][\w$]*)\(/g)].map(m => m[1]);
+    assert.equal(handlers.length, 10);
+    assert.equal(new Set(handlers).size, 9);
+    for (const name of new Set(handlers)) {
+        assert.equal(typeof globalThis.window[name], 'function', 'window 桥缺失: ' + name);
+    }
+});
+
+test('契约：compat.js 挂载 dom-utils 且不覆盖 app.js 全局符号；app.js 旧工具函数仍保留', async () => {
+    const compatPath = path.join(__dirname, '../../main/resources/static/js/shared/compat.js');
+    const sharedDir = path.join(__dirname, '../../main/resources/static/js/shared');
+    const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
+    const compatSrc = fs.readFileSync(compatPath, 'utf8')
+        .replace(/from '\.\/([^']+)'/g, (_, name) =>
+            `from '${toDataUrl(fs.readFileSync(path.join(sharedDir, name), 'utf8'))}'`)
+        + '\n// nonce=' + (++nonce);
+
+    freshGlobals();
+    await import(toDataUrl(compatSrc));
+    const ns = globalThis.window.kafkamonitor;
+    for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber']) {
+        assert.equal(typeof ns[fn], 'function', 'window.kafkamonitor 缺少 ' + fn);
+        assert.equal(globalThis.window[fn], undefined, 'compat 不应覆盖全局 ' + fn);
+    }
+    assert.equal(typeof ns.pageRegistry.registerPageInitializer, 'function');
+
+    const appSrc = fs.readFileSync(APP_PATH, 'utf8');
+    for (const fn of ['formatNumber', 'escapeHtml', 'fmtTime', 'showToast', 'fetchWithTimeout']) {
+        assert.ok(new RegExp('function ' + fn + '\\s*\\(').test(appSrc), 'app.js 旧函数暂不删除: ' + fn);
+    }
 });

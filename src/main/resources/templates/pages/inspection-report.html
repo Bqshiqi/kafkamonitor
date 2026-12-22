@@ -158,7 +158,12 @@
         </div>
     </div>
 
-    <script>
+    <script type="module">
+      import { currentCluster } from '/js/shared/cluster-context.js';
+      import { fetchWithTimeout } from '/js/shared/http-request.js';
+      import { registerPageInitializer } from '/js/shared/page-registry.js';
+      import { showToast, escapeHtml, fmtTime } from '/js/shared/dom-utils.js';
+
       let insScoreChart = null;
 
       const INS_SEV_RANK = { '严重': 0, '警告': 1, '提示': 2 };
@@ -200,14 +205,14 @@
       async function loadInspectionReport() {
         const btn = document.getElementById('insRunBtn');
         const label = document.getElementById('insClusterLabel');
-        if (label) label.textContent = '当前集群：' + (currentCluster || '-');
+        if (label) label.textContent = '当前集群：' + (currentCluster() || '-');
         if (btn) {
           btn.disabled = true;
           btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>巡检中...';
         }
         try {
           const res = await fetchWithTimeout(
-            '/api/inspection/run?cluster=' + encodeURIComponent(currentCluster),
+            '/api/inspection/run?cluster=' + encodeURIComponent(currentCluster()),
             { method: 'POST' }, 60000);
           const data = await res.json();
           if (!data.success || !data.data) {
@@ -414,7 +419,7 @@
 
       async function initInspectionPage() {
         const label = document.getElementById('insClusterLabel');
-        if (label) label.textContent = '当前集群：' + (currentCluster || '-');
+        if (label) label.textContent = '当前集群：' + (currentCluster() || '-');
         const dateEl = document.getElementById('insHistoryDate');
         if (dateEl && !dateEl.value) dateEl.value = insToday();
         await loadInspectionHistory();
@@ -428,8 +433,8 @@
         if (body) body.innerHTML = '<tr><td colspan="8" class="text-muted">加载中...</td></tr>';
         try {
           const url = date
-            ? ('/api/inspection/reports/daily-summary?cluster=' + encodeURIComponent(currentCluster) + '&date=' + date)
-            : ('/api/inspection/reports?cluster=' + encodeURIComponent(currentCluster) + '&page=0&size=100');
+            ? ('/api/inspection/reports/daily-summary?cluster=' + encodeURIComponent(currentCluster()) + '&date=' + date)
+            : ('/api/inspection/reports?cluster=' + encodeURIComponent(currentCluster()) + '&page=0&size=100');
           const resp = await fetchWithTimeout(url, {}, 20000);
           const data = await resp.json();
           if (!data.success || !data.data) {
@@ -659,11 +664,19 @@
           }
         }
       }
-    </script>
-    <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->
-    <script type="module">
-      import { registerPageInitializer } from '/js/shared/page-registry.js';
-      registerPageInitializer('inspection-report', window.initInspectionPage);
+
+      // 页面注册 seam：顶层注册初始化入口（不再依赖 window.initInspectionPage）
+      registerPageInitializer('inspection-report', initInspectionPage);
+      // window 桥保留：10 处内联 onclick/onchange 所需的 9 个全局函数（不追求零全局）
+      window.loadInspectionReport = loadInspectionReport;
+      window.loadInspectionHistory = loadInspectionHistory;
+      window.clearInsHistoryDate = clearInsHistoryDate;
+      window.openInspectionConfig = openInspectionConfig;
+      window.saveInspectionConfig = saveInspectionConfig;
+      window.viewInspectionReport = viewInspectionReport;
+      window.exportInspectionReport = exportInspectionReport;
+      window.deleteInspectionReport = deleteInspectionReport;
+      window.insToggleDir = insToggleDir;
     </script>
 </th:block>
 </html>
