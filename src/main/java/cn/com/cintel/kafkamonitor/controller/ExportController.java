@@ -3,6 +3,7 @@ package cn.com.cintel.kafkamonitor.controller;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterManager;
+import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -18,7 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -69,27 +69,7 @@ public class ExportController {
         }
         List<Map<String, Object>> flat = new ArrayList<>();
         for (ConsumerGroupInfo g : groups) {
-            long totalLag = 0, totalMessages = 0, totalCommitted = 0;
-            int partitions = 0;
-            for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
-                totalLag += o.getLag();
-                totalMessages += o.getLogEndOffset();
-                totalCommitted += o.getCurrentOffset();
-                partitions += 1;
-            }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("groupId", g.getGroupId());
-            row.put("state", g.getState());
-            row.put("protocol", g.getProtocol());
-            row.put("groupType", g.getGroupType());
-            row.put("memberCount", g.getMembers() != null ? g.getMembers().size() : 0);
-            row.put("topicCount", g.getOffsets().stream()
-                    .map(ConsumerGroupInfo.TopicOffsetInfo::getTopic).distinct().count());
-            row.put("partitionCount", partitions);
-            row.put("totalLag", totalLag);
-            row.put("totalMessages", totalMessages);
-            row.put("totalCommitted", totalCommitted);
-            flat.add(row);
+            flat.add(BatchPlanner.projectConsumerGroup(g));
         }
         return buildResponse(clusterName, "consumer-groups", format, flat);
     }
@@ -98,20 +78,7 @@ public class ExportController {
         List<TopicInfo> topics = clusterManager.listTopics(clusterName, true);
         List<Map<String, Object>> flat = new ArrayList<>();
         for (TopicInfo t : topics) {
-            List<TopicInfo.PartitionInfo> partitions = t.getPartitions() != null ? t.getPartitions() : new ArrayList<>();
-            int partitionCount = partitions.size();
-            long totalSize = 0, totalMsg = 0;
-            for (TopicInfo.PartitionInfo p : partitions) {
-                totalSize += p.getSize();
-                totalMsg += (p.getLatestOffset() - p.getEarliestOffset());
-            }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("name", t.getName());
-            row.put("internal", t.isInternal());
-            row.put("partitionCount", partitionCount);
-            row.put("totalSize", totalSize);
-            row.put("totalMessages", totalMsg);
-            flat.add(row);
+            flat.add(BatchPlanner.projectTopic(t));
         }
         return buildResponse(clusterName, "topics", format, flat);
     }
@@ -138,7 +105,7 @@ public class ExportController {
                         name, clusterName,
                         LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
             } else {
-                body = toCsv(data).getBytes(StandardCharsets.UTF_8);
+                body = BatchPlanner.toCsv(data).getBytes(StandardCharsets.UTF_8);
                 filename = String.format("%s_%s_%s.csv",
                         name, clusterName,
                         LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
@@ -154,30 +121,5 @@ public class ExportController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(("导出失败: " + e.getMessage()).getBytes(StandardCharsets.UTF_8));
         }
-    }
-
-    private String toCsv(List<Map<String, Object>> data) {
-        if (data.isEmpty()) {
-            return "无数据\r\n";
-        }
-        StringBuilder sb = new StringBuilder();
-        List<String> headers = new ArrayList<>(data.get(0).keySet());
-        sb.append(String.join(",", headers)).append("\r\n");
-        for (Map<String, Object> row : data) {
-            List<String> cells = new ArrayList<>();
-            for (String h : headers) {
-                Object v = row.get(h);
-                cells.add(escapeCsv(v == null ? "" : v.toString()));
-            }
-            sb.append(String.join(",", cells)).append("\r\n");
-        }
-        return sb.toString();
-    }
-
-    private String escapeCsv(String value) {
-        if (value.contains(",") || value.contains("\"") || value.contains("\r") || value.contains("\n")) {
-            return "\"" + value.replace("\"", "\"\"") + "\"";
-        }
-        return value;
     }
 }

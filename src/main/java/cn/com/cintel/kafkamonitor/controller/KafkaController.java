@@ -8,6 +8,11 @@ import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterManager;
 import cn.com.cintel.kafkamonitor.service.KafkaMessageService;
+import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner;
+import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.BatchPlan;
+import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.DeletePlan;
+import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.DeleteRow;
+import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.IncreaseRow;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.springframework.web.bind.annotation.*;
 
@@ -199,35 +204,35 @@ public class KafkaController {
     @PostMapping("/{clusterName}/topics/batch-delete")
     public ApiResult deleteTopicsBatch(@PathVariable String clusterName,
                                                  @RequestBody(required = false) Map<String, Object> body) throws Exception {
-        List<String> topics = toStringList(body == null ? null : body.get("topics"));
+        List<String> topics = BatchPlanner.toStringList(body == null ? null : body.get("topics"));
         if (topics.isEmpty()) {
             return ApiResult.fail("请至少选择一个 Topic");
         }
 
+        // 取数 → 调 planner → 写：纯计算（参数归一化 / 内部 Topic / 行表）下沉到 BatchPlanner
+        DeletePlan plan = BatchPlanner.planDeleteTopics(topics, BatchPlanner::isInternalTopic);
         List<Map<String, Object>> results = new ArrayList<>();
         int successCount = 0;
         int failCount = 0;
-        for (String topic : topics) {
-            Map<String, Object> item = new HashMap<>();
-            item.put("topic", topic);
-            if (topic.startsWith("__")) {
-                item.put("success", false);
-                item.put("message", "内部 Topic 不允许删除");
+        for (DeleteRow row : plan.rows()) {
+            if (!row.write()) {
+                results.add(row.toMap(false, null)); // 内部 Topic：失败计数
                 failCount++;
-                results.add(item);
                 continue;
             }
+            boolean success;
+            String message;
             try {
-                clusterManager.deleteTopic(clusterName, topic);
-                item.put("success", true);
-                item.put("message", "已删除");
+                clusterManager.deleteTopic(clusterName, row.topic());
+                success = true;
+                message = "已删除";
                 successCount++;
             } catch (Exception e) {
-                item.put("success", false);
-                item.put("message", e.getMessage() == null ? "删除失败" : e.getMessage());
+                success = false;
+                message = e.getMessage() == null ? "删除失败" : e.getMessage();
                 failCount++;
             }
-            results.add(item);
+            results.add(row.toMap(success, message));
         }
 
         Map<String, Object> data = new HashMap<>();
@@ -251,14 +256,13 @@ public class KafkaController {
     @PostMapping("/{clusterName}/topics/partitions/batch")
     public ApiResult increasePartitionsBatch(@PathVariable String clusterName,
                                                        @RequestBody(required = false) Map<String, Object> body) throws Exception {
-        List<String> topics = toStringList(body == null ? null : body.get("topics"));
+        List<String> topics = BatchPlanner.toStringList(body == null ? null : body.get("topics"));
         if (topics.isEmpty()) {
             return ApiResult.fail("请至少选择一个 Topic");
         }
-        String mode = body.get("mode") == null ? "INCREASE" : String.valueOf(body.get("mode")).trim().toUpperCase();
-        if (!"SET".equals(mode)) mode = "INCREASE";
-        int increaseBy = toInt(body.get("increaseBy"), 1);
-        int targetCount = toInt(body.get("targetCount"), 0);
+        String mode = BatchPlanner.normalizeMode(body.get("mode"));
+        int increaseBy = BatchPlanner.toInt(body.get("increaseBy"), 1);
+        int targetCount = BatchPlanner.toInt(body.get("targetCount"), 0);
         if ("INCREASE".equals(mode) && increaseBy <= 0) {
             return ApiResult.fail("增加的分区数需大于 0");
         }
@@ -266,60 +270,35 @@ public class KafkaController {
             return ApiResult.fail("目标分区数需大于 0");
         }
 
-        // 一次性拉取当前分区数（避免逐个 describeTopics）
-        Map<String, Integer> currentPartitions = new HashMap<>();
-        for (TopicInfo info : clusterManager.listTopics(clusterName, false)) {
-            int count = info.getPartitions() == null ? 0 : info.getPartitions().size();
-            currentPartitions.put(info.getName(), count);
-        }
+        // 取数（Admin 一次性拉取当前分区数，避免逐个 describeTopics）→ 调 planner → 写
+        List<TopicInfo> snapshot = clusterManager.listTopics(clusterName, false);
+        BatchPlan plan = BatchPlanner.planIncreasePartitions(
+                topics, mode, increaseBy, targetCount, snapshot, BatchPlanner::isInternalTopic);
 
         List<Map<String, Object>> results = new ArrayList<>();
         int successCount = 0;
         int failCount = 0;
         int skippedCount = 0;
-        for (String topic : topics) {
-            Map<String, Object> item = new HashMap<>();
-            item.put("topic", topic);
-            if (topic.startsWith("__")) {
-                item.put("success", false);
-                item.put("skipped", true);
-                item.put("message", "内部 Topic 不支持扩分区");
-                skippedCount++;
-                results.add(item);
+        for (IncreaseRow row : plan.rows()) {
+            if (!row.write()) {
+                results.add(row.toMap(null, null));
+                // skipped=true：内部 Topic / 缩容跳过；否则：Topic 不存在
+                if (row.skipped()) skippedCount++; else failCount++;
                 continue;
             }
-            Integer current = currentPartitions.get(topic);
-            if (current == null) {
-                item.put("success", false);
-                item.put("message", "Topic 不存在");
-                failCount++;
-                results.add(item);
-                continue;
-            }
-            int newCount = "SET".equals(mode) ? targetCount : current + increaseBy;
-            item.put("fromPartitions", current);
-            if (newCount <= current) {
-                item.put("success", false);
-                item.put("skipped", true);
-                item.put("toPartitions", current);
-                item.put("message", "当前已有 " + current + " 个分区，不满足扩分区条件");
-                skippedCount++;
-                results.add(item);
-                continue;
-            }
+            boolean success;
+            String message;
             try {
-                clusterManager.increasePartitions(clusterName, topic, newCount);
-                item.put("success", true);
-                item.put("toPartitions", newCount);
-                item.put("message", current + " → " + newCount);
+                clusterManager.increasePartitions(clusterName, row.topic(), row.newCount());
+                success = true;
+                message = row.fromPartitions() + " → " + row.newCount();
                 successCount++;
             } catch (Exception e) {
-                item.put("success", false);
-                item.put("toPartitions", newCount);
-                item.put("message", e.getMessage() == null ? "扩分区失败" : e.getMessage());
+                success = false;
+                message = e.getMessage() == null ? "扩分区失败" : e.getMessage();
                 failCount++;
             }
-            results.add(item);
+            results.add(row.toMap(success, message));
         }
 
         Map<String, Object> data = new HashMap<>();
@@ -330,27 +309,6 @@ public class KafkaController {
         return ApiResult.ok(data, "批量扩分区完成：成功 " + successCount + " 个，失败 " + failCount + " 个，跳过 " + skippedCount + " 个");
     }
 
-    private static List<String> toStringList(Object value) {
-        List<String> out = new ArrayList<>();
-        if (value instanceof List<?> list) {
-            for (Object o : list) {
-                if (o == null) continue;
-                String s = String.valueOf(o).trim();
-                if (!s.isEmpty() && !out.contains(s)) out.add(s);
-            }
-        }
-        return out;
-    }
-
-    private static int toInt(Object value, int defaultValue) {
-        if (value == null) return defaultValue;
-        try {
-            return (int) Double.parseDouble(String.valueOf(value).trim());
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-    
     // ==================== 消费者组管理 ====================
     
     /**
