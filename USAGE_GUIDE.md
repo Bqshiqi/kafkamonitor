@@ -254,7 +254,8 @@ curl -X POST http://localhost:8080/api/kafka/default/topics/batch \
 - **添加集群**：模态框，支持 PLAINTEXT / SSL / SASL 协议，可配置 Connect 地址
 - **编辑/启停/删除**：操作列按钮
 - 门户卡片也提供同样的新建/编辑/启停/删除，日常管理可直接在门户完成
-- **权限收口**：页面与集群增删改、按名称查询、全量列表接口均需 `cluster:manage`；普通用户只能读取**脱敏的启用集群列表**（`/api/clusters/enabled`，不含 SASL/SSL 凭据）用于集群选择，门户上的「集群配置 / 新建集群 / 编辑 / 启停 / 删除」入口按权限隐藏
+- **权限收口**：页面与集群增删改、按名称查询、全量列表接口均需 `cluster:manage`；普通用户只能读取**脱敏的启用集群列表**（`/api/clusters/enabled` 返回非托管脱敏副本，不含 SASL/SSL 凭据）用于集群选择，进入监控不会清空数据库凭据；门户上的「集群配置 / 新建集群 / 编辑 / 启停 / 删除」入口按权限隐藏
+- **JAAS 填写格式**：使用 SASL/SCRAM 时，JAAS 框只填等号右侧的值（含 `ScramLoginModule` 类名、用户名/密码与结尾分号），**不要填写 `sasl.jaas.config=` 前缀**；服务端会自动剥离误粘贴的前缀。编辑时该框留空表示不修改，不会覆盖已有凭据；需显式清空请用 `clearSaslJaasConfig`
 
 ### 10. Connect监控 ✨
 
@@ -371,6 +372,15 @@ Topic 列表从 MySQL 读取，需先通过「Topic管理」或手动创建 Topi
 2. **近期生产/消费速率为 0（无生产活动）** — 已采集到数据，但所选时间窗口内没有消息进出。
 3. **加载失败：xxx** — 接口异常，提示中会附带具体错误信息；请查看后端日志（`KafkaClusterManager`）定位。
 
+### Q6: 配置认证集群时 JAAS 怎么填？
+只填等号右侧的值，不要带 `sasl.jaas.config=` 前缀。SASL/SCRAM 示例：
+
+```properties
+org.apache.kafka.common.security.scram.ScramLoginModule required username="admin" password="***";
+```
+
+包含 `ScramLoginModule` 类名、用户名/密码和结尾分号即可；编辑集群时该框留空表示不修改，不会覆盖已保存的凭据。
+
 ---
 
 ## API 示例
@@ -432,6 +442,22 @@ curl -X DELETE "http://localhost:8080/api/kafka/default/acls?principal=User:alic
 ---
 
 ## 更新日志
+
+### v2.11.0 (2026-12-21)
+- ✅ **架构重构（ADR-0001~0007，对外行为基本不变）**
+  - ADR-0001：`ClusterConnectionConfig` 统一「DB 优先 + 配置兜底」并按 admin/consumer/producer 派生连接属性；`KafkaAdminService` 改为缓存 Kafka 自带 `Admin` 接口，配置变更由 `ClusterConfigChangedEvent` 事件驱动失效（含改名旧名），无需重启；`KafkaClusterManager` 监听清 `clusterIdCache` / `clusterIdMissUntil`
+  - ADR-0002：`AdminCall` 窄 seam 统一超时/中断恢复/异常包装/debug 日志；`ConsumerGroupModule` / `TelemetryModule` / `TopicModule` 三个读 module 分走读路径，`KafkaClusterManager` 保留 public 签名作 facade；写操作不纳入超时统一，消费者组三轮读取合并、lag 统一 `Math.max(0,...)`
+  - ADR-0003：`MetricsCatalog` + `MetricsSnapshotStore` 收口指标名称与读写，删除各 reader 手写 helper，`end_offset` 孤儿读取改为 `topic_msg_rate`
+  - ADR-0004/0007：`common.ApiResult` + `common.GlobalExceptionHandler` 统一响应封套与异常映射；业务异常统一 HTTP 200 + `success:false`，仅 `ResponseStatusException` 保留状态码；删除 controller 顶层就地 catch
+  - ADR-0005：前端共享层 `static/js/shared/`（原生 ES module）+ `node --test` 测试；`broker-health.html` 首个迁为 module，其余页面渐进迁移，`app.js` 不动
+  - ADR-0006：`service/admin/TopologyAssembler` 纯函数聚合，`toTopology` / `toTopicsOverview` 共享一份 byTopic 聚合
+- ✅ **认证与缺陷修复**
+  - 统计范围配置改 upsert，修复 `consumer_stat_topic` 唯一键冲突；JAAS 规范化（剥离误粘贴的 `sasl.jaas.config=` 前缀、空值不覆盖）、编辑弹窗实时拉取全量配置
+  - 集群不可达时 Broker 节点全部置离线、仅在状态切换时打一次 warn，AdminClient 退避参数放大
+  - SASL/SCRAM 认证在 AdminClient / Consumer / Producer 全链路生效（DB 优先、配置兜底）
+  - 修复 `/api/clusters/enabled` 直接修改 JPA 托管实体导致进入监控后数据库凭据被清空的问题，改为返回非托管脱敏副本 `copyWithoutCredentials`
+  - `topic_record` 与 `consumer_stat_topic` 按实时 topic 列表同步清理，删除 topic 后立即清理；`clearSaslJaasConfig` 显式清空凭据
+- ✅ 文档同步：CLUSTER_CONFIG_GUIDE / PROJECT_SUMMARY / README / USAGE_GUIDE / STRUCTURE（含 `docs/adr/0001~0007` 与 GLOSSARY.md）
 
 ### v2.10.0 (2026-11-04)
 - ✅ **集群配置权限收口**

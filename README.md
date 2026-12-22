@@ -4,6 +4,7 @@
 
 ## 近期变更
 
+- **架构重构与认证修复（ADR-0001~0007）**：`ClusterConnectionConfig` 统一连接配置解析并按 admin/consumer/producer 派生 Properties；`KafkaAdminService` 返回并缓存 Kafka 自带 `Admin` 接口、事件驱动失效；`AdminCall` 窄 seam + 三个读 module + `KafkaClusterManager` facade；`MetricsCatalog`/`MetricsSnapshotStore` 收口指标；`ApiResult` + `GlobalExceptionHandler` 统一响应与异常映射（业务错误 HTTP 200 + `success:false`）；前端 `static/js/shared/` 共享 ES module + `node --test` 测试；`TopologyAssembler` 纯函数聚合。修复凭据脱敏清空、已删除 topic 残留、统计配置唯一键冲突、集群不可达离线与退避放大、SASL/SCRAM 全链路等缺陷。详见 `docs/adr/0001~0007`
 - **巡检项 23 → 29 项**：新增连接数 / 重分配中分区 / unclean 选举 / 近 6h 重平衡 / IO 等待 / 连接创建速率 6 项；`CLUSTER_DISK_USAGE` 改为 `describeLogDirs` 读取**真实磁盘使用率**（原误用在线 Broker 比例）
 - **性能优化**：Topic 位点采集合并为单次 `listOffsets`；巡检配置检查改为批量 `describeConfigs`（百级 Topic 由多次 RPC 降为 1 次）；监控 WebSocket 推送改为单例 `ObjectMapper` + 按订阅裁剪 + 周期 15s→30s；告警事件列表分页；巡检报告与明细同事务落库；定时巡检游标推进到当前时刻 + 单飞保护；清理 `offsetCache` 失效基线
 - **缺陷修复**：指标快照清理此前因缺 `@Modifying` 静默失败（已改批量删除 + 日志）；告警事件清理接口补 `@Modifying`（修 500）；告警列表改为分页；集群总览「集群 ID」卡重启后最长 5 分钟不显示（前端空值隐藏导致栅格重排），已改为懒加载 + 占位
@@ -70,7 +71,7 @@
 
 | 层级 | 技术 |
 |------|------|
-| 后端框架 | Spring Boot 4.0.6 + Java 17 |
+| 后端框架 | Spring Boot 4.0.6 + Java 17（新增 `common/` 响应封套与异常映射、`metrics/` 指标收口、`event/` 集群变更事件、`service/admin/` AdminCall 与读 module） |
 | 数据库 | MySQL 8 + Flyway 迁移 + Spring Data JPA（另含 H2 作为开发环境备用） |
 | Session | Spring Session JDBC |
 | 安全 | Spring Security Crypto（BCrypt 密码加密） |
@@ -186,11 +187,17 @@ templates/
 └── static/
     ├── js/
     │   ├── app.js        ← 前端主逻辑（含 WebSocket 实时推送、趋势回看、导出）
+    │   ├── shared/       ← 共享层（原生 ES module，不引入打包器）
+    │   │   ├── cluster-context.js ← 集群选择上下文（getStoredCluster/currentCluster/requireCluster 等）
+    │   │   ├── http-request.js    ← 统一 HTTP 请求（15s 超时、403 Toast、{success,data,error}）
+    │   │   └── compat.js          ← 兼容桥，仅挂 window.kafkamonitor，不覆盖 app.js 全局符号
     │   ├── sockjs.min.js ← WebSocket 客户端库（本地，无需 CDN）
     │   └── stomp.min.js  ← STOMP 客户端库（本地，无需 CDN）
     └── css/
         └── style.css
 ```
+
+> 前端渐进迁移：`layout.html` 在 `app.js` 之后新增一个 `type="module"` 的 `compat.js` 入口；`broker-health.html` 已首个迁为 ES module（直接 import 共享层），其余含内联脚本的页面仍用原全局函数、按页面逐步迁移，`app.js` 保持完全不动。共享层测试放在 `src/test/javascript/`，用 Node 内置 `node --test` 运行（无需 npm 依赖）。
 
 ## API接口
 
@@ -372,6 +379,8 @@ templates/
 5. 首次使用需在「集群配置」页面添加并启用集群
 6. `dto` 包中的 `ConnectorInfo` / `ConnectorPluginInfo` / `TaskInfo` 已用于 Kafka Connect 接口（`KafkaConnectService` / `KafkaConnectController`）
 7. ACL 管理需 Broker 配置 `authorizer.class.name` 才会生效；未配置时页面提示「集群未启用 ACL 授权」
+8. JAAS 配置框只填等号右侧的值（含 `ScramLoginModule` 类名、用户名/密码、结尾分号），**不要填 `sasl.jaas.config=` 前缀**；服务端会自动剥离误粘贴的前缀，编辑时留空不覆盖已有凭据
+9. 业务错误统一返回 HTTP 200 + `success:false`（`error` 取最底层 cause），仅 `ResponseStatusException` 保留 400/404/500 等状态码；前端按 `success` / `error` / `message` 判断，不依赖业务失败的 HTTP 状态
 
 ## 许可证
 

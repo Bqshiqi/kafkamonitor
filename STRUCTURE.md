@@ -10,7 +10,12 @@ kafkamonitor/
 │   │   ├── java/cn/com/cintel/kafkamonitor/
 │   │   │   ├── KafkamonitorApplication.java          # Spring Boot主启动类
 │   │   │   │
+│   │   │   ├── common/                                # 统一响应与异常映射
+│   │   │   │   ├── ApiResult.java                    # JSON 响应封套（静态工厂 + with() 平铺顶层键）
+│   │   │   │   └── GlobalExceptionHandler.java       # @RestControllerAdvice，业务异常 200 + success:false
+│   │   │   │
 │   │   │   ├── config/                                # 配置类
+│   │   │   │   ├── ClusterConnectionConfig.java      # 统一连接配置解析（DB 优先 + 配置兜底，按角色派生 Properties）
 │   │   │   │   ├── KafkaClusterConfig.java           # Kafka集群配置
 │   │   │   │   ├── LoginInterceptor.java             # 登录拦截器
 │   │   │   │   ├── WebMvcConfig.java                 # Web MVC配置
@@ -68,6 +73,13 @@ kafkamonitor/
 │   │   │   │   ├── TopicOffsetBaseline.java          # 生产位点基线实体
 │   │   │   │   └── ProduceHourlyStat.java            # 生产量小时统计实体
 │   │   │   │
+│   │   │   ├── event/                                 # 领域事件
+│   │   │   │   └── ClusterConfigChangedEvent.java    # 集群变更事件（含旧名），写路径发布、监听方失效缓存
+│   │   │   │
+│   │   │   ├── metrics/                               # 指标名称与读取收口
+│   │   │   │   ├── MetricsCatalog.java               # metricType 常量与 cluster/topic/group/broker key 唯一权威
+│   │   │   │   └── MetricsSnapshotStore.java         # latest/range/windowMax 统一读取入口
+│   │   │   │
 │   │   │   ├── repository/                            # JPA仓库
 │   │   │   │   ├── BrokerNodeRepository.java
 │   │   │   │   ├── ConnectClusterRepository.java
@@ -91,7 +103,7 @@ kafkamonitor/
 │   │   │   │   └── ProduceHourlyStatRepository.java   # 生产量小时统计
 │   │   │   │
 │   │   │   ├── service/                               # 服务层
-│   │   │   │   ├── KafkaAdminService.java            # AdminClient管理+超时
+│   │   │   │   ├── KafkaAdminService.java            # Admin 接口缓存与生命周期、事件驱动失效
 │   │   │   │   ├── KafkaClusterManager.java          # 核心：节点/Topic/消费者组/性能指标/运维操作(位点重置·截断·重分配·选举·删除组)
 │   │   │   │   ├── KafkaClusterService.java          # 集群CRUD业务
 │   │   │   │   ├── KafkaConnectService.java          # Kafka Connect REST API 代理
@@ -106,6 +118,15 @@ kafkamonitor/
 │   │   │   │   ├── InspectionPdfService.java         # OpenPDF 报告生成（含中文）
 │   │   │   │   ├── ConsumptionStatService.java       # 消费/生产统计配置+查询聚合
 │   │   │   │   └── ConsumptionStatCollectorService.java # 5分钟采集+7天清理
+│   │   │   │
+│   │   │   ├── service/admin/                         # Admin 调用窄 seam 与读 module
+│   │   │   │   ├── AdminCall.java                     # 统一超时/中断恢复/异常包装/debug 日志的 seam
+│   │   │   │   ├── DefaultAdminCall.java              # AdminCall 默认实现
+│   │   │   │   ├── AdminCallException.java            # 统一包装异常（保留原 cause）
+│   │   │   │   ├── ConsumerGroupModule.java           # 消费者组读取（三轮读取合并、lag 归零）
+│   │   │   │   ├── TelemetryModule.java               # 健康/分区/磁盘/时序/性能读取
+│   │   │   │   ├── TopicModule.java                   # Topic 列表/详情/配置/位点/概览与持久化
+│   │   │   │   └── TopologyAssembler.java             # 拓扑/概览纯函数聚合（共享 byTopic）
 │   │   │   │
 │   │   │   └── security/                              # 权限与审计（RBAC）
 │   │   │       ├── PermCodes.java                    # 权限编码常量
@@ -176,6 +197,10 @@ kafkamonitor/
 │   │       │   ├── css/fonts/bootstrap-icons.woff2   # 图标字体（woff2）
 │   │       │   ├── css/fonts/bootstrap-icons.woff    # 图标字体（woff 回退）
 │   │       │   ├── js/app.js                         # 前端主逻辑
+│   │       │   ├── js/shared/                         # 共享层（原生 ES module，渐进迁移）
+│   │       │   │   ├── cluster-context.js            # 集群选择上下文
+│   │       │   │   ├── http-request.js               # 统一 HTTP 请求（超时/403 Toast）
+│   │       │   │   └── compat.js                     # 兼容桥（window.kafkamonitor，不覆盖全局）
 │   │       │   ├── js/bootstrap.bundle.min.js        # Bootstrap JS（含 Popper）
 │   │       │   ├── js/chart.umd.min.js               # Chart.js 4.4.0
 │   │       │   ├── js/sockjs.min.js                  # WebSocket 客户端库
@@ -183,15 +208,25 @@ kafkamonitor/
 │   │       └── application.properties                # 应用配置
 │   │
 │   └── test/
-│       └── java/cn/com/cintel/kafkamonitor/
-│           ├── KafkamonitorApplicationTests.java
-│           ├── TemplateRenderSmokeTest.java          # 页面模板渲染冒烟测试（20 个页面）
-│           └── service/InspectionPdfSmokeTest.java   # 巡检 PDF 中文渲染冒烟测试
+│       ├── java/cn/com/cintel/kafkamonitor/
+│       │   ├── KafkamonitorApplicationTests.java
+│       │   ├── TemplateRenderSmokeTest.java          # 页面模板渲染冒烟测试（20 个页面）
+│       │   ├── common/                               # ApiResult / GlobalExceptionHandler 测试
+│       │   ├── config/ClusterConnectionConfigTest.java # 连接配置解析测试
+│       │   ├── metrics/                              # MetricsCatalog / MetricsSnapshotStore 测试
+│       │   ├── service/KafkaAdminServiceTest.java / KafkaClusterServiceEventTest.java # Admin 缓存与事件失效测试
+│       │   ├── service/admin/                        # AdminCall / 三个 module / TopologyAssembler 测试
+│       │   └── service/InspectionPdfSmokeTest.java   # 巡检 PDF 中文渲染冒烟测试
+│       └── javascript/                               # 前端共享层测试（node --test，data: URL 加载 ESM）
+│           ├── cluster-context.test.js
+│           └── http-request.test.js
 │
 ├── pom.xml
 ├── mvnw / mvnw.cmd                                  # Maven Wrapper
 ├── README.md / STRUCTURE.md / PROJECT_SUMMARY.md
 ├── CONFIGURATION.md / CLUSTER_CONFIG_GUIDE.md / USAGE_GUIDE.md
+├── GLOSSARY.md                                     # 领域术语（集群 / 连接配置 / Topic / 消费者组 / 拓扑）
+├── docs/adr/0001~0007-*.md                          # 架构决策记录（Admin 端口 / seam / 指标 / 响应 / 前端 module / 拓扑 / 200 契约）
 ├── CONSUMER_STAT_PLAN.md / INSPECTION_REPORT_PLAN.md # 模块设计方案（历史文档，含落地结论）
 ├── database_init.sql                                # 手动建表脚本（含权限种子，与 Flyway 迁移同步）
 ├── Dockerfile                                       # 多阶段构建（外部配置 /app/config，非 root 运行）
@@ -208,9 +243,14 @@ kafkamonitor/
 
 | 文件 | 职责 |
 |------|------|
-| `KafkaAdminService` | AdminClient 缓存管理，构建 Properties，超时配置 |
-| `KafkaClusterManager` | 集群节点/Topic/消费者组/性能指标核心逻辑，以及运维操作（消费位点重置、按位点截断消息、副本重分配、Leader 选举、删除消费者组） |
-| `KafkaClusterService` | 集群配置 CRUD |
+| `KafkaAdminService` | 缓存 Kafka 自带 `Admin` 接口（ConcurrentHashMap），监听 `ClusterConfigChangedEvent` 失效（含改名旧名）；`createAdmin` 为测试注入 seam |
+| `ClusterConnectionConfig` | 统一连接配置解析（DB 优先 + 配置兜底），按 admin/consumer/producer 派生 Properties，安全协议门控 SASL/SSL |
+| `ClusterConfigChangedEvent` | 集群变更事件（create/update/delete/toggle 全写路径发布，含旧名），监听方据此失效派生缓存 |
+| `ApiResult` / `GlobalExceptionHandler` | 统一 JSON 响应封套（静态工厂 + `with()` 平铺顶层键 + `@JsonInclude(NON_NULL)`）/ 异常映射（业务异常 200 + `success:false`，仅 `ResponseStatusException` 保留状态） |
+| `MetricsCatalog` / `MetricsSnapshotStore` | 指标名与键唯一权威 / latest-range-windowMax 统一读取，读写不再散落裸字符串 |
+| `KafkaClusterManager` | facade：保留全部 public 签名，内部委托三个读 module 与 `TopologyAssembler`；自身持有 `clusterIdCache` / `clusterIdMissUntil` 并监听变更事件清缓存，另含运维写操作（位点重置、截断、重分配、选举、删除组） |
+| `service/admin/AdminCall` 等 | `AdminCall` 窄 seam（超时/中断恢复/异常包装/debug 日志）+ `AdminCallException`；`ConsumerGroupModule`（消费者组读取、三轮合并、lag 归零）/ `TelemetryModule`（健康/分区/磁盘/时序/性能）/ `TopicModule`（Topic 列表/详情/配置/位点/概览与持久化、残留清理）/ `TopologyAssembler`（纯函数聚合） |
+| `KafkaClusterService` | 集群 CRUD + 启停，JAAS 规范化与 `clearSaslJaasConfig`，发布变更事件 |
 | `KafkaMessageService` | 消息消费/生产 |
 | `KafkaAclService` | Kafka ACL 管理（describeAcls / createAcls / deleteAcls，含资源类型与匹配模式校验） |
 | `MetricsCollectorService` | 每30秒采集指标快照到 MySQL（Lag、在线状态、Topic/消费者组速率、性能指标等） |
@@ -227,7 +267,11 @@ kafkamonitor/
 | `fragments/layout.html` | Thymeleaf 布局模板，公共 `<head>`、CSS、侧边栏占位、Bootstrap Modal、Toast |
 | `fragments/sidebar.html` | 侧边栏片段，接收 `activePage` 参数高亮当前页；5 组 19 项（概览与监控 / 资源与运维 / 消费与消息 / 告警与巡检 / 系统管理），支持折叠（图标+悬浮文字），「系统管理」组按权限显隐 |
 | `pages/*.html` | 20 个功能页面（监控侧边栏 16 个 + 系统管理 4 个 + 集群选择门户），通过 `th:replace` 注入到布局模板 |
-| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠与滚动位置保持（`sessionStorage`）、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口 |
+| `app.js` | Vanilla JS：AJAX 请求、DOM 操作、Chart.js 图表、侧边栏折叠与滚动位置保持（`sessionStorage`）、页面路由初始化；含监控页 WebSocket 实时推送、历史趋势回看、数据导出、分区运维弹窗逻辑（位点重置 / 截断 / 重分配 / 选举）、权限感知（`can()` / `[data-perm]` / 403 提示）与修改密码；拓扑图 SVG 渲染函数已保留但当前无页面入口（保持不动，由共享层渐进替代） |
+| `static/js/shared/cluster-context.js` | 集群选择上下文（从 `app.js` 抽取）：`getStoredCluster` / `setStoredCluster` / `clearStoredCluster` / `currentCluster` / `requireCluster` |
+| `static/js/shared/http-request.js` | 统一 HTTP 请求：15s 超时、403 Toast、返回 `{success,data,error}`，不抛异常，401 沿用拦截器 |
+| `static/js/shared/compat.js` | 兼容桥：仅挂 `window.kafkamonitor`，不覆盖 `app.js` 全局符号；`layout.html` 以 module 引入，`broker-health.html` 首个迁为 module，其余页面渐进迁移 |
+| `src/test/javascript/` | 共享层 Node 测试（`node --test`，`data:` URL 加载 ESM + stub 浏览器全局），无 npm 依赖 |
 | `static/css/`、`static/js/` | 前端依赖库全部本地化（Bootstrap 5.3.0、Bootstrap Icons 及字体、Chart.js 4.4.0、SockJS、STOMP），部署环境无需外网 |
 
 ### 数据库迁移脚本
@@ -266,6 +310,7 @@ kafkamonitor/
 
 ## 近期变更
 
+- **架构重构与认证修复（ADR-0001~0007）**：新增 `common/` / `event/` / `metrics/` / `service/admin/` 与 `config/ClusterConnectionConfig`；`KafkaAdminService` 改缓存 `Admin` 接口 + 事件驱动失效，`AdminCall` seam + 三个读 module + `KafkaClusterManager` facade，`MetricsCatalog`/`MetricsSnapshotStore` 收口指标，`ApiResult`/`GlobalExceptionHandler` 统一响应（业务错误 200），`TopologyAssembler` 纯函数聚合；前端 `static/js/shared/` 共享 module + `node --test`。修复：JAAS 规范化与脱敏副本、统计配置唯一键冲突、已删除 topic 残留、集群不可达离线与退避放大、SASL/SCRAM 全链路
 - **巡检项 23 → 29 项**：新增 `CLUSTER_CONN_COUNT` / `CLUSTER_REASSIGNMENT_ACTIVE` / `TOPIC_UNCLEAN_LEADER` / `GROUP_REBALANCE_RECENT` / `PERF_IO_WAIT` / `PERF_CONN_RATE`；`CLUSTER_DISK_USAGE` 改为 `describeLogDirs` 读取真实磁盘使用率（V26 写入默认值）
 - **性能优化**：`KafkaClusterManager.getTopicsConfigs` 批量 `describeConfigs`（巡检配置检查由 N 次 RPC 降为 1 次）；`MetricsCollectorService` Topic 位点采集合并为单次 `listOffsets`；`MonitorWebSocketService` 单例 `ObjectMapper` + 按订阅裁剪 + 推送周期 15s→30s；`AlertController` 事件列表分页；`InspectionService` 报告与明细同事务落库（`TransactionTemplate`）；`InspectionScheduleService` 定时巡检游标推进到当前时刻 + 单飞保护；`offsetCache` 清理失效基线（V27 写入查询索引）
 - **缺陷修复**：`MetricsSnapshotRepository` 批量删除补 `@Modifying`（修复静默清理失败）；`AlertEventRepository.deleteResolvedBefore` 补 `@Modifying`（修复 500）；告警列表全量加载改为分页；`OverviewController` / `KafkaClusterManager.getClusterId` 懒加载 + 前端卡片占位（修复总览「集群 ID」卡重启后缺失与栅格重排）
@@ -292,7 +337,8 @@ pages/cluster.html ──→  th:replace="~{fragments/layout :: layout(...)}"
 用户点击「Topic管理」→ 导航到 /page/topics
     → initPage() → loadTopics()
     → GET /api/kafka/{cluster}/topics
-    → KafkaClusterManager.listTopics()
+    → KafkaClusterManager.listTopics()（facade 委托）
+    → TopicModule.listTopics()
     → AdminClient.listTopics() → 渲染表格
 ```
 
@@ -338,4 +384,4 @@ pages/cluster.html ──→  th:replace="~{fragments/layout :: layout(...)}"
 
 - **新页面**: 在 `pages/` 创建 HTML → `PageController` 添加 `@GetMapping` → `initPage` 添加路由匹配 → `fragments/sidebar.html` 添加导航项
 - **新 API**: `KafkaController` 添加端点 → `KafkaClusterManager` 实现逻辑 → `app.js` 调用
-- **新认证协议**: `KafkaAdminService.buildAdminProperties()` 添加配置项
+- **新认证协议 / 新连接参数**: 在 `ClusterConnectionConfig` 统一解析并按 admin/consumer/producer 角色派生 Properties（安全协议门控 SASL/SSL），不再由 `KafkaAdminService.buildAdminProperties()` 分散构建
