@@ -5,7 +5,9 @@ import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.ConsumerStatTopicRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
+import cn.com.cintel.kafkamonitor.service.admin.ClusterOpsModule;
 import cn.com.cintel.kafkamonitor.service.admin.ConsumerGroupModule;
+import cn.com.cintel.kafkamonitor.service.admin.PartitionSnapshotReader;
 import cn.com.cintel.kafkamonitor.service.admin.TelemetryModule;
 import cn.com.cintel.kafkamonitor.service.admin.TopicModule;
 import cn.com.cintel.kafkamonitor.service.admin.TopologyAssembler;
@@ -45,10 +47,12 @@ class KafkaClusterManagerWriteTest {
         MetricsSnapshotRepository metricsSnapshotRepository = mock(MetricsSnapshotRepository.class);
         KafkaMessageService messageService = mock(KafkaMessageService.class);
         writeGateway = mock(WriteGateway.class);
+        ClusterOpsModule clusterOpsModule = new ClusterOpsModule(writeGateway, adminService, topicModule,
+                consumerGroupModule, mock(PartitionSnapshotReader.class));
 
         manager = new KafkaClusterManager(adminService, consumerGroupModule, telemetryModule, topicModule,
                 topologyAssembler, brokerNodeRepository, topicRecordRepository, statTopicRepository,
-                metricsSnapshotRepository, messageService, writeGateway);
+                metricsSnapshotRepository, messageService, clusterOpsModule);
     }
 
     @Test

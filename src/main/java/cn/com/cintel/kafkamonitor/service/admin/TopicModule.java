@@ -20,7 +20,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
@@ -30,7 +29,7 @@ import java.util.stream.Collectors;
  * <p>
  * 所有带显式超时的 Admin Future 等待统一经 {@link AdminCall} seam（仅机械部分）；
  * 降级策略（DB 回退 / 空 TopicInfo / 跳过单个 Topic）留在本模块各调用点。
- * 写操作仍留在 KafkaClusterManager，本模块不触碰写路径。
+ * 写操作统一在 ClusterOpsModule，本模块不触碰写路径。
  */
 @Service
 public class TopicModule {
@@ -50,18 +49,21 @@ public class TopicModule {
     private final ConsumerStatTopicRepository statTopicRepository;
     private final ConsumerGroupModule consumerGroupModule;
     private final TopologyAssembler topologyAssembler;
+    private final PartitionSnapshotReader snapshotReader;
 
     public TopicModule(KafkaAdminService adminService, AdminCall adminCall,
                        TopicRecordRepository topicRecordRepository,
                        ConsumerStatTopicRepository statTopicRepository,
                        ConsumerGroupModule consumerGroupModule,
-                       TopologyAssembler topologyAssembler) {
+                       TopologyAssembler topologyAssembler,
+                       PartitionSnapshotReader snapshotReader) {
         this.adminService = adminService;
         this.adminCall = adminCall;
         this.topicRecordRepository = topicRecordRepository;
         this.statTopicRepository = statTopicRepository;
         this.consumerGroupModule = consumerGroupModule;
         this.topologyAssembler = topologyAssembler;
+        this.snapshotReader = snapshotReader;
     }
 
     // ==================== 列表 / 持久化 / 回退 ====================
@@ -397,70 +399,12 @@ public class TopicModule {
 
     // ==================== 分区位点快照 ====================
 
-    /** 分区快照：副本分布 + 位点范围（由 KCM 写操作共享的 helper 复制而来，保持语义一致） */
-    private static class PartitionSnapshot {
-        String topic;
-        int partition;
-        int leader;
-        List<Integer> replicas;
-        List<Integer> isr;
-        long earliestOffset;
-        long logEndOffset;
-    }
-
-    /**
-     * 批量获取若干 Topic 各分区的副本分布与位点范围（3 次 Admin 往返）。
-     * <p>与 KCM 中写操作共用的同名 helper 保持一致：这里保留原 {@code get()} 无超时语义，
-     * 避免改变运维写操作严格依赖的等待行为；带显式超时的等待均走 AdminCall。
-     */
-    private List<PartitionSnapshot> describePartitionSnapshots(Admin adminClient,
-                                                               Collection<String> topicNames)
-            throws ExecutionException, InterruptedException {
-        List<PartitionSnapshot> snapshots = new ArrayList<>();
-        if (topicNames == null || topicNames.isEmpty()) {
-            return snapshots;
-        }
-
-        Map<String, TopicDescription> descriptions = adminClient.describeTopics(topicNames)
-                .allTopicNames().get();
-        Map<TopicPartition, OffsetSpec> earliestSpecs = new LinkedHashMap<>();
-        for (TopicDescription desc : descriptions.values()) {
-            for (TopicPartitionInfo p : desc.partitions()) {
-                PartitionSnapshot s = new PartitionSnapshot();
-                s.topic = desc.name();
-                s.partition = p.partition();
-                s.leader = p.leader() != null ? p.leader().id() : -1;
-                s.replicas = p.replicas().stream().map(Node::id).collect(Collectors.toList());
-                s.isr = p.isr().stream().map(Node::id).collect(Collectors.toList());
-                snapshots.add(s);
-                earliestSpecs.put(new TopicPartition(s.topic, s.partition), OffsetSpec.earliest());
-            }
-        }
-        if (snapshots.isEmpty()) {
-            return snapshots;
-        }
-
-        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> earliest =
-                adminClient.listOffsets(earliestSpecs).all().get();
-        Map<TopicPartition, OffsetSpec> latestSpecs = earliestSpecs.keySet().stream()
-                .collect(Collectors.toMap(tp -> tp, tp -> OffsetSpec.latest()));
-        Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> latest =
-                adminClient.listOffsets(latestSpecs).all().get();
-
-        for (PartitionSnapshot s : snapshots) {
-            TopicPartition tp = new TopicPartition(s.topic, s.partition);
-            s.earliestOffset = earliest.containsKey(tp) ? earliest.get(tp).offset() : 0L;
-            s.logEndOffset = latest.containsKey(tp) ? latest.get(tp).offset() : 0L;
-        }
-        return snapshots;
-    }
-
     /** Topic 各分区位点快照（起始/最新位点 + 可选消费者组已提交位点与积压） */
     public Map<String, Object> getTopicPartitionOffsets(String clusterName, String topicName, String groupId)
             throws Exception {
         Admin adminClient = adminService.getAdminClient(clusterName);
-        List<PartitionSnapshot> snapshots = describePartitionSnapshots(
-                adminClient, Collections.singletonList(topicName));
+        List<PartitionSnapshotReader.PartitionSnapshot> snapshots =
+                snapshotReader.describe(clusterName, Collections.singletonList(topicName));
         if (snapshots.isEmpty()) {
             throw new IllegalArgumentException("Topic " + topicName + " 不存在或没有分区");
         }
@@ -479,20 +423,20 @@ public class TopicModule {
         List<Map<String, Object>> rows = new ArrayList<>();
         long totalMessages = 0;
         long totalLag = 0;
-        for (PartitionSnapshot s : snapshots) {
-            TopicPartition tp = new TopicPartition(s.topic, s.partition);
-            long messages = Math.max(0, s.logEndOffset - s.earliestOffset);
+        for (PartitionSnapshotReader.PartitionSnapshot s : snapshots) {
+            TopicPartition tp = new TopicPartition(s.topic(), s.partition());
+            long messages = Math.max(0, s.logEndOffset() - s.earliestOffset());
             OffsetAndMetadata offsetMeta = committed.get(tp);
             Long committedOffset = offsetMeta == null ? null : offsetMeta.offset();
-            Long lag = committedOffset == null ? null : Math.max(0, s.logEndOffset - committedOffset);
+            Long lag = committedOffset == null ? null : Math.max(0, s.logEndOffset() - committedOffset);
 
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("partition", s.partition);
-            row.put("leader", s.leader);
-            row.put("replicas", s.replicas);
-            row.put("isr", s.isr);
-            row.put("earliestOffset", s.earliestOffset);
-            row.put("latestOffset", s.logEndOffset);
+            row.put("partition", s.partition());
+            row.put("leader", s.leader());
+            row.put("replicas", s.replicas());
+            row.put("isr", s.isr());
+            row.put("earliestOffset", s.earliestOffset());
+            row.put("latestOffset", s.logEndOffset());
             row.put("messages", messages);
             row.put("committedOffset", committedOffset);
             row.put("lag", lag);
