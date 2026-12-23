@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
+import cn.com.cintel.kafkamonitor.common.ThrowableChain;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import org.apache.kafka.clients.admin.Admin;
@@ -510,11 +511,7 @@ public class ClusterOpsModule {
 
     /** 取最底层异常信息 */
     private static String rootMessage(Throwable t) {
-        Throwable c = t;
-        while (c.getCause() != null) {
-            c = c.getCause();
-        }
-        return c.getMessage() != null ? c.getMessage() : String.valueOf(t.getMessage());
+        return ThrowableChain.rootMessage(t, String.valueOf(t.getMessage()));
     }
 
 }

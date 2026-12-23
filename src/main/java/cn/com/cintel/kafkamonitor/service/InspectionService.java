@@ -1,13 +1,11 @@
 package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot;
-import cn.com.cintel.kafkamonitor.dto.InspectionDimensionResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemConfigView;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportSummary;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
-import cn.com.cintel.kafkamonitor.entity.InspectionItem;
 import cn.com.cintel.kafkamonitor.entity.InspectionReport;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.metrics.MetricsSnapshotStore;
@@ -20,6 +18,7 @@ import cn.com.cintel.kafkamonitor.service.inspection.InspectionCheckPlanner;
 import cn.com.cintel.kafkamonitor.service.inspection.InspectionMetricWindow;
 import cn.com.cintel.kafkamonitor.service.inspection.InspectionMetricWindow.Sample;
 import cn.com.cintel.kafkamonitor.service.inspection.InspectionObservation;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionReportMapper;
 import cn.com.cintel.kafkamonitor.service.inspection.InspectionScorer;
 import cn.com.cintel.kafkamonitor.service.inspection.MetricWindowReducer;
 import org.slf4j.Logger;
@@ -161,51 +160,11 @@ public class InspectionService {
     private void persist(InspectionReportResult r, String createdBy) {
         try {
             transactionTemplate.executeWithoutResult(status -> {
-                InspectionReport entity = InspectionReport.builder()
-                        .reportNo(r.getReportNo())
-                        .clusterName(r.getClusterName())
-                        .score(r.getScore())
-                        .grade(r.getGrade())
-                        .gradeName(r.getGradeName())
-                        .totalItems(r.getTotalItems())
-                        .passedCount(r.getPassedCount())
-                        .warnCount(r.getWarnCount())
-                        .failedCount(r.getFailedCount())
-                        .collectFailedCount(r.getCollectFailedCount())
-                        .triggerType(r.getTriggerType())
-                        .rangeType(r.getRangeType())
-                        .capped(r.isCapped())
-                        .durationMs(r.getDurationMs())
-                        .startTime(r.getStartTime())
-                        .endTime(r.getEndTime())
-                        .createdBy(createdBy)
-                        .createdAt(LocalDateTime.now(clock))
-                        .build();
+                InspectionReport entity = InspectionReportMapper.toEntity(r, createdBy, LocalDateTime.now(clock));
                 entity = inspectionReportRepository.save(entity);
                 r.setId(entity.getId());
 
-                List<InspectionItem> rows = new ArrayList<>();
-                if (r.getDimensions() != null) {
-                    for (InspectionDimensionResult d : r.getDimensions()) {
-                        if (d.getItems() == null) continue;
-                        for (InspectionItemResult i : d.getItems()) {
-                            rows.add(InspectionItem.builder()
-                                    .reportId(entity.getId())
-                                    .category(i.getCategory())
-                                    .categoryName(i.getCategoryName())
-                                    .itemCode(i.getItemCode())
-                                    .itemName(i.getItemName())
-                                    .status(i.getStatus())
-                                    .metricValue(i.getMetricValue())
-                                    .threshold(i.getThreshold())
-                                    .severity(i.getSeverity())
-                                    .message(i.getMessage())
-                                    .suggestion(i.getSuggestion())
-                                    .build());
-                        }
-                    }
-                }
-                inspectionItemRepository.saveAll(rows);
+                inspectionItemRepository.saveAll(InspectionReportMapper.toItemEntities(r, entity.getId()));
             });
         } catch (Exception e) {
             // 回滚后主键已失效，清掉以免调用方误以为已归档
@@ -225,14 +184,14 @@ public class InspectionService {
         } else {
             p = inspectionReportRepository.findByClusterNameOrderByCreatedAtDesc(clusterName, pageable);
         }
-        return p.map(this::toSummary);
+        return p.map(InspectionReportMapper::toSummary);
     }
 
     /** 某天全部报告（当天汇总） */
     public List<InspectionReportSummary> listReportsOfDay(String clusterName, LocalDate date) {
         return inspectionReportRepository.findByClusterNameAndCreatedAtBetweenOrderByCreatedAtDesc(
                         clusterName, date.atStartOfDay(), date.plusDays(1).atStartOfDay())
-                .stream().map(this::toSummary).collect(Collectors.toList());
+                .stream().map(InspectionReportMapper::toSummary).collect(Collectors.toList());
     }
 
     /** 报告详情（重建维度与明细） */
@@ -240,42 +199,9 @@ public class InspectionService {
         InspectionReport r = inspectionReportRepository.findById(id).orElse(null);
         if (r == null) return null;
 
-        List<InspectionItemResult> items = inspectionItemRepository.findByReportIdOrderByCategoryAscIdAsc(id)
-                .stream()
-                .map(i -> InspectionItemResult.builder()
-                        .category(i.getCategory())
-                        .categoryName(i.getCategoryName())
-                        .itemCode(i.getItemCode())
-                        .itemName(i.getItemName())
-                        .status(i.getStatus())
-                        .metricValue(i.getMetricValue())
-                        .threshold(i.getThreshold())
-                        .severity(i.getSeverity())
-                        .message(i.getMessage())
-                        .suggestion(i.getSuggestion())
-                        .build())
-                .collect(Collectors.toList());
-
-        return InspectionReportResult.builder()
-                .id(r.getId())
-                .reportNo(r.getReportNo())
-                .clusterName(r.getClusterName())
-                .score(nvl(r.getScore()))
-                .grade(r.getGrade())
-                .gradeName(r.getGradeName())
-                .totalItems(nvl(r.getTotalItems()))
-                .passedCount(nvl(r.getPassedCount()))
-                .warnCount(nvl(r.getWarnCount()))
-                .failedCount(nvl(r.getFailedCount()))
-                .collectFailedCount(nvl(r.getCollectFailedCount()))
-                .triggerType(r.getTriggerType())
-                .rangeType(r.getRangeType())
-                .startTime(r.getStartTime())
-                .endTime(r.getEndTime())
-                .durationMs(r.getDurationMs() == null ? 0L : r.getDurationMs())
-                .capped(Boolean.TRUE.equals(r.getCapped()))
-                .dimensions(InspectionScorer.aggregateDimensions(items))
-                .build();
+        List<InspectionItemResult> items = InspectionReportMapper.toItemResults(
+                inspectionItemRepository.findByReportIdOrderByCategoryAscIdAsc(id));
+        return InspectionReportMapper.toResult(r, items);
     }
 
     /** 删除报告及其明细 */
@@ -285,28 +211,6 @@ public class InspectionService {
         inspectionItemRepository.deleteByReportId(id);
         inspectionReportRepository.deleteById(id);
         return true;
-    }
-
-    private InspectionReportSummary toSummary(InspectionReport r) {
-        return InspectionReportSummary.builder()
-                .id(r.getId())
-                .reportNo(r.getReportNo())
-                .clusterName(r.getClusterName())
-                .score(nvl(r.getScore()))
-                .grade(r.getGrade())
-                .gradeName(r.getGradeName())
-                .totalItems(nvl(r.getTotalItems()))
-                .passedCount(nvl(r.getPassedCount()))
-                .warnCount(nvl(r.getWarnCount()))
-                .failedCount(nvl(r.getFailedCount()))
-                .collectFailedCount(nvl(r.getCollectFailedCount()))
-                .triggerType(r.getTriggerType())
-                .createdAt(r.getCreatedAt())
-                .build();
-    }
-
-    private static int nvl(Integer v) {
-        return v == null ? 0 : v;
     }
 
     // ==================================================================

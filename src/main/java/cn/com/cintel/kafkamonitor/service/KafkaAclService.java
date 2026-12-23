@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service;
 
+import cn.com.cintel.kafkamonitor.common.ThrowableChain;
 import cn.com.cintel.kafkamonitor.config.ClusterConnectionConfig;
 import cn.com.cintel.kafkamonitor.service.acl.AclFilter;
 import cn.com.cintel.kafkamonitor.service.acl.AclSpec;
@@ -164,11 +165,8 @@ public class KafkaAclService {
      * 把 Kafka 异常转换为更易读的提示：最常见的是集群未启用授权器。
      */
     private RuntimeException friendly(Throwable e) {
-        Throwable root = e;
-        while (root.getCause() != null && root.getCause() != root) {
-            root = root.getCause();
-        }
-        String msg = root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
+        Throwable root = ThrowableChain.root(e);
+        String msg = ThrowableChain.rootMessage(e, root.getClass().getSimpleName());
         if (root instanceof SecurityDisabledException
                 || msg.contains("No Authorizer is configured")
                 || msg.contains("SecurityDisabled")) {

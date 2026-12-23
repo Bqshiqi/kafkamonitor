@@ -38,11 +38,6 @@ public class GlobalExceptionHandler {
     }
 
     private static String rootMessage(Throwable e) {
-        Throwable cause = e;
-        while (cause.getCause() != null && cause.getCause() != cause) {
-            cause = cause.getCause();
-        }
-        String msg = cause.getMessage();
-        return (msg == null || msg.isBlank()) ? cause.getClass().getSimpleName() : msg;
+        return ThrowableChain.rootMessage(e, ThrowableChain.root(e).getClass().getSimpleName(), true);
     }
 }

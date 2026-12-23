@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
+import cn.com.cintel.kafkamonitor.common.ThrowableChain;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.TopicRecord;
@@ -252,17 +253,7 @@ public class TopicModule {
 
     /** 沿 cause 链判断异常是否为 Topic/分区不存在 */
     private boolean isUnknownTopic(Throwable e) {
-        Throwable current = e;
-        while (current != null) {
-            if (current instanceof UnknownTopicOrPartitionException) {
-                return true;
-            }
-            if (current.getCause() == current) {
-                break;
-            }
-            current = current.getCause();
-        }
-        return false;
+        return ThrowableChain.contains(e, UnknownTopicOrPartitionException.class);
     }
 
     /** 清理数据库中已删除 Topic 的残留记录（topic_record 与消费量统计配置）。 */

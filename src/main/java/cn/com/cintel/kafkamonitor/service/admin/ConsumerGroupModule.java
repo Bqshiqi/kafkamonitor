@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
+import cn.com.cintel.kafkamonitor.common.ThrowableChain;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
@@ -361,11 +362,7 @@ public class ConsumerGroupModule {
     }
 
     private String rootMessage(Throwable t) {
-        Throwable c = t;
-        while (c.getCause() != null) {
-            c = c.getCause();
-        }
-        return c.getMessage() != null ? c.getMessage() : String.valueOf(t.getMessage());
+        return ThrowableChain.rootMessage(t, String.valueOf(t.getMessage()));
     }
 
     // ==================== committed offset 汇总 ====================
