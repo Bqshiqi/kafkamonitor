@@ -131,8 +131,8 @@ public class DefaultConsumptionStatSource implements ConsumptionStatSource {
     }
 
     @Override
-    public List<DeclineHit> declineHits(String cluster, String topic, List<String> groups,
-                                        Integer baselineHours, Double threshold, Long minBaseline) {
+    public DeclineReport declineReport(String cluster, String topic, List<String> groups,
+                                       Integer baselineHours, Double threshold, Long minBaseline) {
         Set<String> groupFilter = (groups == null || groups.isEmpty())
                 ? null
                 : groups.stream().filter(g -> g != null && !g.isBlank())
@@ -147,9 +147,8 @@ public class DefaultConsumptionStatSource implements ConsumptionStatSource {
                 .map(r -> new ConsumptionStatPlanner.HourlyRow(r.getStatHour(), r.getTopicName(),
                         r.getGroupId(), r.getMsgCount(), null))
                 .collect(Collectors.toList());
-        DeclineReport report = ConsumptionStatPlanner.analyzeDecline(
+        return ConsumptionStatPlanner.analyzeDecline(
                 now, rows, cluster, topic, baselineHours, threshold, minBaseline);
-        return report.items(); // analyzeDecline 已按 status==HIT 过滤
     }
 
     private static long longVal(Object v) {

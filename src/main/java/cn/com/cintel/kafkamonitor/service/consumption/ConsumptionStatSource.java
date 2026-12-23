@@ -39,11 +39,18 @@ public interface ConsumptionStatSource {
     Map<String, Object> getTopicPartitionOffsets(String cluster, String topic, String group) throws Exception;
 
     /**
-     * 消费量骤降的 typed 命中列表（仅 status==HIT），供告警引擎按 typed 契约评估。
+     * 消费量骤降的完整 typed 报告（items 仅 HIT，all 为全部检查项），
+     * 供 {@code ConsumptionStatService.declineReport} 投影回原 Map 契约。
      *
-     * <p>参数与 {@code declineReport} 一致；复用 {@link ConsumptionStatPlanner#analyzeDecline}，
-     * 不把 typed 再转 Map 拆包。Controller 侧 Map 契约由 {@code declineReport} 原样保留。
+     * <p>过滤、窗口、仓储查询、HourlyRow 映射与 {@link ConsumptionStatPlanner#analyzeDecline}
+     * 均在此单一出口完成，Controller 与告警引擎共享同一 typed 来源。
      */
-    List<DeclineHit> declineHits(String cluster, String topic, List<String> groups,
-                                 Integer baselineHours, Double threshold, Long minBaseline);
+    DeclineReport declineReport(String cluster, String topic, List<String> groups,
+                                Integer baselineHours, Double threshold, Long minBaseline);
+
+    /** 告警引擎的 typed HIT 出口，委托 {@link #declineReport} 同一管线。 */
+    default List<DeclineHit> declineHits(String cluster, String topic, List<String> groups,
+                                         Integer baselineHours, Double threshold, Long minBaseline) {
+        return declineReport(cluster, topic, groups, baselineHours, threshold, minBaseline).items();
+    }
 }

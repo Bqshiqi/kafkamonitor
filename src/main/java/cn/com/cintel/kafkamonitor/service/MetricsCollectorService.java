@@ -7,7 +7,7 @@ import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.repository.MetricsSnapshotRepository;
 import cn.com.cintel.kafkamonitor.service.telemetry.HealthSample;
-import cn.com.cintel.kafkamonitor.service.telemetry.OffsetRateCalculator;
+import cn.com.cintel.kafkamonitor.service.telemetry.OffsetRateLedger;
 import cn.com.cintel.kafkamonitor.service.telemetry.PerformanceSample;
 import cn.com.cintel.kafkamonitor.service.telemetry.TelemetrySamplePort;
 import org.slf4j.Logger;
@@ -19,11 +19,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
 
@@ -43,12 +40,8 @@ public class MetricsCollectorService {
     private final MetricsSnapshotRepository repository;
     private final Clock clock;
 
-    /**
-     * 上一次 offset 快照缓存，用于计算消息速率（offset 差值法）
-     * key: "topic:" + clusterName + ":" + name  -> 上次 log end offset 总和
-     * key: "group:" + clusterName + ":" + name  -> 上次 committed offset 总和
-     */
-    private final Map<String, OffsetSnapshot> offsetCache = new ConcurrentHashMap<>();
+    /** 生产/消费速率采样基线账本（key 前缀 topic:/group: 由 ledger 统一管理）。 */
+    private final OffsetRateLedger offsetRateLedger = new OffsetRateLedger();
 
     /** 指标保留期清理间隔（毫秒）：采集任务每 30 秒跑一次，清理按小时执行 */
     private static final long CLEANUP_INTERVAL_MS = 60 * 60 * 1000L;
@@ -81,16 +74,6 @@ public class MetricsCollectorService {
         this.clock = clock;
     }
 
-    /** offset 快照（上次的值 + 时间） */
-    private static class OffsetSnapshot {
-        final long value;
-        final LocalDateTime time;
-        OffsetSnapshot(long value, LocalDateTime time) {
-            this.value = value;
-            this.time = time;
-        }
-    }
-
     /** 每 30 秒采集一次 */
     @Scheduled(fixedDelay = 30000, initialDelay = 15000)
     public void collectMetrics() {
@@ -107,7 +90,7 @@ public class MetricsCollectorService {
         // 清理超过 24 小时的旧数据：按小时执行一次
         // 说明：原实现每 30 秒调用一次派生 delete，且无事务、异常被空 catch 吞掉，
         // 实际清理从未生效，metrics_snapshot 会无限增长，故此处改为批量 DELETE + 显式告警
-        long nowMs = System.currentTimeMillis();
+        long nowMs = clock.millis();
         if (nowMs - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
             lastCleanupAt = nowMs;
             try {
@@ -246,73 +229,25 @@ public class MetricsCollectorService {
     /** 计算每个 Topic 每分钟生产条数，并汇总集群总生产速率 */
     private void collectTopicProduceRate(String clusterName, LocalDateTime now) {
         Map<String, Long> endOffsets = clusterManager.getTopicEndOffsets(clusterName);
-        String keyPrefix = "topic:" + clusterName + ":";
-        Set<String> alive = new HashSet<>();
-        double totalRate = 0;
-        for (Map.Entry<String, Long> entry : endOffsets.entrySet()) {
-            String topic = entry.getKey();
-            long currentOffset = entry.getValue();
-            String cacheKey = keyPrefix + topic;
-            alive.add(cacheKey);
-
-            OffsetSnapshot prev = offsetCache.get(cacheKey);
-            // 更新缓存
-            offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
-
-            if (prev == null) {
-                // 首次采集，无基线：previous 传 -1 作为哨兵，delta 归 0
-                saveMetric(clusterName, TOPIC_MSG_RATE, topicKey(topic),
-                        OffsetRateCalculator.delta(currentOffset, -1L), now);
-                continue;
-            }
-
-            // delta 已内含 offset 回退（topic 删除重建、compact）归 0 的保护
-            long delta = OffsetRateCalculator.delta(currentOffset, prev.value);
-            double ratePerMin = OffsetRateCalculator.normalizeRate(delta, prev.time, now);
-            saveMetric(clusterName, TOPIC_MSG_RATE, topicKey(topic), ratePerMin, now);
-            totalRate += ratePerMin;
-        }
-        // 清理已删除/改名 Topic 的基线，避免 offsetCache 随运行时间无限增长
-        // 采集失败时 endOffsets 为空，此时不做清理，防止把有效基线一次性清空
-        if (!endOffsets.isEmpty()) {
-            offsetCache.keySet().removeIf(k -> k.startsWith(keyPrefix) && !alive.contains(k));
+        OffsetRateLedger.RoundResult round = offsetRateLedger.sample(
+                OffsetRateLedger.Kind.PRODUCE, clusterName, endOffsets, now);
+        for (OffsetRateLedger.SampleResult s : round.samples()) {
+            saveMetric(clusterName, TOPIC_MSG_RATE, topicKey(s.name()), s.rate(), now);
         }
         // 汇总：集群总生产速率（条/分钟），供性能监控「消息写入速率」使用
-        saveMetric(clusterName, PRODUCE_RATE_TOTAL, clusterKey(), totalRate, now);
+        saveMetric(clusterName, PRODUCE_RATE_TOTAL, clusterKey(), round.totalRate(), now);
     }
 
     /** 计算每个消费者组每分钟消费条数，并汇总集群总消费速率 */
     private void collectGroupConsumeRate(String clusterName, LocalDateTime now) {
         Map<String, Long> committedOffsets = clusterManager.getGroupCommittedOffsets(clusterName);
-        String keyPrefix = "group:" + clusterName + ":";
-        Set<String> alive = new HashSet<>();
-        double totalRate = 0;
-        for (Map.Entry<String, Long> entry : committedOffsets.entrySet()) {
-            String groupId = entry.getKey();
-            long currentOffset = entry.getValue();
-            String cacheKey = keyPrefix + groupId;
-            alive.add(cacheKey);
-
-            OffsetSnapshot prev = offsetCache.get(cacheKey);
-            offsetCache.put(cacheKey, new OffsetSnapshot(currentOffset, now));
-
-            if (prev == null) {
-                saveMetric(clusterName, GROUP_MSG_RATE, groupKey(groupId),
-                        OffsetRateCalculator.delta(currentOffset, -1L), now);
-                continue;
-            }
-
-            long delta = OffsetRateCalculator.delta(currentOffset, prev.value);
-            double ratePerMin = OffsetRateCalculator.normalizeRate(delta, prev.time, now);
-            saveMetric(clusterName, GROUP_MSG_RATE, groupKey(groupId), ratePerMin, now);
-            totalRate += ratePerMin;
-        }
-        // 清理已删除/改名消费组的基线（采集失败时跳过，避免清空有效基线）
-        if (!committedOffsets.isEmpty()) {
-            offsetCache.keySet().removeIf(k -> k.startsWith(keyPrefix) && !alive.contains(k));
+        OffsetRateLedger.RoundResult round = offsetRateLedger.sample(
+                OffsetRateLedger.Kind.CONSUME, clusterName, committedOffsets, now);
+        for (OffsetRateLedger.SampleResult s : round.samples()) {
+            saveMetric(clusterName, GROUP_MSG_RATE, groupKey(s.name()), s.rate(), now);
         }
         // 汇总：集群总消费速率（条/分钟），供性能监控「消息读取速率」使用
-        saveMetric(clusterName, CONSUME_RATE_TOTAL, clusterKey(), totalRate, now);
+        saveMetric(clusterName, CONSUME_RATE_TOTAL, clusterKey(), round.totalRate(), now);
     }
 
     /**

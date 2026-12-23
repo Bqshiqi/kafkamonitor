@@ -19,7 +19,6 @@ import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.Con
 import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.HourlyRow;
 import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatPlanner.ProduceAggregate;
 import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatSource;
-import cn.com.cintel.kafkamonitor.service.consumption.DeclineReport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -321,24 +320,6 @@ public class ConsumptionStatService {
      */
     public Map<String, Object> declineReport(String cluster, String topic, List<String> groups,
                                              Integer baselineHours, Double threshold, Long minBaseline) {
-        Set<String> groupFilter = (groups == null || groups.isEmpty())
-                ? null
-                : groups.stream().filter(g -> g != null && !g.isBlank()).map(String::trim).collect(Collectors.toSet());
-
-        // 检测点：最近一个完整小时（当前小时仍在累加，不参与判断）
-        LocalDateTime now = LocalDateTime.now(clock);
-        ConsumptionStatPlanner.DeclineWindow window = ConsumptionStatPlanner.declineWindow(now, baselineHours);
-        List<HourlyRow> rows = consumerStatRepository
-                .findByClusterNameAndStatHourGreaterThanEqualAndStatHourLessThanOrderByStatHourAsc(
-                        cluster, window.from(), window.to()).stream()
-                .filter(r -> topic == null || topic.isBlank() || topic.equals(r.getTopicName()))
-                .filter(r -> groupFilter == null || groupFilter.contains(r.getGroupId()))
-                .map(r -> new HourlyRow(r.getStatHour(), r.getTopicName(), r.getGroupId(),
-                        r.getMsgCount(), null))
-                .collect(Collectors.toList());
-
-        DeclineReport report = ConsumptionStatPlanner.analyzeDecline(
-                now, rows, cluster, topic, baselineHours, threshold, minBaseline);
-        return report.toMap();
+        return statSource.declineReport(cluster, topic, groups, baselineHours, threshold, minBaseline).toMap();
     }
 }
