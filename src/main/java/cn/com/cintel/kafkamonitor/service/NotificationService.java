@@ -2,9 +2,12 @@ package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.entity.AlertEvent;
 import cn.com.cintel.kafkamonitor.entity.AlertNotificationConfig;
+import cn.com.cintel.kafkamonitor.service.alert.NotificationChannelConfigCodec;
+import cn.com.cintel.kafkamonitor.service.alert.NotificationChannelConfigCodec.ChannelConfig;
+import cn.com.cintel.kafkamonitor.service.alert.NotificationChannelConfigCodec.EmailConfig;
+import cn.com.cintel.kafkamonitor.service.alert.NotificationChannelConfigCodec.WebhookConfig;
 import cn.com.cintel.kafkamonitor.service.alert.NotificationPort;
 import com.google.gson.Gson;
-import com.google.gson.reflect.TypeToken;
 import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,12 +54,12 @@ public class NotificationService implements NotificationPort {
     @Override
     public void send(AlertEvent event, AlertNotificationConfig cfg) {
         if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
-        String type = cfg.getChannelType();
-        if ("WEBHOOK".equalsIgnoreCase(type)) {
-            sendWebhook(event, cfg);
-        } else if ("EMAIL".equalsIgnoreCase(type)) {
-            sendEmail(event, cfg);
-        } else if ("IN_APP".equalsIgnoreCase(type)) {
+        ChannelConfig config = NotificationChannelConfigCodec.decode(cfg.getChannelType(), cfg.getConfigJson());
+        if (config instanceof WebhookConfig webhook) {
+            sendWebhook(event, cfg, webhook);
+        } else if (config instanceof EmailConfig email) {
+            sendEmail(event, cfg, email);
+        } else if ("IN_APP".equalsIgnoreCase(cfg.getChannelType())) {
             sendInApp(event, cfg);
         }
     }
@@ -70,12 +73,8 @@ public class NotificationService implements NotificationPort {
                 cfg.getName(), event.getSeverity(), event.getRuleName(), event.getMessage(), event.getClusterName());
     }
 
-    private void sendWebhook(AlertEvent event, AlertNotificationConfig cfg) {
-        Map<String, Object> conf = parseConfig(cfg.getConfigJson());
-        String url = (String) conf.get("url");
-        if (url == null || url.isBlank()) {
-            throw new IllegalArgumentException("Webhook 未配置 url");
-        }
+    private void sendWebhook(AlertEvent event, AlertNotificationConfig cfg, WebhookConfig config) {
+        String url = config.url();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("alertName", event.getRuleName());
         payload.put("cluster", event.getClusterName());
@@ -104,20 +103,14 @@ public class NotificationService implements NotificationPort {
         }
     }
 
-    private void sendEmail(AlertEvent event, AlertNotificationConfig cfg) {
-        Map<String, Object> conf = parseConfig(cfg.getConfigJson());
-        String smtpHost = (String) conf.get("smtpHost");
-        Object portObj = conf.get("smtpPort");
-        int smtpPort = portObj != null ? Integer.parseInt(String.valueOf(portObj)) : 465;
-        String username = (String) conf.get("username");
-        String password = (String) conf.get("password");
-        String from = (String) conf.get("from");
-        String to = (String) conf.get("to");
-        Object sslObj = conf.get("useSsl");
-        boolean useSsl = sslObj != null && Boolean.parseBoolean(String.valueOf(sslObj));
-        if (smtpHost == null || to == null) {
-            throw new IllegalArgumentException("邮件渠道未配置 smtpHost 或 to");
-        }
+    private void sendEmail(AlertEvent event, AlertNotificationConfig cfg, EmailConfig config) {
+        String smtpHost = config.smtpHost();
+        int smtpPort = config.smtpPort();
+        String username = config.username();
+        String password = config.password();
+        String from = config.from();
+        String to = config.to();
+        boolean useSsl = config.useSsl();
         try {
             JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
             mailSender.setHost(smtpHost);
@@ -144,15 +137,6 @@ public class NotificationService implements NotificationPort {
             log.info("邮件通知已发送: {}", cfg.getName());
         } catch (Exception e) {
             throw new RuntimeException("邮件发送失败: " + e.getMessage(), e);
-        }
-    }
-
-    private Map<String, Object> parseConfig(String json) {
-        if (json == null || json.isBlank()) return new LinkedHashMap<>();
-        try {
-            return gson.fromJson(json, new TypeToken<Map<String, Object>>() {}.getType());
-        } catch (Exception e) {
-            return new LinkedHashMap<>();
         }
     }
 }

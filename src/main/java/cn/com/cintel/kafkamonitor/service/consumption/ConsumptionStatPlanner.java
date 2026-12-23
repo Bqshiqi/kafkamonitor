@@ -317,18 +317,4 @@ public final class ConsumptionStatPlanner {
                 window.detectHour().format(HOUR_LABEL), window.from().format(HOUR_LABEL),
                 hours, th, minBase, hits, all);
     }
-
-    // ==================================================================
-    // 对比结果打包
-    // ==================================================================
-
-    /** 把两次 query 的 typed 字段打包为 CompareResult（投影回 Map 由 DTO 负责）。 */
-    public static CompareResult buildCompareResult(String cluster, String topic, String granularity,
-                                                   LocalDateTime from, LocalDateTime to, List<String> buckets,
-                                                   List<Long> consumeTotals, List<Long> produceTotals,
-                                                   long consumeGrandTotal, long produceGrandTotal,
-                                                   List<String> groups) {
-        return new CompareResult(cluster, topic, granularity, from, to, buckets,
-                consumeTotals, produceTotals, consumeGrandTotal, produceGrandTotal, groups);
-    }
 }

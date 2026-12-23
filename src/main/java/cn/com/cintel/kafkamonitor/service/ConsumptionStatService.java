@@ -215,8 +215,14 @@ public class ConsumptionStatService {
      */
     public ConsumptionStatResult query(String cluster, String topic, String type, String granularity,
                                        Integer range, List<String> groups) {
-        boolean isProduce = TYPE_PRODUCE.equalsIgnoreCase(type);
         BucketPlan plan = ConsumptionStatPlanner.generateBuckets(LocalDateTime.now(clock), granularity, range);
+        return query(cluster, topic, type, plan, groups);
+    }
+
+    /** 用已规划好的时间桶查询单侧统计；compare 借此让消费/生产两侧共用同一份桶计划。 */
+    private ConsumptionStatResult query(String cluster, String topic, String type,
+                                        BucketPlan plan, List<String> groups) {
+        boolean isProduce = TYPE_PRODUCE.equalsIgnoreCase(type);
 
         long[] totals;
         List<ConsumptionStatSeries> series;
@@ -283,19 +289,14 @@ public class ConsumptionStatService {
     // ==================================================================
 
     /**
-     * 生产量 vs 消费量对比：两次查询复用同一批时间桶，返回可直接双线绘制的两条合计序列。
+     * 生产量 vs 消费量对比：单次规划时间桶并驱动两侧查询，返回可直接双线绘制的两条合计序列。
      */
     public Map<String, Object> compare(String cluster, String topic, String granularity,
                                        Integer range, List<String> groups) {
-        ConsumptionStatResult consume = query(cluster, topic, TYPE_CONSUME, granularity, range, groups);
-        ConsumptionStatResult produce = query(cluster, topic, TYPE_PRODUCE, granularity, range, null);
-
-        CompareResult result = ConsumptionStatPlanner.buildCompareResult(
-                cluster, topic, consume.getGranularity(),
-                consume.getFrom(), consume.getTo(), consume.getBuckets(),
-                consume.getTotals(), produce.getTotals(),
-                consume.getGrandTotal(), produce.getGrandTotal(), consume.getGroups());
-        return result.toMap();
+        BucketPlan plan = ConsumptionStatPlanner.generateBuckets(LocalDateTime.now(clock), granularity, range);
+        ConsumptionStatResult consume = query(cluster, topic, TYPE_CONSUME, plan, groups);
+        ConsumptionStatResult produce = query(cluster, topic, TYPE_PRODUCE, plan, null);
+        return CompareResult.of(consume, produce).toMap();
     }
 
     /**

@@ -1,10 +1,8 @@
 package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.dto.ConsumptionStatConfigView;
-import cn.com.cintel.kafkamonitor.entity.ConsumerHourlyStat;
 import cn.com.cintel.kafkamonitor.entity.ConsumerOffsetBaseline;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
-import cn.com.cintel.kafkamonitor.entity.ProduceHourlyStat;
 import cn.com.cintel.kafkamonitor.entity.TopicOffsetBaseline;
 import cn.com.cintel.kafkamonitor.repository.ConsumerHourlyStatRepository;
 import cn.com.cintel.kafkamonitor.repository.ConsumerOffsetBaselineRepository;
@@ -15,6 +13,7 @@ import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatSource;
 import cn.com.cintel.kafkamonitor.service.consumption.OffsetSample;
 import cn.com.cintel.kafkamonitor.service.consumption.ProducerCount;
 import cn.com.cintel.kafkamonitor.service.consumption.StatDeltaLedger;
+import cn.com.cintel.kafkamonitor.service.consumption.StatRoundMapping;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -211,139 +210,38 @@ public class ConsumptionStatCollectorService {
                               Set<String> topics, List<OffsetSample> samples,
                               Map<String, Long> produceOffsets, Map<String, Integer> producerCounts) {
 
-        // ---------- 消费侧 ----------
-        Map<StatDeltaLedger.BaselineKey, ConsumerOffsetBaseline> consumerBaselineEntities = new HashMap<>();
-        Map<StatDeltaLedger.BaselineKey, StatDeltaLedger.Baseline> consumerBaselines = new HashMap<>();
-        for (ConsumerOffsetBaseline b : consumerBaselineRepository.findByClusterName(cluster)) {
-            StatDeltaLedger.BaselineKey key = StatDeltaLedger.BaselineKey.consume(
-                    b.getTopicName(), b.getGroupId(), b.getPartition());
-            consumerBaselineEntities.put(key, b);
-            consumerBaselines.put(key, new StatDeltaLedger.Baseline(
-                    b.getLastOffset() == null ? 0L : b.getLastOffset()));
-        }
-        Map<String, ConsumerHourlyStat> consumerStatEntities = new HashMap<>();
-        Map<String, StatDeltaLedger.Stat> consumerStats = new HashMap<>();
-        for (ConsumerHourlyStat s : consumerStatRepository.findByClusterNameAndStatHour(cluster, statHour)) {
-            String key = StatDeltaLedger.consumerStatKey(s.getTopicName(), s.getGroupId());
-            consumerStatEntities.put(key, s);
-            consumerStats.put(key, new StatDeltaLedger.Stat(
-                    s.getMsgCount() == null ? 0L : s.getMsgCount(), null));
-        }
-        StatDeltaLedger consumerLedger = new StatDeltaLedger(consumerBaselines, consumerStats);
+        // ---------- 消费侧：采样 → 单一 load→apply→save 管线 ----------
+        List<StatDeltaLedger.Sample> consumeSamples = new ArrayList<>();
         for (OffsetSample o : samples) {
             if (o.topic() == null || !topics.contains(o.topic())) continue;
-            consumerLedger.apply(StatDeltaLedger.Side.CONSUME, new StatDeltaLedger.Sample(
+            consumeSamples.add(new StatDeltaLedger.Sample(
                     StatDeltaLedger.BaselineKey.consume(o.topic(), o.groupId(), o.partition()),
                     o.currentOffset(), null));
         }
-        StatDeltaLedger.RoundDecision consumerDecision = consumerLedger.decision();
-        List<ConsumerOffsetBaseline> baselineSaves = new ArrayList<>();
-        for (StatDeltaLedger.BaselineDecision d : consumerDecision.baselineSaves()) {
-            ConsumerOffsetBaseline base = consumerBaselineEntities.get(d.key());
-            if (base == null) {
-                base = ConsumerOffsetBaseline.builder()
-                        .clusterName(cluster)
-                        .topicName(d.key().topic())
-                        .groupId(d.key().groupId())
-                        .partition(d.key().partition())
-                        .build();
-                consumerBaselineEntities.put(d.key(), base);
-            }
-            base.setLastOffset(d.lastOffset());
-            base.setUpdatedAt(now);
-            baselineSaves.add(base);
-        }
-        if (!baselineSaves.isEmpty()) {
-            consumerBaselineRepository.saveAll(baselineSaves);
-        }
-        List<ConsumerHourlyStat> consumerStatSaves = new ArrayList<>();
-        for (StatDeltaLedger.StatDecision d : consumerDecision.statSaves()) {
-            ConsumerHourlyStat stat = consumerStatEntities.get(d.statKey());
-            if (stat == null) {
-                stat = ConsumerHourlyStat.builder()
-                        .statHour(statHour)
-                        .clusterName(cluster)
-                        .topicName(d.topic())
-                        .groupId(d.groupId())
-                        .msgCount(0L)
-                        .updatedAt(now)
-                        .build();
-                consumerStatEntities.put(d.statKey(), stat);
-            }
-            stat.setMsgCount(d.msgCount());
-            stat.setUpdatedAt(now);
-            consumerStatSaves.add(stat);
-        }
-        if (!consumerStatSaves.isEmpty()) {
-            consumerStatRepository.saveAll(consumerStatSaves);
-        }
+        StatDeltaLedger.RoundDecision consumerDecision = StatRoundMapping.consumeSide(cluster, statHour).persist(
+                StatDeltaLedger.Side.CONSUME,
+                consumerBaselineRepository.findByClusterName(cluster),
+                consumerStatRepository.findByClusterNameAndStatHour(cluster, statHour),
+                consumeSamples, now,
+                consumerBaselineRepository::saveAll,
+                consumerStatRepository::saveAll);
 
-        // ---------- 生产侧 ----------
-        Map<String, TopicOffsetBaseline> produceBaselineEntities = new HashMap<>();
-        Map<StatDeltaLedger.BaselineKey, StatDeltaLedger.Baseline> produceBaselines = new HashMap<>();
-        for (TopicOffsetBaseline b : topicBaselineRepository.findByClusterName(cluster)) {
-            StatDeltaLedger.BaselineKey key = StatDeltaLedger.BaselineKey.produce(b.getTopicName());
-            produceBaselineEntities.put(b.getTopicName(), b);
-            produceBaselines.put(key, new StatDeltaLedger.Baseline(
-                    b.getLastOffset() == null ? 0L : b.getLastOffset()));
-        }
-        Map<String, ProduceHourlyStat> produceStatEntities = new HashMap<>();
-        Map<String, StatDeltaLedger.Stat> produceStats = new HashMap<>();
-        for (ProduceHourlyStat s : produceStatRepository.findByClusterNameAndStatHour(cluster, statHour)) {
-            produceStatEntities.put(s.getTopicName(), s);
-            produceStats.put(s.getTopicName(), new StatDeltaLedger.Stat(
-                    s.getMsgCount() == null ? 0L : s.getMsgCount(), s.getActiveProducers()));
-        }
-        StatDeltaLedger produceLedger = new StatDeltaLedger(produceBaselines, produceStats);
+        // ---------- 生产侧：同一管线，仅 side 适配器与采样不同 ----------
+        List<StatDeltaLedger.Sample> produceSamples = new ArrayList<>();
         for (Map.Entry<String, Long> e : produceOffsets.entrySet()) {
             String topic = e.getKey();
             if (!topics.contains(topic)) continue;
             long current = e.getValue() == null ? 0L : e.getValue();
-            produceLedger.apply(StatDeltaLedger.Side.PRODUCE, new StatDeltaLedger.Sample(
+            produceSamples.add(new StatDeltaLedger.Sample(
                     StatDeltaLedger.BaselineKey.produce(topic), current, producerCounts.get(topic)));
         }
-        StatDeltaLedger.RoundDecision produceDecision = produceLedger.decision();
-        List<TopicOffsetBaseline> produceBaselineSaves = new ArrayList<>();
-        for (StatDeltaLedger.BaselineDecision d : produceDecision.baselineSaves()) {
-            TopicOffsetBaseline base = produceBaselineEntities.get(d.key().topic());
-            if (base == null) {
-                base = TopicOffsetBaseline.builder()
-                        .clusterName(cluster)
-                        .topicName(d.key().topic())
-                        .build();
-                produceBaselineEntities.put(d.key().topic(), base);
-            }
-            base.setLastOffset(d.lastOffset());
-            base.setUpdatedAt(now);
-            produceBaselineSaves.add(base);
-        }
-        if (!produceBaselineSaves.isEmpty()) {
-            topicBaselineRepository.saveAll(produceBaselineSaves);
-        }
-        List<ProduceHourlyStat> produceStatSaves = new ArrayList<>();
-        for (StatDeltaLedger.StatDecision d : produceDecision.statSaves()) {
-            ProduceHourlyStat stat = produceStatEntities.get(d.statKey());
-            if (stat == null) {
-                stat = ProduceHourlyStat.builder()
-                        .statHour(statHour)
-                        .clusterName(cluster)
-                        .topicName(d.topic())
-                        .msgCount(0L)
-                        .activeProducers(0)
-                        .updatedAt(now)
-                        .build();
-                produceStatEntities.put(d.statKey(), stat);
-            }
-            stat.setMsgCount(d.msgCount());
-            if (d.activeProducers() != null) {
-                stat.setActiveProducers(d.activeProducers());
-            }
-            stat.setUpdatedAt(now);
-            produceStatSaves.add(stat);
-        }
-        if (!produceStatSaves.isEmpty()) {
-            produceStatRepository.saveAll(produceStatSaves);
-        }
+        StatDeltaLedger.RoundDecision produceDecision = StatRoundMapping.produceSide(cluster, statHour).persist(
+                StatDeltaLedger.Side.PRODUCE,
+                topicBaselineRepository.findByClusterName(cluster),
+                produceStatRepository.findByClusterNameAndStatHour(cluster, statHour),
+                produceSamples, now,
+                topicBaselineRepository::saveAll,
+                produceStatRepository::saveAll);
 
         log.debug("消费量采集完成 cluster={} topics={} groups={} 消费累计键={} 生产累计键={}",
                 cluster, topics.size(), samples.size(),
