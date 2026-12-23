@@ -8,7 +8,9 @@ import cn.com.cintel.kafkamonitor.repository.InspectionItemConfigRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionSettingRepository;
 import cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog;
 import cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.DefaultItem;
-import com.google.gson.Gson;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionConfigOverlay;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionConfigOverlay.Override;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionThresholdCodec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.support.CronExpression;
@@ -41,7 +43,6 @@ public class InspectionConfigService {
 
     private final InspectionItemConfigRepository configRepository;
     private final InspectionSettingRepository settingRepository;
-    private final Gson gson = new Gson();
 
     public InspectionConfigService(InspectionItemConfigRepository configRepository,
                                    InspectionSettingRepository settingRepository) {
@@ -55,17 +56,17 @@ public class InspectionConfigService {
 
     /** 全部巡检项配置（库中覆盖项 + 内置默认），按目录顺序 */
     public List<InspectionItemConfigView> listConfigs() {
-        Map<String, InspectionItemConfig> db = new LinkedHashMap<>();
+        Map<String, Override> db = new LinkedHashMap<>();
         try {
             for (InspectionItemConfig e : configRepository.findAll()) {
-                if (e.getItemCode() != null) db.put(e.getItemCode(), e);
+                if (e.getItemCode() != null) db.put(e.getItemCode(), toOverride(e));
             }
         } catch (Exception e) {
             log.warn("读取巡检项配置失败，使用内置默认: {}", e.getMessage());
         }
         List<InspectionItemConfigView> out = new ArrayList<>();
         for (DefaultItem d : InspectionCatalog.defaults()) {
-            out.add(toView(d, db.get(d.code())));
+            out.add(InspectionConfigOverlay.view(d, db.get(d.code())));
         }
         return out;
     }
@@ -118,72 +119,22 @@ public class InspectionConfigService {
         return count;
     }
 
-    private InspectionItemConfigView toView(DefaultItem d, InspectionItemConfig e) {
-        boolean enabled = true;
-        String severity = d.severity();
-        String suggestion = d.suggestion();
-        String json = null;
-        Long id = null;
-        BigDecimal weight = BigDecimal.ONE;
-        String updatedBy = null;
-        LocalDateTime updatedAt = null;
-
-        if (e != null) {
-            id = e.getId();
-            enabled = e.getEnabled() == null || e.getEnabled();
-            if (e.getSeverity() != null && !e.getSeverity().isBlank()) severity = e.getSeverity();
-            if (e.getSuggestion() != null) suggestion = e.getSuggestion();
-            if (e.getWeight() != null) weight = e.getWeight();
-            json = e.getThresholdConfig();
-            updatedBy = e.getUpdatedBy();
-            updatedAt = e.getUpdatedAt();
-        }
-        InspectionThreshold threshold = (json == null || json.isBlank())
-                ? d.threshold() : parseThreshold(json, d.code());
-        return InspectionItemConfigView.builder()
-                .id(id)
-                .itemCode(d.code())
-                .itemName(d.name())
-                .category(d.category())
-                .categoryName(d.categoryName())
-                .enabled(enabled)
-                .severity(severity)
-                .weight(weight)
-                .threshold(threshold)
-                .thresholdText(InspectionCatalog.describe(threshold, d.unit()))
-                .unit(d.unit())
-                .suggestion(suggestion)
-                .updatedBy(updatedBy)
-                .updatedAt(updatedAt)
-                .build();
+    /** DB 实体 → 纯核 Override 投影（Service 层承担 JPA 依赖边界） */
+    private static Override toOverride(InspectionItemConfig e) {
+        return new Override(e.getId(), e.getEnabled(), e.getSeverity(), e.getSuggestion(),
+                e.getWeight(), e.getThresholdConfig(), e.getUpdatedBy(), e.getUpdatedAt());
     }
 
     /** 解析阈值 JSON，失败时回退为「系统判定」以避免误判 */
     public InspectionThreshold parseThreshold(String json, String itemCode) {
-        try {
-            InspectionThreshold t = gson.fromJson(json, InspectionThreshold.class);
-            if (t == null) return InspectionThreshold.none();
-            String dir = t.getDir();
-            if (!InspectionThreshold.DIR_UPPER.equals(dir)
-                    && !InspectionThreshold.DIR_LOWER.equals(dir)
-                    && !InspectionThreshold.DIR_NONE.equals(dir)) {
-                t.setDir(InspectionThreshold.DIR_UPPER);
-            }
-            return t;
-        } catch (Exception e) {
-            log.warn("巡检项 {} 阈值配置解析失败，回退为系统判定: {}", itemCode, e.getMessage());
-            return InspectionThreshold.none();
-        }
+        return InspectionThresholdCodec.parse(json,
+                msg -> log.warn("巡检项 {} 阈值配置解析失败，回退为系统判定: {}", itemCode, msg));
     }
 
     /** 序列化阈值；失败返回 null（调用方跳过更新） */
     public String toJson(InspectionThreshold threshold) {
-        try {
-            return gson.toJson(threshold);
-        } catch (Exception e) {
-            log.warn("阈值配置序列化失败: {}", e.getMessage());
-            return null;
-        }
+        return InspectionThresholdCodec.serialize(threshold,
+                msg -> log.warn("阈值配置序列化失败: {}", msg));
     }
 
     public String unitOf(String itemCode) {
