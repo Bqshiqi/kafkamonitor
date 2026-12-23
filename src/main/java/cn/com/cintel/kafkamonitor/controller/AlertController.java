@@ -13,6 +13,8 @@ import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.NotificationService;
 import cn.com.cintel.kafkamonitor.service.alert.AlertEventLifecycle;
+import cn.com.cintel.kafkamonitor.service.alert.SilenceRequestCodec;
+import cn.com.cintel.kafkamonitor.service.alert.SilenceRequestCodec.SilenceRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -114,31 +116,16 @@ public class AlertController {
         Optional<AlertRule> opt = ruleRepository.findById(id);
         if (opt.isEmpty()) return bad("规则不存在");
 
-        long minutes = 60;
-        String reason = null;
-        if (body != null) {
-            Object minutesValue = body.get("minutes");
-            if (minutesValue != null) {
-                try {
-                    minutes = Long.parseLong(String.valueOf(minutesValue).trim());
-                } catch (NumberFormatException ignored) {
-                    // 保持默认 60 分钟
-                }
-            }
-            Object reasonValue = body.get("reason");
-            if (reasonValue != null && !String.valueOf(reasonValue).isBlank()) {
-                reason = String.valueOf(reasonValue).trim();
-            }
-        }
-        if (!AlertEventLifecycle.isValidSilenceMinutes(minutes)) {
+        SilenceRequest request = SilenceRequestCodec.decode(body);
+        if (!AlertEventLifecycle.isValidSilenceMinutes(request.minutes())) {
             return bad("静默时长需在 1 分钟 ~ 7 天之间");
         }
 
         AlertRule rule = opt.get();
-        rule.setSilenceUntil(AlertEventLifecycle.silenceUntil(LocalDateTime.now(clock), minutes));
-        rule.setSilenceReason(reason);
+        rule.setSilenceUntil(AlertEventLifecycle.silenceUntil(LocalDateTime.now(clock), request.minutes()));
+        rule.setSilenceReason(request.reason());
         ruleRepository.save(rule);
-        return ResponseEntity.ok(ApiResultAdapter.ok(null, "已静默 " + minutes + " 分钟").withRule(rule).build());
+        return ResponseEntity.ok(ApiResultAdapter.ok(null, "已静默 " + request.minutes() + " 分钟").withRule(rule).build());
     }
 
     /** 取消静默 */
