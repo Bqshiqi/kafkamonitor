@@ -4,7 +4,6 @@ import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AlterConfigOp;
-import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.clients.admin.ConsumerGroupDescription;
 import org.apache.kafka.clients.admin.ListOffsetsResult;
 import org.apache.kafka.clients.admin.NewPartitionReassignment;
@@ -126,12 +125,7 @@ public class ClusterOpsModule {
     public void updateBrokerConfig(String clusterName, int brokerId, Map<String, String> configs)
             throws ExecutionException, InterruptedException {
         ConfigResource resource = new ConfigResource(ConfigResource.Type.BROKER, String.valueOf(brokerId));
-        List<AlterConfigOp> alterConfigOps = configs.entrySet().stream()
-                .map(entry -> new AlterConfigOp(
-                        new ConfigEntry(entry.getKey(), entry.getValue()),
-                        AlterConfigOp.OpType.SET
-                ))
-                .collect(Collectors.toList());
+        List<AlterConfigOp> alterConfigOps = ConfigCodec.toAlterOps(configs);
 
         Map<ConfigResource, Collection<AlterConfigOp>> operations = Collections.singletonMap(resource, alterConfigOps);
         writeGateway.incrementalAlterConfigs(clusterName, operations);
@@ -160,15 +154,7 @@ public class ClusterOpsModule {
             throw new IllegalArgumentException("没有需要修改的配置项");
         }
 
-        List<AlterConfigOp> alterOps = new ArrayList<>();
-        effective.forEach((name, value) -> {
-            if (value == null || value.isEmpty()) {
-                // 空值 = 恢复 Broker 默认配置
-                alterOps.add(new AlterConfigOp(new ConfigEntry(name, null), AlterConfigOp.OpType.DELETE));
-            } else {
-                alterOps.add(new AlterConfigOp(new ConfigEntry(name, value), AlterConfigOp.OpType.SET));
-            }
-        });
+        List<AlterConfigOp> alterOps = ConfigCodec.toAlterOps(effective, ConfigCodec.OpMode.SET_OR_DELETE);
 
         Map<ConfigResource, Collection<AlterConfigOp>> operations = new LinkedHashMap<>();
         for (String topic : topics) {

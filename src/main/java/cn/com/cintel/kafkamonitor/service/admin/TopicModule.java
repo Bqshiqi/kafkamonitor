@@ -219,9 +219,7 @@ public class TopicModule {
                 Config config = adminCall.await(
                         configResult.all(), OFFSET_TIMEOUT_MS, "查询 Topic 配置", clusterName).get(resource);
                 if (config != null) {
-                    for (ConfigEntry entry : config.entries()) {
-                        configs.put(entry.name(), entry.value());
-                    }
+                    configs.putAll(ConfigCodec.toValueMap(config));
                 }
             } catch (Exception e) {
                 log.debug("Topic {} 配置获取失败: {}", topicName, e.getMessage());
@@ -300,11 +298,7 @@ public class TopicModule {
                     CONFIG_TIMEOUT_MS, "批量查询 Topic 配置", clusterName);
             for (Map.Entry<ConfigResource, Config> e : configs.entrySet()) {
                 if (e.getValue() == null) continue;
-                Map<String, String> kv = new HashMap<>();
-                for (ConfigEntry ce : e.getValue().entries()) {
-                    kv.put(ce.name(), ce.value());
-                }
-                result.put(e.getKey().name(), kv);
+                result.put(e.getKey().name(), ConfigCodec.toValueMap(e.getValue()));
             }
         } catch (Exception e) {
             log.debug("批量获取 Topic 配置失败: {}", e.getMessage());
@@ -322,21 +316,7 @@ public class TopicModule {
                         .all(),
                 15_000L, "查询 Topic 配置明细", clusterName).get(resource);
 
-        List<Map<String, Object>> entries = new ArrayList<>();
-        if (config != null) {
-            for (ConfigEntry entry : config.entries()) {
-                boolean sensitive = entry.isSensitive();
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("name", entry.name());
-                item.put("value", sensitive ? null : entry.value());
-                item.put("source", entry.source() == null ? null : entry.source().name());
-                item.put("isDefault", entry.source() == ConfigEntry.ConfigSource.DEFAULT_CONFIG);
-                item.put("isReadOnly", entry.isReadOnly());
-                item.put("isSensitive", sensitive);
-                entries.add(item);
-            }
-        }
-        entries.sort(Comparator.comparing(m -> String.valueOf(m.get("name"))));
+        List<Map<String, Object>> entries = ConfigCodec.toEntryRows(config);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("topic", topicName);

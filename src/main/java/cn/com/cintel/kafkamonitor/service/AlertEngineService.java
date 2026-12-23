@@ -14,11 +14,9 @@ import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.service.alert.AlertEvaluator;
 import cn.com.cintel.kafkamonitor.service.alert.AlertEventLifecycle;
 import cn.com.cintel.kafkamonitor.service.alert.AlertMetricCatalog;
-import cn.com.cintel.kafkamonitor.service.alert.AlertState;
+import cn.com.cintel.kafkamonitor.service.alert.AlertRoundCoordinator;
 import cn.com.cintel.kafkamonitor.service.alert.AlertTargetKey;
-import cn.com.cintel.kafkamonitor.service.alert.Decision;
 import cn.com.cintel.kafkamonitor.service.alert.NotificationPort;
-import cn.com.cintel.kafkamonitor.service.alert.RuleSnapshot;
 import cn.com.cintel.kafkamonitor.service.consumption.ConsumptionStatSource;
 import cn.com.cintel.kafkamonitor.service.consumption.DeclineHit;
 import org.slf4j.Logger;
@@ -31,21 +29,19 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.clusterKey;
 
 /**
  * 告警引擎：定时评估启用的告警规则，命中后生成告警事件并通过配置渠道发送通知。
  *
- * <p>本类退为<b>编排层</b>：取数、落库、通知派发与状态持久化留在此处，
- * 条件比较/持续时长/静默/冷却/抑制/dispatch 决策全部交给无状态的 {@link AlertEvaluator}。
+ * <p>本类退为<b>仓储/通知 IO shell</b>：取数、落库、通知派发与内存状态持久化留在此处，
+ * 轮次编排（含条件比较/持续时长/静默/冷却/抑制/dispatch 决策）交给纯
+ * {@link AlertRoundCoordinator}（其内部复用无状态的 {@link AlertEvaluator}）。
  *
  * <p>两个横向能力：
  * <ul>
@@ -73,9 +69,6 @@ public class AlertEngineService {
     /** 消费量骤降检测：最小基线量（条/小时），低于该值不判定 */
     private static final long DROP_MIN_BASELINE = 100L;
 
-    /** CONSUMPTION_DROP 的文案归属 drop 分派路径，不进 AlertMetricCatalog（见 ADR 0031） */
-    private static final String DROP_METRIC_LABEL = "消费量骤降(%)";
-
     private final AlertRuleRepository alertRuleRepository;
     private final AlertEventRepository alertEventRepository;
     private final AlertNotificationConfigRepository notificationConfigRepository;
@@ -86,8 +79,11 @@ public class AlertEngineService {
     private final ConsumptionStatSource consumptionStatSource;
     private final Clock clock;
 
-    /** 无状态评估器：状态一律由调用方以 typed 前态传入。 */
+    /** 无状态评估器：状态一律由调用方以 typed 前态传入（骤降 HIT 过滤复用其契约）。 */
     private final AlertEvaluator evaluator = new AlertEvaluator();
+
+    /** 纯轮次 Coordinator：本类仅保留仓储读取、落库与通知派发 IO。 */
+    private final AlertRoundCoordinator coordinator = new AlertRoundCoordinator();
 
     /** 规则命中（持续中）的起始时间，key = ruleId:cluster:topic:group */
     private final Map<String, LocalDateTime> breachStart = new ConcurrentHashMap<>();
@@ -152,9 +148,16 @@ public class AlertEngineService {
         List<AlertRule> rules = alertRuleRepository.findByEnabledTrue();
         if (rules.isEmpty()) return;
         LocalDateTime now = LocalDateTime.now(clock);
-        // 存在处于 FIRING 的「根源规则」的集群：其下其它规则只记录不通知
-        Set<String> suppressedClusters = resolveSuppressedClusters(rules);
+        // 渠道串每轮解码一次，启用渠道查询每轮复用一次
+        List<AlertRoundCoordinator.RuleSpec> specs = new ArrayList<>(rules.size());
         for (AlertRule rule : rules) {
+            specs.add(toSpec(rule));
+        }
+        List<AlertNotificationConfig> enabledChannels = notificationConfigRepository.findByEnabledTrue();
+        // 存在处于 FIRING 的「根源规则」的集群：其下其它规则只记录不通知
+        Set<String> suppressedClusters = resolveSuppressedClusters(specs);
+        for (int i = 0; i < rules.size(); i++) {
+            AlertRule rule = rules.get(i);
             // 静默（维护窗口）内跳过评估：不产生新事件、不发通知、也不自动恢复
             if (AlertEventLifecycle.isSilenced(rule.getSilenceUntil(), now)) {
                 String silencePrefix = AlertTargetKey.silencePrefix(String.valueOf(rule.getId()));
@@ -165,7 +168,7 @@ public class AlertEngineService {
                 boolean suppress = !Boolean.TRUE.equals(rule.getSuppressRelated())
                         && suppressedClusters.contains(cluster);
                 try {
-                    evaluateRule(rule, cluster, now, suppress);
+                    evaluateRule(rule, specs.get(i), cluster, now, suppress, enabledChannels);
                 } catch (Exception e) {
                     log.debug("评估规则 {} 集群 {} 失败: {}", rule.getRuleName(), cluster, e.getMessage());
                 }
@@ -173,108 +176,39 @@ public class AlertEngineService {
         }
     }
 
+    private static AlertRoundCoordinator.RuleSpec toSpec(AlertRule rule) {
+        return new AlertRoundCoordinator.RuleSpec(rule.getId(), rule.getRuleName(), rule.getMetricType(),
+                rule.getSeverity(), rule.getConditionOp(), rule.getThreshold(),
+                rule.getForMinutes() == null ? 1 : rule.getForMinutes(),
+                Boolean.TRUE.equals(rule.getSuppressRelated()),
+                AlertRoundCoordinator.ChannelPlan.decode(rule.getChannelIds()));
+    }
+
     /** 逐规则、逐集群评估，支持一条规则产生多个目标（消费骤降按 Topic/组） */
-    private void evaluateRule(AlertRule rule, String cluster, LocalDateTime now, boolean suppressNotify) {
-        List<AlertTarget> targets = resolveTargets(rule, cluster);
+    private void evaluateRule(AlertRule rule, AlertRoundCoordinator.RuleSpec spec, String cluster,
+                              LocalDateTime now, boolean suppressNotify,
+                              List<AlertNotificationConfig> enabledChannels) {
+        List<AlertRoundCoordinator.Target> targets = resolveTargets(rule, cluster);
         // 一次性读取本规则+集群的 FIRING 事件，既供冷却判定，也供恢复循环复用
-        Map<String, AlertEvent> firingByAgg = alertEventRepository
-                .findByRuleIdAndClusterNameAndStatus(rule.getId(), cluster, AlertEventLifecycle.FIRING).stream()
-                .filter(e -> e.getAggKey() != null)
-                .collect(Collectors.toMap(AlertEvent::getAggKey, Function.identity(), (a, b) -> a));
+        List<AlertEvent> firing = alertEventRepository
+                .findByRuleIdAndClusterNameAndStatus(rule.getId(), cluster, AlertEventLifecycle.FIRING);
+        Map<String, AlertEvent> firingByAgg = AlertRoundCoordinator.indexFiringByAgg(firing);
 
-        RuleSnapshot snapshot = new RuleSnapshot(String.valueOf(rule.getId()), rule.getConditionOp(),
-                rule.getThreshold(), rule.getForMinutes() == null ? 1 : rule.getForMinutes(),
-                rule.getMetricType());
-
-        Set<String> firingKeys = new HashSet<>();
-        for (AlertTarget target : targets) {
-            AlertTargetKey targetKey = AlertTargetKey.of(
-                    String.valueOf(rule.getId()), cluster, target.topicName, target.groupId);
-            String key = targetKey.breachKey();
-            String agg = targetKey.aggKey();
-            AlertEvent existing = firingByAgg.get(agg);
-            LocalDateTime lastFired = existing == null ? null : existing.getLastFiredAt();
-            AlertState state = new AlertState(breachStart.get(key), lastFired, false,
-                    suppressNotify, RENOTIFY_COOLDOWN_MIN);
-
-            Decision decision = target.hit != null
-                    ? evaluator.evaluateRule(snapshot, target.hit, state, clock)
-                    : evaluator.evaluateRule(snapshot, target.value, state, clock);
-
-            if (decision.needResolve()) {
-                breachStart.remove(key);
-                continue;
+        AlertRoundCoordinator.RoundOutcome outcome = coordinator.planRound(
+                spec, cluster, now, clock, targets, firingByAgg, breachStart, suppressNotify,
+                RENOTIFY_COOLDOWN_MIN, enabledChannels);
+        outcome.breachStartRemove().forEach(breachStart::remove);
+        outcome.breachStartPut().forEach(breachStart::put);
+        for (AlertRoundCoordinator.EventChange change : outcome.changes()) {
+            if (change.dispatch()) {
+                change.event().setNotifiedChannels(dispatch(change.event(), change.channels()));
             }
-            // 仍处于阈值内：保留事件，不因未满足持续时长而误恢复
-            firingKeys.add(agg);
-            if (decision.breachStarted()) {
-                breachStart.put(key, now);
-                continue;
-            }
-            if (decision.firing()) {
-                handleFiring(rule, cluster, target, targetKey, now, suppressNotify, existing, decision);
-            }
+            alertEventRepository.save(change.event());
         }
-        // 本轮不再命中的聚合目标：恢复事件
-        for (Map.Entry<String, AlertEvent> e : firingByAgg.entrySet()) {
-            if (!firingKeys.contains(e.getKey())) {
-                resolveEvent(e.getValue(), now);
-            }
-        }
-    }
-
-    /** 落库在 Engine；是否外发通知由 Evaluator 的 Decision 决定。 */
-    private void handleFiring(AlertRule rule, String cluster, AlertTarget target, AlertTargetKey targetKey,
-                              LocalDateTime now, boolean suppressNotify, AlertEvent existing, Decision decision) {
-        if (existing == null) {
-            AlertEvent event = AlertEvent.builder()
-                    .ruleId(rule.getId())
-                    .ruleName(rule.getRuleName())
-                    .clusterName(cluster)
-                    .metricType(rule.getMetricType())
-                    .aggKey(targetKey.aggKey())
-                    .topicName(target.topicName)
-                    .groupId(target.groupId)
-                    .severity(rule.getSeverity())
-                    .conditionOp(rule.getConditionOp())
-                    .metricValue(target.value)
-                    .threshold(rule.getThreshold())
-                    .message(buildMessage(rule, cluster, target))
-                    .status(AlertEventLifecycle.FIRING)
-                    .occurrenceCount(1)
-                    .suppressed(suppressNotify)
-                    .suppressedCount(suppressNotify ? 1 : 0)
-                    .firstFiredAt(now)
-                    .lastFiredAt(now)
-                    .build();
-            event.setNotifiedChannels(decision.shouldDispatch() ? dispatch(event, rule) : "");
-            alertEventRepository.save(event);
-        } else {
-            existing.setMetricValue(target.value);
-            existing.setMessage(buildMessage(rule, cluster, target));
-            existing.setLastFiredAt(now);
-            existing.setOccurrenceCount((existing.getOccurrenceCount() == null ? 1 : existing.getOccurrenceCount()) + 1);
-            if (suppressNotify) {
-                existing.setSuppressed(true);
-                existing.setSuppressedCount((existing.getSuppressedCount() == null ? 0 : existing.getSuppressedCount()) + 1);
-            } else {
-                existing.setSuppressed(false);
-                if (decision.shouldDispatch()) {
-                    existing.setNotifiedChannels(dispatch(existing, rule));
-                }
-            }
-            alertEventRepository.save(existing);
-        }
-    }
-
-    private void resolveEvent(AlertEvent event, LocalDateTime now) {
-        AlertEventLifecycle.resolve(event, now);
-        alertEventRepository.save(event);
     }
 
     /** 发送通知，返回已通知渠道名称（逗号分隔） */
-    private String dispatch(AlertEvent event, AlertRule rule) {
-        List<AlertNotificationConfig> channels = resolveChannels(rule.getChannelIds());
+    private String dispatch(AlertEvent event, List<AlertNotificationConfig> channels) {
         List<String> notified = new ArrayList<>();
         for (AlertNotificationConfig cfg : channels) {
             try {
@@ -287,15 +221,6 @@ public class AlertEngineService {
         return String.join(",", notified);
     }
 
-    private List<AlertNotificationConfig> resolveChannels(String channelIds) {
-        List<AlertNotificationConfig> all = notificationConfigRepository.findByEnabledTrue();
-        if (channelIds == null || channelIds.isBlank() || "ALL".equalsIgnoreCase(channelIds)) {
-            return all;
-        }
-        List<String> ids = List.of(channelIds.split(","));
-        return all.stream().filter(c -> ids.contains(String.valueOf(c.getId()))).toList();
-    }
-
     private List<String> resolveClusters(String scope) {
         if (scope == null || "ALL".equalsIgnoreCase(scope)) {
             return kafkaClusterRepository.findByEnabledTrue().stream().map(KafkaCluster::getClusterName).toList();
@@ -304,42 +229,33 @@ public class AlertEngineService {
     }
 
     /** 收集「根源规则」处于 FIRING 的集群 */
-    private Set<String> resolveSuppressedClusters(List<AlertRule> rules) {
-        Set<Long> suppressorIds = rules.stream()
-                .filter(r -> Boolean.TRUE.equals(r.getSuppressRelated()))
-                .map(AlertRule::getId)
-                .collect(Collectors.toSet());
-        if (suppressorIds.isEmpty()) return Set.of();
-        Set<String> clusters = new HashSet<>();
-        for (AlertEvent event : alertEventRepository.findByStatus(AlertEventLifecycle.FIRING)) {
-            if (event.getRuleId() != null && suppressorIds.contains(event.getRuleId())
-                    && event.getClusterName() != null) {
-                clusters.add(event.getClusterName());
-            }
-        }
-        return clusters;
+    private Set<String> resolveSuppressedClusters(List<AlertRoundCoordinator.RuleSpec> specs) {
+        boolean hasSuppressor = specs.stream().anyMatch(AlertRoundCoordinator.RuleSpec::suppressRelated);
+        if (!hasSuppressor) return Set.of();
+        return AlertRoundCoordinator.resolveSuppressedClusters(specs,
+                alertEventRepository.findByStatus(AlertEventLifecycle.FIRING));
     }
 
     /** 解析规则在本集群下的评估目标（普通指标单目标，消费骤降按 Topic/组多目标） */
-    private List<AlertTarget> resolveTargets(AlertRule rule, String cluster) {
+    private List<AlertRoundCoordinator.Target> resolveTargets(AlertRule rule, String cluster) {
         if ("CONSUMPTION_DROP".equals(rule.getMetricType())) {
             return resolveDropTargets(rule, cluster);
         }
         Double value = resolveValue(cluster, rule.getMetricType());
         if (value == null) return List.of();
-        return List.of(new AlertTarget(null, null, value, null));
+        return List.of(new AlertRoundCoordinator.Target(null, null, value, null));
     }
 
     /** 消费量骤降：从 typed 出口读命中项，仅 status==HIT 参与评估（修复误报） */
-    private List<AlertTarget> resolveDropTargets(AlertRule rule, String cluster) {
+    private List<AlertRoundCoordinator.Target> resolveDropTargets(AlertRule rule, String cluster) {
         double thresholdRatio = Math.max(0.01, Math.min(rule.getThreshold() / 100.0, 1.0));
         List<DeclineHit> hits = consumptionStatSource.declineHits(
                 cluster, null, null, DROP_BASELINE_HOURS, thresholdRatio, DROP_MIN_BASELINE);
-        List<AlertTarget> targets = new ArrayList<>();
+        List<AlertRoundCoordinator.Target> targets = new ArrayList<>();
         for (DeclineHit hit : hits) {
             if (targets.size() >= MAX_TARGETS_PER_RULE) break;
             if (!evaluator.isHit(hit)) continue;
-            targets.add(new AlertTarget(hit.topicName(), hit.groupId(), hit.dropPercent(), hit));
+            targets.add(new AlertRoundCoordinator.Target(hit.topicName(), hit.groupId(), hit.dropPercent(), hit));
         }
         return targets;
     }
@@ -377,38 +293,4 @@ public class AlertEngineService {
         return Math.round(online * 1000.0 / nodes.size()) / 10.0;
     }
 
-    private String buildMessage(AlertRule rule, String cluster, AlertTarget target) {
-        String op = switch (rule.getConditionOp()) {
-            case "GTE" -> "≥";
-            case "LT" -> "<";
-            case "LTE" -> "≤";
-            case "EQ" -> "=";
-            default -> ">";
-        };
-        if (target.topicName != null) {
-            return String.format("集群 [%s] Topic [%s] 消费组 [%s] 消费量骤降 %.1f%% %s 阈值 %.1f%%（规则：%s）",
-                    cluster, target.topicName, target.groupId == null ? "-" : target.groupId,
-                    target.value, op, rule.getThreshold(), rule.getRuleName());
-        }
-        String label = "CONSUMPTION_DROP".equals(rule.getMetricType())
-                ? DROP_METRIC_LABEL
-                : AlertMetricCatalog.label(rule.getMetricType());
-        return String.format("集群 [%s] 指标 [%s] 当前值 %.2f %s 阈值 %.2f（规则：%s）",
-                cluster, label, target.value, op, rule.getThreshold(), rule.getRuleName());
-    }
-
-    /** 单个评估目标：普通指标只有值；消费骤降带 Topic/消费组与 typed 命中项 */
-    private static final class AlertTarget {
-        private final String topicName;
-        private final String groupId;
-        private final double value;
-        private final DeclineHit hit;
-
-        private AlertTarget(String topicName, String groupId, double value, DeclineHit hit) {
-            this.topicName = topicName;
-            this.groupId = groupId;
-            this.value = value;
-            this.hit = hit;
-        }
-    }
 }
