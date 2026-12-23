@@ -12,6 +12,8 @@ import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.NotificationService;
+import cn.com.cintel.kafkamonitor.service.alert.AlertEventLifecycle;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -20,6 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -35,15 +38,27 @@ public class AlertController {
     private final AlertNotificationConfigRepository configRepository;
     private final AlertEventRepository eventRepository;
     private final NotificationService notificationService;
+    private final Clock clock;
 
+    @Autowired
     public AlertController(AlertRuleRepository ruleRepository,
                            AlertNotificationConfigRepository configRepository,
                            AlertEventRepository eventRepository,
                            NotificationService notificationService) {
+        this(ruleRepository, configRepository, eventRepository, notificationService, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock，使静默与保留时钟可断言。 */
+    public AlertController(AlertRuleRepository ruleRepository,
+                           AlertNotificationConfigRepository configRepository,
+                           AlertEventRepository eventRepository,
+                           NotificationService notificationService,
+                           Clock clock) {
         this.ruleRepository = ruleRepository;
         this.configRepository = configRepository;
         this.eventRepository = eventRepository;
         this.notificationService = notificationService;
+        this.clock = clock;
     }
 
     // ==================== 规则 ====================
@@ -115,12 +130,12 @@ public class AlertController {
                 reason = String.valueOf(reasonValue).trim();
             }
         }
-        if (minutes <= 0 || minutes > 7 * 24 * 60) {
+        if (!AlertEventLifecycle.isValidSilenceMinutes(minutes)) {
             return bad("静默时长需在 1 分钟 ~ 7 天之间");
         }
 
         AlertRule rule = opt.get();
-        rule.setSilenceUntil(LocalDateTime.now().plusMinutes(minutes));
+        rule.setSilenceUntil(AlertEventLifecycle.silenceUntil(LocalDateTime.now(clock), minutes));
         rule.setSilenceReason(reason);
         ruleRepository.save(rule);
         return ResponseEntity.ok(ApiResultAdapter.ok(null, "已静默 " + minutes + " 分钟").withRule(rule).build());
@@ -193,7 +208,7 @@ public class AlertController {
         if (cluster != null && !cluster.isBlank()) {
             // 已选定集群：只返回该集群的事件（可选按状态过滤）
             events = eventRepository.findByClusterNameAndStatus(cluster,
-                    (status != null && !status.isBlank()) ? status : "FIRING", pageable);
+                    (status != null && !status.isBlank()) ? status : AlertEventLifecycle.FIRING, pageable);
         } else if (status != null && !status.isBlank()) {
             events = eventRepository.findByStatus(status, pageable);
         } else {
@@ -209,8 +224,7 @@ public class AlertController {
         Optional<AlertEvent> opt = eventRepository.findById(id);
         if (opt.isEmpty()) return bad("事件不存在");
         AlertEvent event = opt.get();
-        event.setStatus("RESOLVED");
-        event.setResolvedAt(java.time.LocalDateTime.now());
+        AlertEventLifecycle.resolve(event, LocalDateTime.now(clock));
         eventRepository.save(event);
         return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("事件已恢复").build());
     }
@@ -219,7 +233,7 @@ public class AlertController {
     @Audit(action = "ALERT_EVENT_CLEANUP", resourceType = "ALERT")
     @DeleteMapping("/events")
     public ResponseEntity<ApiResult> cleanupEvents() throws Exception {
-        eventRepository.deleteResolvedBefore(java.time.LocalDateTime.now().minusDays(7));
+        eventRepository.deleteResolvedBefore(AlertEventLifecycle.retentionCutoff(LocalDateTime.now(clock)));
         return ResponseEntity.ok(ApiResultAdapter.ok().withMessage("已清理 7 天前已恢复的事件").build());
     }
 
@@ -243,9 +257,9 @@ public class AlertController {
     public ResponseEntity<ApiResult> readAllEvents(@RequestParam(required = false) String cluster) throws Exception {
         int count;
         if (cluster != null && !cluster.isBlank()) {
-            count = eventRepository.markAllReadByCluster(cluster, java.time.LocalDateTime.now());
+            count = eventRepository.markAllReadByCluster(cluster, LocalDateTime.now(clock));
         } else {
-            count = eventRepository.markAllRead(java.time.LocalDateTime.now());
+            count = eventRepository.markAllRead(LocalDateTime.now(clock));
         }
         return ResponseEntity.ok(ApiResultAdapter.ok(null, "已标记 " + count + " 条为已读").withCount(count).build());
     }

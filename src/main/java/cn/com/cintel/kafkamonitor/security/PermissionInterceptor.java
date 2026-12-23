@@ -35,16 +35,16 @@ public class PermissionInterceptor implements HandlerInterceptor {
         if (!(handler instanceof HandlerMethod hm)) return true;
 
         String path = request.getRequestURI();
-        boolean isApi = path.startsWith("/api/");
+        boolean isApi = RouteAccessPolicy.isApi(path);
 
         RequirePermission ann = hm.getMethodAnnotation(RequirePermission.class);
         if (ann == null) ann = hm.getBeanType().getAnnotation(RequirePermission.class);
 
         // 默认拒绝：/api 下未标注权限的写方法一律拒绝
         if (ann == null) {
-            if (isApi && isWrite(request.getMethod())) {
+            if (isApi && RouteAccessPolicy.isWriteMethod(request.getMethod())) {
                 log.warn("未授权的写接口被拒绝: {} {}", request.getMethod(), path);
-                deny(response, isApi, "接口未授权");
+                deny(response, RouteAccessPolicy.forbidden(isApi, RouteAccessPolicy.MSG_UNANNOTATED_WRITE));
                 return false;
             }
             return true;
@@ -52,7 +52,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
 
         Long userId = currentUserId(request);
         if (userId == null) {
-            deny(response, isApi, "未登录，请先登录");
+            deny(response, RouteAccessPolicy.forbidden(isApi, RouteAccessPolicy.MSG_UNAUTHENTICATED));
             return false;
         }
 
@@ -60,16 +60,11 @@ public class PermissionInterceptor implements HandlerInterceptor {
         for (String need : ann.value()) {
             if (!perms.contains(need)) {
                 log.warn("权限不足: user={} need={} path={} {}", userId, need, request.getMethod(), path);
-                deny(response, isApi, "无权限执行该操作");
+                deny(response, RouteAccessPolicy.forbidden(isApi, RouteAccessPolicy.MSG_PERMISSION_DENIED));
                 return false;
             }
         }
         return true;
-    }
-
-    private boolean isWrite(String method) {
-        return "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)
-                || "DELETE".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
     }
 
     private Long currentUserId(HttpServletRequest request) {
@@ -78,13 +73,13 @@ public class PermissionInterceptor implements HandlerInterceptor {
         return SessionUser.from(session.getAttribute("user")).id();
     }
 
-    private void deny(HttpServletResponse response, boolean isApi, String message) throws Exception {
-        if (isApi) {
-            response.setStatus(403);
-            response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"success\":false,\"error\":\"" + message + "\"}");
+    private void deny(HttpServletResponse response, RouteAccessPolicy.Denial denial) throws Exception {
+        if (denial.isJson()) {
+            response.setStatus(denial.status());
+            response.setContentType(RouteAccessPolicy.JSON_CONTENT_TYPE);
+            response.getWriter().write(denial.body());
         } else {
-            response.sendRedirect("/page/overview?forbidden=1");
+            response.sendRedirect(denial.redirectUrl());
         }
     }
 }

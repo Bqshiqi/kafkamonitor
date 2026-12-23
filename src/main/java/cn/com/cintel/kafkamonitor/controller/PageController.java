@@ -1,6 +1,6 @@
 package cn.com.cintel.kafkamonitor.controller;
 
-import cn.com.cintel.kafkamonitor.security.PermCodes;
+import cn.com.cintel.kafkamonitor.security.RouteAccessPolicy;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -81,7 +81,7 @@ public class PageController {
 
     /** 集群配置页（需 cluster:manage） */
     @GetMapping("/page/cluster-config")
-    @RequirePermission(PermCodes.CLUSTER_MANAGE)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_CLUSTER_CONFIG)
     public String clusterConfigPage() {
         return "pages/cluster-config";
     }
@@ -93,7 +93,7 @@ public class PageController {
 
     /** ACL 管理页（需 acl:view） */
     @GetMapping("/page/acl")
-    @RequirePermission(PermCodes.ACL_VIEW)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_ACL)
     public String aclPage() {
         return "pages/acl";
     }
@@ -121,21 +121,21 @@ public class PageController {
 
     /** 巡检报告页（需 inspection:view） */
     @GetMapping("/page/inspection-report")
-    @RequirePermission(PermCodes.INSPECTION_VIEW)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_INSPECTION_REPORT)
     public String inspectionReportPage() {
         return "pages/inspection-report";
     }
 
     /** 消费量统计页（需 consumption:view） */
     @GetMapping("/page/consumption-stat")
-    @RequirePermission(PermCodes.CONSUMPTION_VIEW)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_CONSUMPTION_STAT)
     public String consumptionStatPage() {
         return "pages/consumption-stat";
     }
 
     /** 系统管理：用户管理（需 user:manage）。仅门户内嵌渲染，直达时回到门户对应视图 */
     @GetMapping("/page/users")
-    @RequirePermission(PermCodes.USER_MANAGE)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_USERS)
     public String usersPage(@RequestParam(value = "embed", required = false) String embed, Model model) {
         if (!"1".equals(embed)) return "redirect:/page/clusters?view=users";
         model.addAttribute("embed", true);
@@ -144,7 +144,7 @@ public class PageController {
 
     /** 系统管理：角色权限（需 role:manage）。仅门户内嵌渲染，直达时回到门户对应视图 */
     @GetMapping("/page/roles")
-    @RequirePermission(PermCodes.ROLE_MANAGE)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_ROLES)
     public String rolesPage(@RequestParam(value = "embed", required = false) String embed, Model model) {
         if (!"1".equals(embed)) return "redirect:/page/clusters?view=roles";
         model.addAttribute("embed", true);
@@ -153,7 +153,7 @@ public class PageController {
 
     /** 系统管理：审计日志（需 audit:view）。仅门户内嵌渲染，直达时回到门户对应视图 */
     @GetMapping("/page/audit")
-    @RequirePermission(PermCodes.AUDIT_VIEW)
+    @RequirePermission(RouteAccessPolicy.PAGE_PERM_AUDIT)
     public String auditPage(@RequestParam(value = "embed", required = false) String embed, Model model) {
         if (!"1".equals(embed)) return "redirect:/page/clusters?view=audit";
         model.addAttribute("embed", true);

@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.config;
 
+import cn.com.cintel.kafkamonitor.security.RouteAccessPolicy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -13,29 +14,21 @@ public class LoginInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         HttpSession session = request.getSession(false);
 
-        // 允许访问登录相关页面和API
         String path = request.getRequestURI();
-        if (path.equals("/login") || path.equals("/api/auth/login") || path.equals("/api/auth/logout")) {
-            return true;
-        }
-
-        // 允许静态资源
-        if (path.startsWith("/css/") || path.startsWith("/js/") || path.startsWith("/images/") ||
-                path.startsWith("/favicon.ico") || path.startsWith("/error")) {
+        if (RouteAccessPolicy.isPublicLoginPath(path) || RouteAccessPolicy.isStaticResource(path)) {
             return true;
         }
 
         // 检查登录状态
         if (session == null || session.getAttribute("user") == null) {
-            // API 请求返回 401
-            if (path.startsWith("/api/")) {
-                response.setStatus(401);
-                response.setContentType("application/json;charset=UTF-8");
-                response.getWriter().write("{\"success\":false,\"error\":\"未登录，请先登录\"}");
-                return false;
+            RouteAccessPolicy.Denial denial = RouteAccessPolicy.unauthenticated(RouteAccessPolicy.isApi(path));
+            if (denial.isJson()) {
+                response.setStatus(denial.status());
+                response.setContentType(RouteAccessPolicy.JSON_CONTENT_TYPE);
+                response.getWriter().write(denial.body());
+            } else {
+                response.sendRedirect(denial.redirectUrl());
             }
-            // 页面请求重定向到登录页
-            response.sendRedirect("/login");
             return false;
         }
 

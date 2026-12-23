@@ -12,6 +12,7 @@ import cn.com.cintel.kafkamonitor.repository.AlertRuleRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.service.alert.AlertEvaluator;
+import cn.com.cintel.kafkamonitor.service.alert.AlertEventLifecycle;
 import cn.com.cintel.kafkamonitor.service.alert.AlertMetricCatalog;
 import cn.com.cintel.kafkamonitor.service.alert.AlertState;
 import cn.com.cintel.kafkamonitor.service.alert.AlertTargetKey;
@@ -127,11 +128,6 @@ public class AlertEngineService {
     }
 
     /**
-     * 已恢复告警事件的保留天数（与「清理已恢复事件」手动接口口径一致）。
-     */
-    private static final int RESOLVED_EVENT_RETENTION_DAYS = 7;
-
-    /**
      * 每天清理已恢复且超过保留期的告警事件。
      *
      * <p>原先只有手动接口可触发（且因缺少 {@code @Modifying} 一直失败），
@@ -141,9 +137,10 @@ public class AlertEngineService {
     public void cleanupResolvedEvents() {
         try {
             int deleted = alertEventRepository.deleteResolvedBefore(
-                    LocalDateTime.now(clock).minusDays(RESOLVED_EVENT_RETENTION_DAYS));
+                    AlertEventLifecycle.retentionCutoff(LocalDateTime.now(clock)));
             if (deleted > 0) {
-                log.info("清理已恢复告警事件 {} 条（保留 {} 天）", deleted, RESOLVED_EVENT_RETENTION_DAYS);
+                log.info("清理已恢复告警事件 {} 条（保留 {} 天）", deleted,
+                        AlertEventLifecycle.RESOLVED_RETENTION_DAYS);
             }
         } catch (Exception e) {
             log.warn("清理已恢复告警事件失败: {}", e.getMessage());
@@ -159,7 +156,7 @@ public class AlertEngineService {
         Set<String> suppressedClusters = resolveSuppressedClusters(rules);
         for (AlertRule rule : rules) {
             // 静默（维护窗口）内跳过评估：不产生新事件、不发通知、也不自动恢复
-            if (isSilenced(rule, now)) {
+            if (AlertEventLifecycle.isSilenced(rule.getSilenceUntil(), now)) {
                 String silencePrefix = AlertTargetKey.silencePrefix(String.valueOf(rule.getId()));
                 breachStart.keySet().removeIf(k -> k.startsWith(silencePrefix));
                 continue;
@@ -181,7 +178,7 @@ public class AlertEngineService {
         List<AlertTarget> targets = resolveTargets(rule, cluster);
         // 一次性读取本规则+集群的 FIRING 事件，既供冷却判定，也供恢复循环复用
         Map<String, AlertEvent> firingByAgg = alertEventRepository
-                .findByRuleIdAndClusterNameAndStatus(rule.getId(), cluster, "FIRING").stream()
+                .findByRuleIdAndClusterNameAndStatus(rule.getId(), cluster, AlertEventLifecycle.FIRING).stream()
                 .filter(e -> e.getAggKey() != null)
                 .collect(Collectors.toMap(AlertEvent::getAggKey, Function.identity(), (a, b) -> a));
 
@@ -226,11 +223,6 @@ public class AlertEngineService {
         }
     }
 
-    /** 规则是否处于静默窗口内（未到期） */
-    private boolean isSilenced(AlertRule rule, LocalDateTime now) {
-        return rule.getSilenceUntil() != null && rule.getSilenceUntil().isAfter(now);
-    }
-
     /** 落库在 Engine；是否外发通知由 Evaluator 的 Decision 决定。 */
     private void handleFiring(AlertRule rule, String cluster, AlertTarget target, AlertTargetKey targetKey,
                               LocalDateTime now, boolean suppressNotify, AlertEvent existing, Decision decision) {
@@ -248,7 +240,7 @@ public class AlertEngineService {
                     .metricValue(target.value)
                     .threshold(rule.getThreshold())
                     .message(buildMessage(rule, cluster, target))
-                    .status("FIRING")
+                    .status(AlertEventLifecycle.FIRING)
                     .occurrenceCount(1)
                     .suppressed(suppressNotify)
                     .suppressedCount(suppressNotify ? 1 : 0)
@@ -276,8 +268,7 @@ public class AlertEngineService {
     }
 
     private void resolveEvent(AlertEvent event, LocalDateTime now) {
-        event.setStatus("RESOLVED");
-        event.setResolvedAt(now);
+        AlertEventLifecycle.resolve(event, now);
         alertEventRepository.save(event);
     }
 
@@ -320,7 +311,7 @@ public class AlertEngineService {
                 .collect(Collectors.toSet());
         if (suppressorIds.isEmpty()) return Set.of();
         Set<String> clusters = new HashSet<>();
-        for (AlertEvent event : alertEventRepository.findByStatus("FIRING")) {
+        for (AlertEvent event : alertEventRepository.findByStatus(AlertEventLifecycle.FIRING)) {
             if (event.getRuleId() != null && suppressorIds.contains(event.getRuleId())
                     && event.getClusterName() != null) {
                 clusters.add(event.getClusterName());
