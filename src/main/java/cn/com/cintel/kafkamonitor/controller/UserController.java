@@ -10,6 +10,7 @@ import cn.com.cintel.kafkamonitor.security.Audit;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.PermissionService;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
+import cn.com.cintel.kafkamonitor.security.SessionUser;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -215,9 +216,7 @@ public class UserController {
     }
 
     private Long sessionUserId(HttpSession session) {
-        Object obj = session.getAttribute("user");
-        if (obj instanceof Map<?, ?> m && m.get("id") instanceof Number n) return n.longValue();
-        return null;
+        return SessionUser.from(session.getAttribute("user")).id();
     }
 
     private String str(Object o) {

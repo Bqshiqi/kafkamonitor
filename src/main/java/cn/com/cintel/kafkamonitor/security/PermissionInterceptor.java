@@ -9,7 +9,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -73,19 +72,10 @@ public class PermissionInterceptor implements HandlerInterceptor {
                 || "DELETE".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
     }
 
-    @SuppressWarnings("unchecked")
     private Long currentUserId(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         if (session == null) return null;
-        Object obj = session.getAttribute("user");
-        if (obj instanceof Map<?, ?> map) {
-            Object id = map.get("id");
-            if (id instanceof Number n) return n.longValue();
-            if (id != null) {
-                try { return Long.parseLong(String.valueOf(id)); } catch (NumberFormatException ignored) {}
-            }
-        }
-        return null;
+        return SessionUser.from(session.getAttribute("user")).id();
     }
 
     private void deny(HttpServletResponse response, boolean isApi, String message) throws Exception {

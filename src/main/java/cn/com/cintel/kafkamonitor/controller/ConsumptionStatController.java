@@ -4,6 +4,7 @@ import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.dto.ConsumptionStatConfigView;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
+import cn.com.cintel.kafkamonitor.security.SessionUser;
 import cn.com.cintel.kafkamonitor.service.ConsumptionStatService;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -117,13 +118,9 @@ public class ConsumptionStatController {
 
     private static String currentUsername(HttpSession session) {
         if (session == null) return null;
-        Object obj = session.getAttribute("user");
-        if (obj instanceof Map<?, ?> map) {
-            Object nickname = map.get("nickname");
-            if (nickname != null) return String.valueOf(nickname);
-            Object username = map.get("username");
-            if (username != null) return String.valueOf(username);
-        }
-        return null;
+        SessionUser u = SessionUser.from(session.getAttribute("user"));
+        if (u.isEmpty()) return null;
+        String name = !u.nickname().isEmpty() ? u.nickname() : u.username();
+        return name.isEmpty() ? null : name;
     }
 }

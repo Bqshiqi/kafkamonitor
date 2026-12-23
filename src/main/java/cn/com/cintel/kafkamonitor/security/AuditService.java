@@ -14,7 +14,6 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDateTime;
-import java.util.Map;
 
 /**
  * 审计日志写入服务：自动补全当前用户、IP、User-Agent，并定期清理过期日志。
@@ -42,11 +41,12 @@ public class AuditService {
         HttpServletRequest request = currentRequest();
         if (request != null) {
             HttpSession session = request.getSession(false);
-            if (session != null && session.getAttribute("user") instanceof Map<?, ?> user) {
-                Object id = user.get("id");
-                if (id instanceof Number n) userId = n.longValue();
-                Object un = user.get("username");
-                if (un != null) username = String.valueOf(un);
+            if (session != null) {
+                SessionUser u = SessionUser.from(session.getAttribute("user"));
+                if (!u.isEmpty()) {
+                    userId = u.id();
+                    username = u.username().isEmpty() ? null : u.username();
+                }
             }
         }
         logAs(userId, username, action, resourceType, resourceKey, clusterName, detail, result, errorMsg);
@@ -69,7 +69,7 @@ public class AuditService {
 
             HttpServletRequest request = currentRequest();
             if (request != null) {
-                b.clientIp(clientIp(request));
+                b.clientIp(AuditSanitizer.clientIp(request));
                 b.userAgent(truncate(request.getHeader("User-Agent"), 300));
             }
             auditLogRepository.save(b.build());
@@ -95,18 +95,6 @@ public class AuditService {
             if (attrs instanceof ServletRequestAttributes sra) return sra.getRequest();
         } catch (Exception ignored) {}
         return null;
-    }
-
-    private String clientIp(HttpServletRequest request) {
-        String[] headers = {"X-Forwarded-For", "X-Real-IP", "Proxy-Client-IP", "WL-Proxy-Client-IP"};
-        for (String h : headers) {
-            String v = request.getHeader(h);
-            if (v != null && !v.isBlank() && !"unknown".equalsIgnoreCase(v)) {
-                int comma = v.indexOf(',');
-                return comma > 0 ? v.substring(0, comma).trim() : v.trim();
-            }
-        }
-        return request.getRemoteAddr();
     }
 
     private String emptyToNull(String s) {

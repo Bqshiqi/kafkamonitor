@@ -5,6 +5,7 @@ import cn.com.cintel.kafkamonitor.entity.User;
 import cn.com.cintel.kafkamonitor.repository.UserRepository;
 import cn.com.cintel.kafkamonitor.security.AuditService;
 import cn.com.cintel.kafkamonitor.security.PermissionService;
+import cn.com.cintel.kafkamonitor.security.SessionUser;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -94,10 +95,8 @@ public class AuthController {
         user.setLastLoginIp(clientIp(httpRequest));
         userRepository.save(user);
 
-        Map<String, Object> sessionUser = new HashMap<>();
-        sessionUser.put("id", user.getId());
-        sessionUser.put("username", user.getUsername());
-        sessionUser.put("nickname", user.getNickname() != null ? user.getNickname() : user.getUsername());
+        SessionUser sessionUser = new SessionUser(user.getId(), user.getUsername(),
+                user.getNickname() != null ? user.getNickname() : user.getUsername());
         session.setAttribute("user", sessionUser);
 
         auditService.logAs(user.getId(), username, "LOGIN_SUCCESS", "USER", username, null, "登录成功", "SUCCESS", null);
@@ -114,25 +113,14 @@ public class AuthController {
      */
     @GetMapping("/user")
     public ApiResult currentUser(HttpSession session) {
-        Object userObj = session.getAttribute("user");
-        if (userObj == null) return ApiResult.fail("未登录");
+        SessionUser u = SessionUser.from(session.getAttribute("user"));
+        if (u.isEmpty()) return ApiResult.fail("未登录");
 
-        Long userId = null;
-        String username = null;
-        String nickname = null;
-        if (userObj instanceof Map<?, ?> m) {
-            Object id = m.get("id");
-            if (id instanceof Number n) userId = n.longValue();
-            Object un = m.get("username");
-            if (un != null) username = String.valueOf(un);
-            Object nk = m.get("nickname");
-            if (nk != null) nickname = String.valueOf(nk);
-        }
-
+        Long userId = u.id();
         Map<String, Object> data = new HashMap<>();
         data.put("id", userId);
-        data.put("username", username);
-        data.put("nickname", nickname != null ? nickname : username);
+        data.put("username", u.username());
+        data.put("nickname", u.nickname());
         data.put("roles", userId != null ? permissionService.roleCodesOf(userId) : List.of());
         data.put("permissions", userId != null ? permissionService.permissionsOf(userId) : Set.of());
         return ApiResult.ok(data);
@@ -143,11 +131,7 @@ public class AuthController {
      */
     @PostMapping("/change-password")
     public ApiResult changePassword(@RequestBody Map<String, String> body, HttpSession session) {
-        Object userObj = session.getAttribute("user");
-        if (userObj == null) return ApiResult.fail("未登录");
-
-        Long userId = null;
-        if (userObj instanceof Map<?, ?> m && m.get("id") instanceof Number n) userId = n.longValue();
+        Long userId = SessionUser.from(session.getAttribute("user")).id();
         if (userId == null) return ApiResult.fail("未登录");
 
         Optional<User> opt = userRepository.findById(userId);

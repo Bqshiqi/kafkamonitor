@@ -6,10 +6,7 @@ import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.springframework.stereotype.Component;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
-import java.util.stream.Collectors;
 
 /**
  * 审计切面：拦截 {@link Audit} 注解的方法，成功后记录 SUCCESS，抛异常时记录 FAIL。
@@ -17,10 +14,6 @@ import java.util.stream.Collectors;
 @Aspect
 @Component
 public class AuditAspect {
-
-    /** 参数名中含这些关键字时，值做脱敏 */
-    private static final List<String> SENSITIVE_KEYS = List.of(
-            "password", "secret", "jaas", "ssl", "token", "config", "key");
 
     /** 作为资源标识优先取用的参数名 */
     private static final List<String> KEY_PARAM_NAMES = List.of(
@@ -44,6 +37,11 @@ public class AuditAspect {
                     resolveResourceKey(pjp), resolveCluster(pjp), summarize(pjp), "FAIL", t.getMessage());
             throw t;
         }
+    }
+
+    /** 汇总参数（脱敏 + 截断） */
+    private String summarize(ProceedingJoinPoint pjp) {
+        return AuditSanitizer.summarize(paramNames(pjp), pjp.getArgs());
     }
 
     private String[] paramNames(ProceedingJoinPoint pjp) {
@@ -76,34 +74,5 @@ public class AuditAspect {
             if (paramName.equals(names[i]) && args[i] != null) return String.valueOf(args[i]);
         }
         return null;
-    }
-
-    /** 汇总参数（脱敏 + 截断） */
-    private String summarize(ProceedingJoinPoint pjp) {
-        String[] names = paramNames(pjp);
-        Object[] args = pjp.getArgs();
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < args.length; i++) {
-            String name = i < names.length && names[i] != null ? names[i] : ("arg" + i);
-            Object val = args[i];
-            if (val == null) continue;
-            if (val instanceof byte[] || val instanceof java.io.InputStream) continue;
-            String text;
-            if (isSensitive(name)) {
-                text = "***";
-            } else {
-                text = String.valueOf(val);
-                if (text.length() > 200) text = text.substring(0, 200) + "...";
-            }
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(name).append('=').append(text);
-        }
-        String s = sb.toString();
-        return s.length() > 1500 ? s.substring(0, 1500) : s;
-    }
-
-    private boolean isSensitive(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        return SENSITIVE_KEYS.stream().anyMatch(lower::contains);
     }
 }
