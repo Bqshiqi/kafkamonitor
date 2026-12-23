@@ -7,7 +7,6 @@ import cn.com.cintel.kafkamonitor.dto.InspectionReportSummary;
 import cn.com.cintel.kafkamonitor.dto.InspectionScheduleConfig;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
-import cn.com.cintel.kafkamonitor.security.SessionUser;
 import cn.com.cintel.kafkamonitor.service.InspectionConfigService;
 import cn.com.cintel.kafkamonitor.service.InspectionPdfService;
 import cn.com.cintel.kafkamonitor.service.InspectionScheduleService;
@@ -37,6 +36,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static cn.com.cintel.kafkamonitor.security.AdminGuard.currentUsername;
 
 /**
  * 巡检报告接口：手动巡检 + 历史报告（按天汇总）+ PDF 导出。
@@ -80,7 +81,7 @@ public class InspectionController {
             return ApiResult.fail("缺少集群参数");
         }
         InspectionReportResult result = inspectionService.runInspection(
-                cluster, "MANUAL", range, currentUsername(session));
+                cluster, "MANUAL", range, currentUsername(session == null ? null : session.getAttribute("user")));
         return ApiResult.ok(result);
     }
 
@@ -176,7 +177,7 @@ public class InspectionController {
     @RequirePermission(PermCodes.INSPECTION_CONFIG)
     public ApiResult updateConfig(@RequestBody List<InspectionItemConfigView> updates,
                                   HttpSession session) throws Exception {
-        int count = configService.updateConfigs(updates, currentUsername(session));
+        int count = configService.updateConfigs(updates, currentUsername(session == null ? null : session.getAttribute("user")));
         return ApiResult.ok(count);
     }
 
@@ -197,7 +198,7 @@ public class InspectionController {
                 && !InspectionConfigService.isValidCron(body.getCron())) {
             return ApiResult.fail("cron 表达式格式不正确（示例：0 0 8 * * ? 表示每天 08:00）");
         }
-        configService.updateSchedule(body.getEnabled(), body.getCron(), currentUsername(session));
+        configService.updateSchedule(body.getEnabled(), body.getCron(), currentUsername(session == null ? null : session.getAttribute("user")));
         return ApiResult.ok(currentSchedule());
     }
 
@@ -222,11 +223,4 @@ public class InspectionController {
         }
     }
 
-    private static String currentUsername(HttpSession session) {
-        if (session == null) return null;
-        SessionUser u = SessionUser.from(session.getAttribute("user"));
-        if (u.isEmpty()) return null;
-        String name = !u.nickname().isEmpty() ? u.nickname() : u.username();
-        return name.isEmpty() ? null : name;
-    }
 }

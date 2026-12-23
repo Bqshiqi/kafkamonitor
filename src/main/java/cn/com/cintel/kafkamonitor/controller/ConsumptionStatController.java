@@ -4,7 +4,6 @@ import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.dto.ConsumptionStatConfigView;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
-import cn.com.cintel.kafkamonitor.security.SessionUser;
 import cn.com.cintel.kafkamonitor.service.ConsumptionStatService;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -18,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static cn.com.cintel.kafkamonitor.security.AdminGuard.currentUsername;
 
 /**
  * 消费量 / 生产量统计接口。
@@ -113,14 +114,7 @@ public class ConsumptionStatController {
         if (body == null || body.getClusterName() == null || body.getClusterName().isBlank()) {
             return ApiResult.fail("缺少集群参数");
         }
-        return ApiResult.ok(statService.updateConfig(body.getClusterName(), body, currentUsername(session)));
-    }
-
-    private static String currentUsername(HttpSession session) {
-        if (session == null) return null;
-        SessionUser u = SessionUser.from(session.getAttribute("user"));
-        if (u.isEmpty()) return null;
-        String name = !u.nickname().isEmpty() ? u.nickname() : u.username();
-        return name.isEmpty() ? null : name;
+        return ApiResult.ok(statService.updateConfig(body.getClusterName(), body,
+                currentUsername(session == null ? null : session.getAttribute("user"))));
     }
 }

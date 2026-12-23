@@ -17,6 +17,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
+import static cn.com.cintel.kafkamonitor.security.AdminGuard.*;
+
 /**
  * 角色与权限管理（需要 role:manage 权限）
  */
@@ -129,25 +131,6 @@ public class RoleController {
         m.put("userCount", userRoleRepository.countByRoleId(role.getId()));
         m.put("permissions", permissionService.permissionsOfRole(role.getId()));
         return m;
-    }
-
-    @SuppressWarnings("unchecked")
-    private List<Long> parseIds(Object val) {
-        if (val == null) return new ArrayList<>();
-        List<Long> ids = new ArrayList<>();
-        if (val instanceof Collection<?> col) {
-            for (Object o : col) {
-                if (o instanceof Number n) ids.add(n.longValue());
-                else if (o != null && !String.valueOf(o).isBlank()) {
-                    try { ids.add(Long.parseLong(String.valueOf(o))); } catch (NumberFormatException ignored) {}
-                }
-            }
-        }
-        return ids;
-    }
-
-    private String str(Object o) {
-        return o == null ? null : String.valueOf(o);
     }
 
     private ResponseEntity<ApiResult> bad(String error) {

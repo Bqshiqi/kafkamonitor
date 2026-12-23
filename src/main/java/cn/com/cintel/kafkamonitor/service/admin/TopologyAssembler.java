@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
+import cn.com.cintel.kafkamonitor.dto.ConsumerGroupSummary;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,8 +18,9 @@ import java.util.Map;
  * 拓扑聚合纯函数：把 Topic 列表 + 消费者组列表投影为「拓扑图」与「Topic 概览」两个视图。
  * <p>
  * 不注入 Admin / Repository、不取数；取数由 facade 与 TopicModule 各自负责。
- * 两个视图共享一份 byTopic 聚合，但各自保留原有降级语义与 totalLag 口径
- * （拓扑按 group 的 groupLag 累加，概览按 link 的 tLag 累加）。
+ * 两个视图共享一份 byTopic 聚合与 {@link ConsumerGroupSummary} 的 group 级口径，
+ * 但各自保留原有降级语义与双 totalLag 口径
+ * （拓扑按 group 的 groupLag 累加，概览按 link 的 tLag 累加，不合并为单一 lag）。
  */
 @Component
 public class TopologyAssembler {
@@ -31,6 +33,8 @@ public class TopologyAssembler {
         private String state;
         private String protocol;
         private int memberCount;
+        private int topicCount;
+        private long totalLag;
         private final List<TopicAggregate> topics = new ArrayList<>();
     }
 
@@ -55,11 +59,14 @@ public class TopologyAssembler {
         }
         for (ConsumerGroupInfo g : groups) {
             try {
+                ConsumerGroupSummary summary = ConsumerGroupSummary.from(g);
                 GroupAggregate ga = new GroupAggregate();
                 ga.groupId = g.getGroupId();
                 ga.state = g.getState();
                 ga.protocol = g.getProtocol();
-                ga.memberCount = g.getMembers() != null ? g.getMembers().size() : 0;
+                ga.memberCount = summary.memberCount();
+                ga.topicCount = summary.topicCount();
+                ga.totalLag = summary.totalLag();
 
                 Map<String, List<ConsumerGroupInfo.TopicOffsetInfo>> byTopic = new LinkedHashMap<>();
                 if (g.getOffsets() != null) {
@@ -105,14 +112,8 @@ public class TopologyAssembler {
             if (topics != null) {
                 for (TopicInfo t : topics) {
                     if (t == null) continue;
-                    long totalOffset = 0;
-                    int partitionCount = 0;
-                    if (t.getPartitions() != null) {
-                        partitionCount = t.getPartitions().size();
-                        for (TopicInfo.PartitionInfo p : t.getPartitions()) {
-                            if (p != null) totalOffset += p.getLatestOffset();
-                        }
-                    }
+                    long totalOffset = TopicPartitionProjection.totalMessages(t.getPartitions());
+                    int partitionCount = TopicPartitionProjection.partitionCount(t.getPartitions());
                     Map<String, Object> node = new LinkedHashMap<>();
                     node.put("name", t.getName());
                     node.put("internal", t.isInternal());
@@ -129,13 +130,13 @@ public class TopologyAssembler {
         List<Map<String, Object>> links = new ArrayList<>();
         long globalLag = 0;
         for (GroupAggregate ga : aggregateByGroupAndTopic(groups)) {
-            long groupTotal = 0, groupCommitted = 0, groupLag = 0;
+            long groupTotal = 0, groupCommitted = 0;
+            long groupLag = ga.totalLag; // group 级口径：来自 ConsumerGroupSummary
             int groupPartitions = 0;
             List<Map<String, Object>> topicDetails = new ArrayList<>();
             for (TopicAggregate ta : ga.topics) {
                 groupTotal += ta.totalOffset;
                 groupCommitted += ta.committedOffset;
-                groupLag += ta.lag;
                 groupPartitions += ta.partitionCount;
 
                 Map<String, Object> td = new LinkedHashMap<>();
@@ -163,7 +164,7 @@ public class TopologyAssembler {
             gn.put("state", ga.state);
             gn.put("protocol", ga.protocol);
             gn.put("memberCount", ga.memberCount);
-            gn.put("topicCount", topicDetails.size());
+            gn.put("topicCount", ga.topicCount);
             gn.put("partitionCount", groupPartitions);
             gn.put("totalOffset", groupTotal);
             gn.put("committedOffset", groupCommitted);
@@ -197,16 +198,13 @@ public class TopologyAssembler {
             if (topics != null) {
                 for (TopicInfo t : topics) {
                     if (t == null) continue;
-                    int partitionCount = t.getPartitions() != null ? t.getPartitions().size() : 0;
-                    int replicationFactor = (t.getPartitions() != null && !t.getPartitions().isEmpty()
-                            && t.getPartitions().get(0) != null && t.getPartitions().get(0).getReplicas() != null)
-                            ? t.getPartitions().get(0).getReplicas().size() : 0;
-                    long totalMessages = 0;
+                    int partitionCount = TopicPartitionProjection.partitionCount(t.getPartitions());
+                    int replicationFactor = TopicPartitionProjection.replicationFactor(t.getPartitions());
+                    long totalMessages = TopicPartitionProjection.totalMessages(t.getPartitions());
                     List<Map<String, Object>> partitions = new ArrayList<>();
                     if (t.getPartitions() != null) {
                         for (TopicInfo.PartitionInfo p : t.getPartitions()) {
                             if (p == null) continue;
-                            totalMessages += p.getLatestOffset();
                             Map<String, Object> pm = new LinkedHashMap<>();
                             pm.put("partition", p.getPartition());
                             pm.put("leader", p.getLeader());

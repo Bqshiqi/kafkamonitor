@@ -175,9 +175,8 @@ public class TopicModule {
                                 .clusterName(clusterName)
                                 .topicName(topic.getName())
                                 .build());
-                int partitionCount = topic.getPartitions() != null ? topic.getPartitions().size() : 0;
-                int replicationFactor = (partitionCount > 0)
-                        ? topic.getPartitions().get(0).getReplicas().size() : 0;
+                int partitionCount = TopicPartitionProjection.partitionCount(topic.getPartitions());
+                int replicationFactor = TopicPartitionProjection.replicationFactor(topic.getPartitions());
                 record.setPartitionCount(partitionCount);
                 record.setReplicationFactor(replicationFactor);
                 record.setIsInternal(topic.isInternal());
@@ -202,64 +201,15 @@ public class TopicModule {
 
     // ==================== 详情 ====================
 
-    /** 获取 Topic 详细信息；超时 / 失败 / 已删除均返回只有 name 的空 TopicInfo。 */
+    /** 获取 Topic 详细信息；复用批量分区快照，超时 / 失败 / 已删除均返回只有 name 的空 TopicInfo。 */
     public TopicInfo getTopicDetail(String clusterName, String topicName) {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-
         try {
-            DescribeTopicsResult describeResult = adminClient.describeTopics(
-                    Collections.singletonList(topicName),
-                    new DescribeTopicsOptions().timeoutMs((int) DETAIL_TIMEOUT_MS));
-            TopicDescription description = adminCall.await(
-                    describeResult.topicNameValues().get(topicName),
-                    DETAIL_TIMEOUT_MS, "查询 Topic 详情", clusterName);
+            PartitionSnapshotReader.TopicSnapshot snapshot =
+                    snapshotReader.describeTopic(clusterName, topicName);
+            List<TopicInfo.PartitionInfo> partitionInfos =
+                    TopicPartitionProjection.toPartitionInfos(snapshot.partitions());
 
-            List<TopicInfo.PartitionInfo> partitionInfos = description.partitions().stream()
-                    .map(partition -> {
-                        TopicPartition tp = new TopicPartition(topicName, partition.partition());
-
-                        long earliestOffset = 0L;
-                        long latestOffset = 0L;
-                        try {
-                            Map<TopicPartition, Long> beginningOffsets = adminCall.await(
-                                    adminClient.listOffsets(
-                                            Collections.singletonMap(tp, OffsetSpec.earliest())).all(),
-                                    OFFSET_TIMEOUT_MS, "查询最早位点", clusterName)
-                                    .entrySet().stream()
-                                    .collect(Collectors.toMap(Map.Entry::getKey,
-                                            e -> e.getValue().offset()));
-                            earliestOffset = beginningOffsets.getOrDefault(tp, 0L);
-
-                            Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> endOffsets =
-                                    adminCall.await(
-                                            adminClient.listOffsets(
-                                                    Collections.singletonMap(tp, OffsetSpec.latest())).all(),
-                                            OFFSET_TIMEOUT_MS, "查询最新位点", clusterName);
-                            if (endOffsets.containsKey(tp)) {
-                                latestOffset = endOffsets.get(tp).offset();
-                            }
-                        } catch (AdminCallException e) {
-                            if (e.getCause() instanceof InterruptedException) {
-                                Thread.currentThread().interrupt();
-                            }
-                            log.debug("分区 {}-{} offset 获取超时/失败（可能离线）: {}", topicName,
-                                    partition.partition(), e.getMessage());
-                        } catch (Exception e) {
-                            log.debug("分区 {}-{} offset 获取失败: {}", topicName,
-                                    partition.partition(), e.getMessage());
-                        }
-
-                        return TopicInfo.PartitionInfo.builder()
-                                .partition(partition.partition())
-                                .leader(partition.leader() != null ? partition.leader().id() : -1)
-                                .replicas(partition.replicas().stream().map(Node::id).collect(Collectors.toList()))
-                                .isr(partition.isr().stream().map(Node::id).collect(Collectors.toList()))
-                                .earliestOffset(earliestOffset)
-                                .latestOffset(latestOffset)
-                                .build();
-                    })
-                    .collect(Collectors.toList());
-
+            Admin adminClient = adminService.getAdminClient(clusterName);
             ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topicName);
             Map<String, String> configs = new HashMap<>();
             try {
@@ -279,30 +229,27 @@ public class TopicModule {
 
             return TopicInfo.builder()
                     .name(topicName)
-                    .internal(description.isInternal())
+                    .internal(snapshot.internal())
                     .partitions(partitionInfos)
                     .configs(configs)
                     .build();
-        } catch (AdminCallException e) {
-            if (e.getCause() instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            if (isUnknownTopic(e)) {
-                cleanupDeletedTopic(clusterName, topicName);
-                log.warn("Topic {} 已不存在，已清理数据库中的残留记录", topicName);
-            } else {
-                log.warn("获取 Topic {} 详情超时/失败: {}", topicName, e.getMessage());
-            }
-            return TopicInfo.builder().name(topicName).build();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return emptyDetail(clusterName, topicName, e);
         } catch (Exception e) {
-            if (isUnknownTopic(e)) {
-                cleanupDeletedTopic(clusterName, topicName);
-                log.warn("Topic {} 已不存在，已清理数据库中的残留记录", topicName);
-            } else {
-                log.warn("获取 Topic {} 详情失败: {}", topicName, e.getMessage());
-            }
-            return TopicInfo.builder().name(topicName).build();
+            return emptyDetail(clusterName, topicName, e);
         }
+    }
+
+    /** 详情失败降级：未知 Topic 清理残留并返回只有 name 的空 TopicInfo。 */
+    private TopicInfo emptyDetail(String clusterName, String topicName, Exception e) {
+        if (isUnknownTopic(e)) {
+            cleanupDeletedTopic(clusterName, topicName);
+            log.warn("Topic {} 已不存在，已清理数据库中的残留记录", topicName);
+        } else {
+            log.warn("获取 Topic {} 详情失败: {}", topicName, e.getMessage());
+        }
+        return TopicInfo.builder().name(topicName).build();
     }
 
     /** 沿 cause 链判断异常是否为 Topic/分区不存在 */
@@ -425,7 +372,7 @@ public class TopicModule {
         long totalLag = 0;
         for (PartitionSnapshotReader.PartitionSnapshot s : snapshots) {
             TopicPartition tp = new TopicPartition(s.topic(), s.partition());
-            long messages = Math.max(0, s.logEndOffset() - s.earliestOffset());
+            long messages = TopicPartitionProjection.partitionMessages(s);
             OffsetAndMetadata offsetMeta = committed.get(tp);
             Long committedOffset = offsetMeta == null ? null : offsetMeta.offset();
             Long lag = committedOffset == null ? null : Math.max(0, s.logEndOffset() - committedOffset);

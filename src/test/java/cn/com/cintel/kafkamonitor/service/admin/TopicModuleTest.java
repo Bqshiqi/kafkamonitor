@@ -7,12 +7,16 @@ import cn.com.cintel.kafkamonitor.repository.ConsumerStatTopicRepository;
 import cn.com.cintel.kafkamonitor.repository.TopicRecordRepository;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.DescribeConfigsOptions;
+import org.apache.kafka.clients.admin.DescribeConfigsResult;
 import org.apache.kafka.clients.admin.DescribeTopicsResult;
+import org.apache.kafka.clients.admin.ListOffsetsResult;
 import org.apache.kafka.clients.admin.ListTopicsOptions;
 import org.apache.kafka.clients.admin.ListTopicsResult;
 import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.Node;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.internals.KafkaFutureImpl;
@@ -89,16 +93,65 @@ class TopicModuleTest {
         verify(topicRecordRepository, never()).save(any());
     }
 
+    // ---------- 详情：批量快照替代逐分区 2N 往返 ----------
+
+    @Test
+    void getTopicDetailUsesBatchSnapshotInsteadOfPerPartitionRoundtrips() {
+        Node n1 = new Node(1, "h1", 9092);
+        Node n2 = new Node(2, "h2", 9092);
+        TopicPartitionInfo p0 = new TopicPartitionInfo(0, n1, List.of(n1, n2), List.of(n1));
+        TopicPartitionInfo p1 = new TopicPartitionInfo(1, n2, List.of(n2, n1), List.of(n2, n1));
+        TopicDescription desc = new TopicDescription("t", true, List.of(p0, p1));
+        DescribeTopicsResult describeResult = mock(DescribeTopicsResult.class);
+        when(describeResult.allTopicNames()).thenReturn(KafkaFuture.completedFuture(Map.of("t", desc)));
+        when(admin.describeTopics(anyCollection())).thenReturn(describeResult);
+
+        TopicPartition tp0 = new TopicPartition("t", 0);
+        TopicPartition tp1 = new TopicPartition("t", 1);
+        Map<TopicPartition, KafkaFuture<ListOffsetsResult.ListOffsetsResultInfo>> earliest = Map.of(
+                tp0, KafkaFuture.completedFuture(
+                        new ListOffsetsResult.ListOffsetsResultInfo(10L, -1L, Optional.empty())),
+                tp1, KafkaFuture.completedFuture(
+                        new ListOffsetsResult.ListOffsetsResultInfo(20L, -1L, Optional.empty())));
+        Map<TopicPartition, KafkaFuture<ListOffsetsResult.ListOffsetsResultInfo>> latest = Map.of(
+                tp0, KafkaFuture.completedFuture(
+                        new ListOffsetsResult.ListOffsetsResultInfo(100L, -1L, Optional.empty())),
+                tp1, KafkaFuture.completedFuture(
+                        new ListOffsetsResult.ListOffsetsResultInfo(80L, -1L, Optional.empty())));
+        when(admin.listOffsets(anyMap())).thenReturn(
+                new ListOffsetsResult(earliest), new ListOffsetsResult(latest));
+
+        DescribeConfigsResult configsResult = mock(DescribeConfigsResult.class);
+        when(configsResult.all()).thenReturn(KafkaFuture.completedFuture(Map.of()));
+        when(admin.describeConfigs(anyCollection(), any(DescribeConfigsOptions.class)))
+                .thenReturn(configsResult);
+
+        TopicModule detailModule = new TopicModule(adminService, new DefaultAdminCall(),
+                topicRecordRepository, statTopicRepository, mock(ConsumerGroupModule.class),
+                new TopologyAssembler(), new PartitionSnapshotReader(adminService));
+
+        TopicInfo detail = detailModule.getTopicDetail(CLUSTER, "t");
+
+        assertEquals("t", detail.getName());
+        assertTrue(detail.isInternal());
+        assertEquals(2, detail.getPartitions().size());
+        assertEquals(10L, detail.getPartitions().get(0).getEarliestOffset());
+        assertEquals(100L, detail.getPartitions().get(0).getLatestOffset());
+        assertEquals(80L, detail.getPartitions().get(1).getLatestOffset());
+        assertEquals(List.of(1, 2), detail.getPartitions().get(0).getReplicas());
+        verify(admin, times(1)).describeTopics(anyCollection());
+        verify(admin, times(2)).listOffsets(anyMap());
+    }
+
     // ---------- 详情失败：不存在返回空对象并清理残留 ----------
 
     @Test
-    @SuppressWarnings("deprecation")
     void getTopicDetailMissingReturnsEmptyObjectAndCleansResidue() {
         DescribeTopicsResult describeResult = mock(DescribeTopicsResult.class);
-        KafkaFutureImpl<TopicDescription> failed = new KafkaFutureImpl<>();
+        KafkaFutureImpl<Map<String, TopicDescription>> failed = new KafkaFutureImpl<>();
         failed.completeExceptionally(new UnknownTopicOrPartitionException("gone"));
-        when(describeResult.topicNameValues()).thenReturn(Map.of("gone", failed));
-        when(admin.describeTopics(anyCollection(), any())).thenReturn(describeResult);
+        when(describeResult.allTopicNames()).thenReturn(failed);
+        when(admin.describeTopics(anyCollection())).thenReturn(describeResult);
 
         TopicRecord topicRecord = TopicRecord.builder().clusterName(CLUSTER).topicName("gone").build();
         ConsumerStatTopic statRecord = mock(ConsumerStatTopic.class);
@@ -107,7 +160,10 @@ class TopicModuleTest {
         when(statTopicRepository.findByClusterNameAndTopicName(CLUSTER, "gone"))
                 .thenReturn(Optional.of(statRecord));
 
-        TopicInfo detail = module.getTopicDetail(CLUSTER, "gone");
+        TopicModule detailModule = new TopicModule(adminService, new DefaultAdminCall(),
+                topicRecordRepository, statTopicRepository, mock(ConsumerGroupModule.class),
+                new TopologyAssembler(), new PartitionSnapshotReader(adminService));
+        TopicInfo detail = detailModule.getTopicDetail(CLUSTER, "gone");
 
         assertEquals("gone", detail.getName());
         assertNull(detail.getPartitions());

@@ -627,14 +627,8 @@ public class TelemetryModule implements TelemetrySamplePort {
                     }
                 }
 
-                long topicMessages = 0;
-                int partitionCount = 0;
-                if (t.getPartitions() != null) {
-                    partitionCount = t.getPartitions().size();
-                    for (TopicInfo.PartitionInfo p : t.getPartitions()) {
-                        topicMessages += p.getLatestOffset();
-                    }
-                }
+                long topicMessages = TopicPartitionProjection.totalMessages(t.getPartitions());
+                int partitionCount = TopicPartitionProjection.partitionCount(t.getPartitions());
 
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("name", t.getName());

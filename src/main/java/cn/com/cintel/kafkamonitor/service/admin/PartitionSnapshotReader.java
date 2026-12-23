@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,10 @@ public class PartitionSnapshotReader {
                                     long logEndOffset) {
     }
 
+    /** 单 Topic 详情快照：internal 标记 + 分区快照，与批量快照共用同一组 3 次 Admin 往返。 */
+    public record TopicSnapshot(boolean internal, List<PartitionSnapshot> partitions) {
+    }
+
     private final KafkaAdminService adminService;
 
     public PartitionSnapshotReader(KafkaAdminService adminService) {
@@ -48,16 +53,29 @@ public class PartitionSnapshotReader {
      */
     public List<PartitionSnapshot> describe(String clusterName, Collection<String> topicNames)
             throws ExecutionException, InterruptedException {
+        return describeInternal(clusterName, topicNames).partitions();
+    }
+
+    /** 单 Topic 详情快照：在 describe 的 3 次往返内一并带出 internal 标记。 */
+    public TopicSnapshot describeTopic(String clusterName, String topicName)
+            throws ExecutionException, InterruptedException {
+        return describeInternal(clusterName, Collections.singletonList(topicName));
+    }
+
+    private TopicSnapshot describeInternal(String clusterName, Collection<String> topicNames)
+            throws ExecutionException, InterruptedException {
         List<PartitionSnapshot> snapshots = new ArrayList<>();
         if (topicNames == null || topicNames.isEmpty()) {
-            return snapshots;
+            return new TopicSnapshot(false, snapshots);
         }
 
         Admin adminClient = adminService.getAdminClient(clusterName);
         Map<String, TopicDescription> descriptions = adminClient.describeTopics(topicNames)
                 .allTopicNames().get();
+        boolean internal = false;
         Map<TopicPartition, OffsetSpec> earliestSpecs = new LinkedHashMap<>();
         for (TopicDescription desc : descriptions.values()) {
+            if (!internal) internal = desc.isInternal();
             for (TopicPartitionInfo p : desc.partitions()) {
                 List<Integer> replicas = p.replicas().stream().map(Node::id).collect(Collectors.toList());
                 List<Integer> isr = p.isr().stream().map(Node::id).collect(Collectors.toList());
@@ -68,7 +86,7 @@ public class PartitionSnapshotReader {
             }
         }
         if (snapshots.isEmpty()) {
-            return snapshots;
+            return new TopicSnapshot(internal, snapshots);
         }
 
         Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> earliest =
@@ -86,6 +104,6 @@ public class PartitionSnapshotReader {
             resolved.add(new PartitionSnapshot(s.topic(), s.partition(), s.leader(),
                     s.replicas(), s.isr(), earliestOffset, logEndOffset));
         }
-        return resolved;
+        return new TopicSnapshot(internal, resolved);
     }
 }

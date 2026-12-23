@@ -20,6 +20,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.stream.Collectors;
+
+import static cn.com.cintel.kafkamonitor.security.AdminGuard.*;
 
 /**
  * 用户管理（需要 user:manage 权限）
@@ -176,51 +179,33 @@ public class UserController {
         return m;
     }
 
+    private Long adminRoleId() {
+        return roleRepository.findByRoleCode("ADMIN").map(Role::getId).orElse(null);
+    }
+
+    private Set<Long> roleIdsOf(Long userId) {
+        return permissionService.rolesOf(userId).stream()
+                .map(Role::getId).collect(Collectors.toSet());
+    }
+
     private boolean isLastAdmin(User user) {
-        Optional<Role> adminRole = roleRepository.findByRoleCode("ADMIN");
-        if (adminRole.isEmpty()) return false;
-        Long adminId = adminRole.get().getId();
-        boolean isAdmin = permissionService.rolesOf(user.getId()).stream()
-                .anyMatch(r -> adminId.equals(r.getId()));
-        if (!isAdmin) return false;
-        return userRoleRepository.countByRoleId(adminId) <= 1;
+        Long adminId = adminRoleId();
+        if (adminId == null) return false;
+        return !canRemoveAdmin(roleIdsOf(user.getId()), List.of(), adminId, false,
+                () -> userRoleRepository.countByRoleId(adminId));
     }
 
     /** 校验是否会移除最后一个管理员，返回错误信息或 null */
     private String guardLastAdmin(User user, List<Long> newRoleIds, boolean newEnabled) {
-        Optional<Role> adminRole = roleRepository.findByRoleCode("ADMIN");
-        if (adminRole.isEmpty()) return null;
-        Long adminId = adminRole.get().getId();
-        boolean currentlyAdmin = permissionService.rolesOf(user.getId()).stream().anyMatch(r -> adminId.equals(r.getId()));
-        if (!currentlyAdmin) return null;
-        boolean stillAdmin = newRoleIds.contains(adminId) && newEnabled;
-        if (!stillAdmin && userRoleRepository.countByRoleId(adminId) <= 1) {
-            return "该用户是最后一个管理员，不能移除其管理员角色或禁用";
-        }
-        return null;
-    }
-
-    @SuppressWarnings("unchecked")
-    private List<Long> parseIds(Object val) {
-        if (val == null) return new ArrayList<>();
-        List<Long> ids = new ArrayList<>();
-        if (val instanceof Collection<?> col) {
-            for (Object o : col) {
-                if (o instanceof Number n) ids.add(n.longValue());
-                else if (o != null && !String.valueOf(o).isBlank()) {
-                    try { ids.add(Long.parseLong(String.valueOf(o))); } catch (NumberFormatException ignored) {}
-                }
-            }
-        }
-        return ids;
+        Long adminId = adminRoleId();
+        if (adminId == null) return null;
+        return canRemoveAdmin(roleIdsOf(user.getId()), newRoleIds, adminId, newEnabled,
+                () -> userRoleRepository.countByRoleId(adminId))
+                ? null : "该用户是最后一个管理员，不能移除其管理员角色或禁用";
     }
 
     private Long sessionUserId(HttpSession session) {
         return SessionUser.from(session.getAttribute("user")).id();
-    }
-
-    private String str(Object o) {
-        return o == null ? null : String.valueOf(o);
     }
 
     private Boolean boolVal(Object o, boolean def) {
