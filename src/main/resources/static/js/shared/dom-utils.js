@@ -10,6 +10,14 @@ export function formatNumber(num) {
     return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+/** 紧凑数字格式化：>=1000000 保留 1 位小数加 M，>=1000 保留 1 位小数加 K，其余原样返回。 */
+export function formatCompact(n) {
+    const num = n || 0;
+    if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M';
+    if (num >= 1000) return (num / 1000).toFixed(1) + 'K';
+    return num;
+}
+
 export function escapeHtml(str) {
     if (!str) return '';
     const div = globalThis.document.createElement('div');

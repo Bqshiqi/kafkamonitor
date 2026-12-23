@@ -133,10 +133,7 @@
       }
 
       function formatNum(n) {
-        n = n || 0;
-        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
-        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
-        return n;
+        return window.kafkamonitor.formatCompact(n);
       }
     </script>
     <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->

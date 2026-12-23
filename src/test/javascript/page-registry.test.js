@@ -112,17 +112,19 @@ test('契约：模拟页面 module 注册后 initPage 调用路径，命中注�
     assert.equal(globalCalled, 0);
 });
 
-test('契约：app.js initPage 中 9 个页面函数分支统一走 runPageInitializer（inspection-report 已迁 module，其 initInspectionPage 模块私有）', () => {
+test('契约：app.js initPage 双轨已消除，所有页面入口统一走 runPageInitializer', () => {
     const src = fs.readFileSync(APP_PATH, 'utf8');
     const start = src.indexOf('async function initPage()');
-    const end = src.indexOf('// 全局告警轮询');
+    const end = src.indexOf('/** 把 app.js 自身 10 个页面初始化入口');
     assert.ok(start >= 0 && end > start, '应能定位 initPage 函数体');
     const initPage = src.slice(start, end);
 
     const pageFns = [
         'loadAcls', 'loadAlerts', 'loadBrokerHealth', 'loadRebalance',
         'initInspectionPage', 'initConsumptionStatPage', 'loadUsers',
-        'loadRoles', 'loadAuditLogs'
+        'loadRoles', 'loadAuditLogs',
+        'loadClusterConfigs', 'loadTopics', 'loadConsumerGroups', 'loadPerformanceMetrics',
+        'loadTopicSelects', 'loadProducers', 'loadMonitorCharts', 'loadConnectors', 'initClusterTabs'
     ];
     for (const fn of pageFns) {
         assert.ok(
@@ -130,11 +132,45 @@ test('契约：app.js initPage 中 9 个页面函数分支统一走 runPageIniti
             'initPage 不应再直接调用全局函数 ' + fn);
     }
     assert.match(initPage, /runPageInitializer\(pageKey\)/);
-    // app.js 自身的初始化函数与门户分支保持直接调用
-    assert.match(initPage, /loadClusterConfigs\(\)/);
-    assert.match(initPage, /loadTopics\(\)/);
-    assert.match(initPage, /initClusterTabs\(\)/);
     assert.match(initPage, /loadPortalClusters\(\)/);
+    assert.ok(!/path\.includes\('\/page\//.test(initPage), 'initPage 不应残留路径分支分发');
+});
+
+test('契约：app.js 10 个入口在 DOMContentLoaded 内注册，保留页内副作用并消除路径顺序陷阱', () => {
+    const src = fs.readFileSync(APP_PATH, 'utf8');
+    const regStart = src.indexOf('function registerAppPageInitializers()');
+    const domStart = src.indexOf('// 页面加载时自动初始化');
+    assert.ok(regStart >= 0 && domStart > regStart, '应能定位注册函数与 DOMContentLoaded 处理器');
+    const reg = src.slice(regStart, domStart);
+    const dom = src.slice(domStart, domStart + 260);
+
+    const keys = ['cluster-config', 'topics', 'consumers', 'performance', 'messages',
+        'producers', 'producer', 'monitor', 'connect', 'overview'];
+    for (const key of keys) {
+        assert.ok(reg.includes("register('" + key + "'"), '缺少 app.js 入口注册: ' + key);
+    }
+    assert.match(reg, /loadPerformanceMetrics\(\);[\s\S]*?togglePerfAutoRefresh\(true\)/);
+    assert.match(reg, /loadProducers\(\);[\s\S]*?toggleProducerAutoRefresh\(true\)/);
+    assert.match(reg, /register\('overview', initClusterTabs\)/);
+    assert.match(dom, /registerAppPageInitializers\(\);\s*initPage\(\);/);
+    assert.ok(!/path\.includes\('\/page\/producers'\)|path\.endsWith\('\/page\/acl'\)/.test(src),
+        'producers/producer 与 acl/alerts 的路径顺序陷阱应已消除');
+});
+
+test('契约：app.js 四个全局工具函数体薄委托 window.kafkamonitor.*', () => {
+    const src = fs.readFileSync(APP_PATH, 'utf8');
+    const delegates = {
+        formatNumber: 'window.kafkamonitor.formatNumber(num)',
+        escapeHtml: 'window.kafkamonitor.escapeHtml(str)',
+        fmtTime: 'window.kafkamonitor.fmtTime(t)',
+        fetchWithTimeout: 'window.kafkamonitor.fetchWithTimeout(url, options, timeoutMs)'
+    };
+    for (const [fn, call] of Object.entries(delegates)) {
+        const m = src.match(new RegExp('function ' + fn + '\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\}'));
+        assert.ok(m, 'app.js 应保留全局函数 ' + fn);
+        assert.ok(m[1].includes('return ' + call), fn + ' 应薄委托到 ' + call);
+        assert.ok(!/AbortController|createElement|replace\(/.test(m[1]), fn + ' 不应保留旧实现');
+    }
 });
 
 test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/onchange 函数均挂 window 桥', async () => {
@@ -251,8 +287,8 @@ test('契约：compat.js 挂载 dom-utils 且不覆盖 app.js 全局符号；app
     freshGlobals();
     await import(toDataUrl(compatSrc));
     const ns = globalThis.window.kafkamonitor;
-    for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber', 'confirmAction', 'state',
-        'showLoading', 'hideLoading', 'showDetailModal']) {
+    for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber', 'formatCompact',
+        'fetchWithTimeout', 'confirmAction', 'state', 'showLoading', 'hideLoading', 'showDetailModal']) {
         assert.equal(typeof ns[fn], 'function', 'window.kafkamonitor 缺少 ' + fn);
     }
     // 唯一显式全局挂载：window.showToast 指向 feedback.showToast，供 app.js 经典脚本委托

@@ -107,18 +107,18 @@ document.addEventListener('DOMContentLoaded', function() {
     }, { passive: true });
 });
 
-// 页面初始化：根据 URL 路径加载对应数据（先匹配更具体的路径）
+// 页面初始化：门户分支 + 集群守卫 + runPageInit()（所有页面入口统一走 pageRegistry）
 async function initPage() {
     var path = window.location.pathname;
 
-    // 页面注册 seam：初始化入口统一走 pageRegistry，不再按全局函数名 dispatch。
-    // 页面 module / 注册脚本在 DOMContentLoaded 前已完成注册；compat.js 也已挂好命名空间。
-    // pageKey 取 pathname 文件名（如 /page/alerts -> alerts）。
+    // pageKey 取 pathname 最后一段（如 /page/alerts -> alerts），精确键分发消除路径顺序陷阱
     const pageKey = path.split('/').filter(Boolean).pop() || '';
     const registry = window.kafkamonitor && window.kafkamonitor.pageRegistry;
     const runPageInit = function () {
         if (registry && typeof registry.runPageInitializer === 'function') {
             registry.runPageInitializer(pageKey);
+        } else {
+            console.warn('initPage 未匹配到页面加载逻辑, path =', path);
         }
     };
 
@@ -144,55 +144,7 @@ async function initPage() {
     }
     if (needCluster && !getStoredCluster()) return; // 已被重定向回门户
 
-    if (path.includes('/page/cluster-config')) {
-        loadClusterConfigs();
-    } else if (path.includes('/page/topics')) {
-        loadTopics();
-    } else if (path.includes('/page/consumers')) {
-        loadConsumerGroups();
-    } else if (path.includes('/page/performance')) {
-        loadPerformanceMetrics();
-        // 按开关状态启动自动刷新
-        const autoEl = document.getElementById('perfAutoRefresh');
-        if (autoEl && autoEl.checked) togglePerfAutoRefresh(true);
-    } else if (path.includes('/page/messages')) {
-        loadTopicSelects();
-    } else if (path.includes('/page/producers')) {
-        // 注意：必须在 /page/producer 之前判断，否则会被其匹配
-        loadProducers();
-        const pAutoEl = document.getElementById('producerAutoRefresh');
-        if (pAutoEl && pAutoEl.checked) toggleProducerAutoRefresh(true);
-    } else if (path.includes('/page/producer')) {
-        loadTopicSelects();
-    } else if (path.includes('/page/monitor')) {
-        loadMonitorCharts();
-    } else if (path.includes('/page/connect')) {
-        loadConnectors();
-    } else if (path.endsWith('/page/acl')) {
-        // 注意：用 endsWith 精确匹配，避免被 /page/alerts 的 includes 规则命中
-        runPageInit();
-    } else if (path.includes('/page/overview')) {
-        // 集群总览（当前集群）：二级页签 总览 / 节点 / 拓扑，按页签懒加载
-        initClusterTabs();
-    } else if (path.includes('/page/alerts')) {
-        runPageInit();
-    } else if (path.includes('/page/broker-health')) {
-        runPageInit();
-    } else if (path.includes('/page/rebalance')) {
-        runPageInit();
-    } else if (path.includes('/page/inspection-report')) {
-        runPageInit();
-    } else if (path.includes('/page/consumption-stat')) {
-        runPageInit();
-    } else if (path.includes('/page/users')) {
-        runPageInit();
-    } else if (path.includes('/page/roles')) {
-        runPageInit();
-    } else if (path.includes('/page/audit')) {
-        runPageInit();
-    } else {
-        console.warn('initPage 未匹配到页面加载逻辑, path =', path);
-    }
+    runPageInit();
 
     // 当前集群就绪后再启动告警轮询（只针对所选集群）
     if (requiresCluster() && getStoredCluster()) {
@@ -200,8 +152,37 @@ async function initPage() {
     }
 }
 
-// 页面加载时自动初始化
+/** 把 app.js 自身 10 个页面初始化入口连同页内副作用注册进 pageRegistry（ADR 0058） */
+function registerAppPageInitializers() {
+    const registry = window.kafkamonitor && window.kafkamonitor.pageRegistry;
+    if (!registry || typeof registry.registerPageInitializer !== 'function') return;
+    const register = (pageKey, fn) => registry.registerPageInitializer(pageKey, fn);
+
+    register('cluster-config', loadClusterConfigs);
+    register('topics', loadTopics);
+    register('consumers', loadConsumerGroups);
+    register('performance', function () {
+        loadPerformanceMetrics();
+        // 按开关状态启动自动刷新
+        const autoEl = document.getElementById('perfAutoRefresh');
+        if (autoEl && autoEl.checked) togglePerfAutoRefresh(true);
+    });
+    register('messages', loadTopicSelects);
+    register('producers', function () {
+        loadProducers();
+        const pAutoEl = document.getElementById('producerAutoRefresh');
+        if (pAutoEl && pAutoEl.checked) toggleProducerAutoRefresh(true);
+    });
+    register('producer', loadTopicSelects);
+    register('monitor', loadMonitorCharts);
+    register('connect', loadConnectors);
+    // 集群总览（当前集群）：二级页签 总览 / 节点，按页签懒加载
+    register('overview', initClusterTabs);
+}
+
+// 页面加载时自动初始化：DOMContentLoaded 内注册以晚于 compat.js 加载，再统一分发
 document.addEventListener('DOMContentLoaded', function() {
+    registerAppPageInitializers();
     initPage();
 });
 
@@ -1758,9 +1739,14 @@ async function viewGroupStats(groupId) {
     }
 }
 
+/** 委托 shared/dom-utils.js（compat 挂载，ADR 0059） */
 function formatNumber(num) {
-    if (num === undefined || num === null) return '-';
-    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return window.kafkamonitor.formatNumber(num);
+}
+
+/** 委托 shared/dom-utils.js 的 formatCompact（compat 挂载，ADR 0057） */
+function formatCompact(n) {
+    return window.kafkamonitor.formatCompact(n);
 }
 
 // 消费消息
@@ -1862,27 +1848,14 @@ async function loadTopicSelects() {
     }
 }
 
-/**
- * 带超时的 fetch 封装，防止后端阻塞时页面卡死
- */
+/** 带超时的 fetch 封装：委托 shared/http-request.js（compat 挂载，ADR 0059） */
 function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    return fetch(url, { ...options, signal: controller.signal })
-        .then(function (res) {
-            if (res.status === 403) {
-                try { showToast('无权限执行该操作', 'error'); } catch (e) { /* ignore */ }
-            }
-            return res;
-        })
-        .finally(() => clearTimeout(timeoutId));
+    return window.kafkamonitor.fetchWithTimeout(url, options, timeoutMs);
 }
 
+/** 委托 shared/dom-utils.js（compat 挂载，ADR 0059） */
 function escapeHtml(str) {
-    if (!str) return '';
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
+    return window.kafkamonitor.escapeHtml(str);
 }
 
 /** 属性安全转义与声明式动作属性串：委托 shared/dom-utils.js（compat 挂载，ADR 0043） */
@@ -1904,10 +1877,9 @@ function truncateString(str, maxLength) {
     return str.length > maxLength ? str.substring(0, maxLength) + '...' : str;
 }
 
-/** 后端时间字符串（yyyy-MM-ddTHH:mm:ss[.SSS]）格式化为 "yyyy-MM-dd HH:mm:ss" */
+/** 后端时间字符串（yyyy-MM-ddTHH:mm:ss[.SSS]）格式化为 "yyyy-MM-dd HH:mm:ss"：委托 shared/dom-utils.js（ADR 0059） */
 function fmtTime(t) {
-    if (!t) return '-';
-    return String(t).replace('T', ' ').substring(0, 19);
+    return window.kafkamonitor.fmtTime(t);
 }
 
 // 发送消息
@@ -2680,9 +2652,7 @@ async function loadMonitorCharts() {
             let totalLag = 0;
             groups.forEach(g => totalLag += g.totalLag || 0);
             const elLag = document.getElementById('statTotalLag');
-            if (elLag) elLag.textContent = totalLag >= 1000000
-                ? (totalLag / 1000000).toFixed(1) + 'M' : totalLag >= 1000
-                ? (totalLag / 1000).toFixed(1) + 'K' : totalLag;
+            if (elLag) elLag.textContent = formatCompact(totalLag);
             renderConsumerLagChart(groups);
         } else {
             console.warn('加载消费者组 Lag 失败:', lagData && lagData.error);
@@ -2760,9 +2730,7 @@ function updateMonitorFromSnapshot(payload) {
         document.getElementById('statGroupCount').textContent = lag.data.length;
     }
     const elLag = document.getElementById('statTotalLag');
-    if (elLag) elLag.textContent = totalLag >= 1000000
-        ? (totalLag / 1000000).toFixed(1) + 'M' : totalLag >= 1000
-        ? (totalLag / 1000).toFixed(1) + 'K' : totalLag;
+    if (elLag) elLag.textContent = formatCompact(totalLag);
 
     const bStatus = d.brokerStatus || {};
     renderBrokerStatusChart(bStatus.online || 0, bStatus.offline || 0);
@@ -2839,7 +2807,7 @@ function renderConsumerLagChart(groups) {
             responsive: true, maintainAspectRatio: false,
             plugins: { legend: { display: false } },
             scales: {
-                y: { beginAtZero: true, ticks: { callback: v => v>=1000000?(v/1000000).toFixed(1)+'M':v>=1000?(v/1000).toFixed(1)+'K':v } }
+                y: { beginAtZero: true, ticks: { callback: v => formatCompact(v) } }
             }
         }
     });

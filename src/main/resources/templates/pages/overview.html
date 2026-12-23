@@ -205,19 +205,14 @@
         box.innerHTML = cards.join('');
       }
 
-      /** 速率格式化（条/分钟） */
+      /** 速率格式化（条/分钟）：紧凑数字委托 shared/dom-utils.js（ADR 0057） */
       function formatRate(v) {
         v = Number(v || 0);
-        if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M 条/分';
-        if (v >= 1000) return (v / 1000).toFixed(1) + 'K 条/分';
-        return Math.round(v) + ' 条/分';
+        return (v < 1000 ? Math.round(v) : window.kafkamonitor.formatCompact(v)) + ' 条/分';
       }
 
       function formatNum(n) {
-        n = n || 0;
-        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
-        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
-        return n;
+        return window.kafkamonitor.formatCompact(n);
       }
 
       /** 自动刷新：只刷新当前页签（改走统一轮询，含可见性门控与失败退避） */

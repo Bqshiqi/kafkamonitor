@@ -73,6 +73,66 @@ test('formatNumber 空值、千分位与小数', async () => {
     assert.equal(m.formatNumber('987654321'), '987,654,321');
 });
 
+test('formatCompact 阈值、小数位与空值边界', async () => {
+    const m = await loadModule();
+    assert.equal(m.formatCompact(0), 0);
+    assert.equal(m.formatCompact(null), 0);
+    assert.equal(m.formatCompact(undefined), 0);
+    assert.equal(m.formatCompact(''), 0);
+    assert.equal(m.formatCompact(999), 999);
+    assert.equal(m.formatCompact(999.9), 999.9);
+    assert.equal(m.formatCompact(1000), '1.0K');
+    assert.equal(m.formatCompact(1234), '1.2K');
+    assert.equal(m.formatCompact(999999), '1000.0K');
+    assert.equal(m.formatCompact(1000000), '1.0M');
+    assert.equal(m.formatCompact(12345678), '12.3M');
+    assert.equal(m.formatCompact('2500'), '2.5K');
+    assert.equal(m.formatCompact('500'), '500');
+    assert.equal(m.formatCompact(-5), -5);
+});
+
+test('契约：formatCompact 与 7 处紧凑格式化原逻辑完全等价', async () => {
+    const m = await loadModule();
+    const oldPlain = n => {
+        n = n || 0;
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+        return n;
+    };
+    const oldRate = v => {
+        v = Number(v || 0);
+        if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M 条/分';
+        if (v >= 1000) return (v / 1000).toFixed(1) + 'K 条/分';
+        return Math.round(v) + ' 条/分';
+    };
+    const samples = [0, 1, 999, 999.9, 1000, 1234, 999999, 1000000, 1234567, 12345678,
+        null, undefined, '', '500', '2500', -5, NaN];
+    for (const v of samples) {
+        assert.equal(String(m.formatCompact(v)), String(oldPlain(v)), '紧凑数字等价: ' + String(v));
+    }
+    const rate = v => {
+        const n = Number(v || 0);
+        return (n < 1000 ? Math.round(n) : m.formatCompact(n)) + ' 条/分';
+    };
+    for (const v of samples) {
+        assert.equal(rate(v), oldRate(v), '速率后缀等价: ' + String(v));
+    }
+
+    // app.js 3 处 + overview.html 3 处调用 + rebalance.html 1 处调用，均已收口
+    const root = path.join(__dirname, '../../main/resources');
+    const app = fs.readFileSync(path.join(root, 'static/js/app.js'), 'utf8');
+    const overview = fs.readFileSync(path.join(root, 'templates/pages/overview.html'), 'utf8');
+    const rebalance = fs.readFileSync(path.join(root, 'templates/pages/rebalance.html'), 'utf8');
+    const combined = app + overview + rebalance;
+    assert.ok(!/toFixed\(1\)\s*\+\s*'[KM]'/.test(combined), '不应残留手写的紧凑数字格式化');
+    assert.match(app, /elLag\.textContent = formatCompact\(totalLag\)/);
+    assert.equal((app.match(/formatCompact\(totalLag\)/g) || []).length, 2);
+    assert.match(app, /callback: v => formatCompact\(v\)/);
+    assert.match(overview, /window\.kafkamonitor\.formatCompact\(v\)\) \+ ' 条\/分'/);
+    assert.match(overview, /return window\.kafkamonitor\.formatCompact\(n\)/);
+    assert.match(rebalance, /return window\.kafkamonitor\.formatCompact\(n\)/);
+});
+
 test('escapeAttr 转义 & < > " \' 并支持空值', async () => {
     const m = await loadModule();
     assert.equal(m.escapeAttr(null), '');
