@@ -180,3 +180,145 @@ test('fetchWithTimeout 在超时后 abort（15s 默认，经 stub 立即触发�
         globalThis.clearTimeout = originalClearTimeout;
     }
 });
+
+function toastTexts(container) {
+    const texts = [];
+    const walk = n => { if (n.textContent) texts.push(n.textContent); n.children.forEach(walk); };
+    walk(container);
+    return texts;
+}
+
+function installMutateEnv(fetchImpl) {
+    const originals = {
+        fetch: globalThis.fetch,
+        document: globalThis.document,
+        setTimeout: globalThis.setTimeout,
+        clearTimeout: globalThis.clearTimeout
+    };
+    const toastContainer = installToastDoc();
+    globalThis.setTimeout = () => 0;
+    globalThis.clearTimeout = () => {};
+    globalThis.fetch = fetchImpl;
+    return {
+        toastContainer,
+        restore() {
+            globalThis.fetch = originals.fetch;
+            globalThis.document = originals.document;
+            globalThis.setTimeout = originals.setTimeout;
+            globalThis.clearTimeout = originals.clearTimeout;
+        }
+    };
+}
+
+test('mutate 成功：POST JSON、okText/toast、onSuccess 与归一化结果', async () => {
+    const m = await loadModule();
+    let seen;
+    const env = installMutateEnv(async (url, opts) => {
+        seen = { url, opts };
+        return jsonResponse({ success: true, data: { id: 7 }, message: '已保存' });
+    });
+    try {
+        let successArg = null;
+        const result = await m.mutate('POST', '/api/demo', { a: 1 }, {
+            okText: '创建成功', onSuccess: data => { successArg = data; }
+        });
+        assert.equal(result.success, true);
+        assert.deepEqual(result.data, { id: 7 });
+        assert.equal(result.message, '已保存');
+        assert.equal(seen.opts.method, 'POST');
+        assert.equal(seen.opts.body, '{"a":1}');
+        assert.deepEqual(successArg, { id: 7 });
+        assert.ok(toastTexts(env.toastContainer).includes('创建成功'));
+    } finally {
+        env.restore();
+    }
+});
+
+test('mutate 业务失败：failPrefix 文案、不调 onSuccess、返回 {success:false, error}', async () => {
+    const m = await loadModule();
+    const env = installMutateEnv(async () => jsonResponse({ success: false, error: 'boom' }));
+    try {
+        let called = false;
+        const result = await m.mutate('PUT', '/api/demo', { a: 1 }, {
+            failPrefix: '保存失败', onSuccess: () => { called = true; }
+        });
+        assert.equal(result.success, false);
+        assert.equal(result.error, 'boom');
+        assert.equal(called, false);
+        assert.ok(toastTexts(env.toastContainer).includes('保存失败: boom'));
+    } finally {
+        env.restore();
+    }
+});
+
+test('mutate 403：保留无权限 Toast 且业务失败文案一致', async () => {
+    const m = await loadModule();
+    const env = installMutateEnv(async () => jsonResponse({ success: false, error: 'forbidden' }, 403));
+    try {
+        const result = await m.mutate('DELETE', '/api/demo', undefined, { failPrefix: '删除失败：' });
+        assert.equal(result.success, false);
+        const texts = toastTexts(env.toastContainer);
+        assert.ok(texts.includes('无权限执行该操作'));
+        assert.ok(texts.includes('删除失败：forbidden'));
+    } finally {
+        env.restore();
+    }
+});
+
+test('mutate loading 收尾：成功/业务失败/网络异常后均移除 #loadingOverlay', async () => {
+    const m = await loadModule();
+    const cases = [
+        { fetchImpl: async () => jsonResponse({ success: true }), success: true },
+        { fetchImpl: async () => jsonResponse({ success: false, error: 'nope' }), success: false },
+        { fetchImpl: async () => { throw new Error('network down'); }, success: false }
+    ];
+    for (const c of cases) {
+        const env = installMutateEnv(c.fetchImpl);
+        try {
+            const result = await m.mutate('POST', '/api/demo', {}, {
+                loading: true, okText: '成功', failPrefix: '操作失败', errorPrefix: '请求失败'
+            });
+            assert.equal(result.success, c.success);
+            assert.equal(globalThis.document.getElementById('loadingOverlay'), null, 'loading 遮罩必须清理');
+        } finally {
+            env.restore();
+        }
+    }
+});
+
+test('mutate 异常契约：errorPrefix/failText/silent 与 timeoutMs 透传', async () => {
+    const m = await loadModule();
+    let seenOpts;
+    const env = installMutateEnv(async (_url, opts) => {
+        seenOpts = opts;
+        throw new Error('network down');
+    });
+    try {
+        let cleared = false;
+        globalThis.setTimeout = (fn, ms) => {
+            if (ms === 30000) { cleared = true; fn(); }
+            return 1;
+        };
+        const result = await m.mutate('POST', '/api/demo', { a: 1 }, {
+            errorPrefix: '添加失败', timeoutMs: 30000
+        });
+        assert.equal(result.success, false);
+        assert.equal(result.error, 'network down');
+        assert.equal(cleared, true, '自定义 timeoutMs 应传给 AbortController 定时器');
+        assert.equal(seenOpts.signal.aborted, true);
+        assert.ok(toastTexts(env.toastContainer).includes('添加失败: network down'));
+    } finally {
+        env.restore();
+    }
+
+    const env2 = installMutateEnv(async () => jsonResponse({ success: false, error: 'bad' }));
+    try {
+        const result = await m.mutate('POST', '/api/demo', {}, {
+            failText: error => error || '修改失败', silent: true, okText: null
+        });
+        assert.equal(result.success, false);
+        assert.equal(toastTexts(env2.toastContainer).length, 0, 'silent 抑制成功/失败 Toast');
+    } finally {
+        env2.restore();
+    }
+});

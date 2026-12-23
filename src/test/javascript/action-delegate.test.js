@@ -237,3 +237,59 @@ test('契约：10 处高风险 data-action 就位且无 onclick 残留，compat 
     assert.match(delegate, /\.dataset/);
     assert.match(delegate, /closest\('\[data-action\]'\)/);
 });
+
+test('ADR 0043：10 处新动作声明式分派，单引号/反斜杠完整透传、element 与数值参数还原', async () => {
+    freshGlobals();
+    const m = await loadModule();
+    m.installActionDelegate();
+    const tricky = `c'name\\x" & <tag>`;
+    const calls = {};
+
+    const spec = [
+        ['deleteCluster', { id: '42', name: tricky }, (...a) => { calls.deleteCluster = a; }],
+        ['viewTopicProducers', { name: tricky }, name => { calls.viewTopicProducers = name; }],
+        ['toggleConnectorDetail', { name: tricky }, (btn, name) => { calls.toggleConnectorDetail = [btn, name]; }],
+        ['openUpdateConfigModal', { name: tricky }, name => { calls.openUpdateConfigModal = name; }],
+        ['resumeConnector', { name: tricky }, name => { calls.resumeConnector = name; }],
+        ['pauseConnector', { name: tricky }, name => { calls.pauseConnector = name; }],
+        ['restartConnector', { name: tricky }, name => { calls.restartConnector = name; }],
+        ['deleteConnector', { name: tricky }, name => { calls.deleteConnector = name; }],
+        ['restartConnectorTask', { name: tricky, count: '3' }, (name, taskId) => { calls.restartConnectorTask = [name, taskId]; }],
+        ['testConnectInstance', { name: tricky }, name => { calls.testConnectInstance = name; }]
+    ];
+    for (const [action, data, fn] of spec) globalThis.window[action] = fn;
+
+    for (const [action, data] of spec) {
+        const btn = actionButton(action, data);
+        globalThis.document.dispatch('click', { target: btn });
+    }
+
+    assert.deepEqual(calls.deleteCluster.slice(0, 2), [42, tricky]);
+    assert.equal(calls.viewTopicProducers, tricky);
+    assert.equal(calls.toggleConnectorDetail[0].getAttribute('data-action'), 'toggleConnectorDetail');
+    assert.equal(calls.toggleConnectorDetail[1], tricky);
+    for (const key of ['openUpdateConfigModal', 'resumeConnector', 'pauseConnector', 'restartConnector', 'deleteConnector', 'testConnectInstance']) {
+        assert.equal(calls[key], tricky, key + ' 特殊字符原样透传');
+    }
+    assert.deepEqual(calls.restartConnectorTask, [tricky, 3]);
+});
+
+test('契约：app.js 无 escapeHtml 动态 onclick 残留，10 处声明式 actionAttrs 就位', () => {
+    const app = fs.readFileSync(APP_PATH, 'utf8');
+    const delegate = fs.readFileSync(MODULE_PATH, 'utf8');
+    const utils = fs.readFileSync(path.join(SHARED_DIR, 'dom-utils.js'), 'utf8');
+    assert.equal(/onclick="[^"]*escapeHtml\(/.test(app), false, '不应残留 escapeHtml 拼接的 JS 字面量 onclick');
+    const actions = [
+        'deleteCluster', 'viewTopicProducers', 'toggleConnectorDetail', 'openUpdateConfigModal',
+        'resumeConnector', 'pauseConnector', 'restartConnector', 'deleteConnector',
+        'restartConnectorTask', 'testConnectInstance'
+    ];
+    for (const name of actions) {
+        assert.ok(app.includes("actionAttrs('" + name + "'"), '缺少声明式动作: ' + name);
+        assert.ok(delegate.includes(name + ':'), 'ACTION_PARAMS 缺少动作: ' + name);
+    }
+    assert.match(utils, /export function escapeAttr/);
+    assert.match(utils, /export function actionAttrs/);
+    assert.match(app, /function escapeAttr\(/);
+    assert.match(app, /function actionAttrs\(/);
+});

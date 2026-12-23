@@ -73,4 +73,23 @@ test('formatNumber 空值、千分位与小数', async () => {
     assert.equal(m.formatNumber('987654321'), '987,654,321');
 });
 
+test('escapeAttr 转义 & < > " \' 并支持空值', async () => {
+    const m = await loadModule();
+    assert.equal(m.escapeAttr(null), '');
+    assert.equal(m.escapeAttr(undefined), '');
+    assert.equal(m.escapeAttr(0), '0');
+    assert.equal(m.escapeAttr(`a'b"c & <tag>`), 'a&#39;b&quot;c &amp; &lt;tag&gt;');
+});
+
+test('actionAttrs 构造 data-action + data-*，特殊字符不截断属性且键名转 kebab-case', async () => {
+    const m = await loadModule();
+    const raw = `c'name" \\ & <x>`;
+    const out = m.actionAttrs('toggleConnectorDetail', { name: raw, taskId: 12, skipped: null });
+    assert.ok(out.startsWith(' data-action="toggleConnectorDetail"'));
+    assert.ok(out.includes(' data-name="c&#39;name&quot; \\ &amp; &lt;x&gt;"'));
+    assert.ok(out.includes(' data-task-id="12"'));
+    assert.ok(!out.includes('skipped'));
+    assert.equal((out.match(/"/g) || []).length, 6, '属性值中的引号全部已转义，不产生额外属性边界');
+});
+
 // showToast 已收敛为 feedback.js 的 re-export，安全渲染与降级行为见 feedback.test.js。
