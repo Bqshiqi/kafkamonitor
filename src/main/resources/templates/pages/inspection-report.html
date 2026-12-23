@@ -162,7 +162,7 @@
 
     <script type="module">
       import { currentCluster } from '/js/shared/cluster-context.js';
-      import { fetchWithTimeout } from '/js/shared/http-request.js';
+      import { fetchWithTimeout, mutate } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
       import { showToast, escapeHtml, fmtTime } from '/js/shared/dom-utils.js';
       import { confirmAction, state } from '/js/shared/feedback.js';
@@ -523,18 +523,11 @@
         if (!await confirmAction('确认删除该巡检报告？删除后不可恢复。', {
           title: '删除确认', confirmText: '确认删除', level: 'danger'
         })) return;
-        try {
-          const resp = await fetchWithTimeout('/api/inspection/reports/' + id, { method: 'DELETE' }, 20000);
-          const data = await resp.json();
-          if (!data.success) {
-            showToast('删除失败：' + (data.error || ''), 'error');
-            return;
-          }
-          showToast('报告已删除', 'success');
-          loadInspectionHistory();
-        } catch (e) {
-          showToast('删除失败：' + e.message, 'error');
-        }
+        await mutate('DELETE', '/api/inspection/reports/' + id, undefined, {
+          timeoutMs: 20000,
+          okText: '报告已删除', failPrefix: '删除失败：', errorPrefix: '删除失败：',
+          onSuccess: function () { loadInspectionHistory(); }
+        });
       }
 
       // ==================== 巡检配置 ====================
@@ -652,12 +645,9 @@
           btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中...';
         }
         try {
-          const cfgRes = await fetchWithTimeout('/api/inspection/config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(updates)
-          }, 30000);
-          const cfgData = await cfgRes.json();
+          const cfgData = await mutate('PUT', '/api/inspection/config', updates, {
+            timeoutMs: 30000, silent: true, okText: null
+          });
           if (!cfgData.success) {
             showToast('保存巡检项配置失败：' + (cfgData.error || ''), 'error');
             return;
@@ -665,15 +655,10 @@
 
           const cronEl = document.getElementById('insSchedCron');
           const cron = cronEl ? cronEl.value.trim() : '';
-          const schedRes = await fetchWithTimeout('/api/inspection/schedule', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              enabled: document.getElementById('insSchedEnabled').checked,
-              cron: cron
-            })
-          }, 20000);
-          const schedData = await schedRes.json();
+          const schedData = await mutate('PUT', '/api/inspection/schedule', {
+            enabled: document.getElementById('insSchedEnabled').checked,
+            cron: cron
+          }, { timeoutMs: 20000, silent: true, okText: null });
           if (!schedData.success) {
             showToast('保存定时配置失败：' + (schedData.error || ''), 'error');
             return;

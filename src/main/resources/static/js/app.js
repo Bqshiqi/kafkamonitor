@@ -489,29 +489,23 @@ async function batchDeleteTopics() {
     if (!names.length) { showToast('请先选择 Topic', 'error'); return; }
     var preview = names.slice(0, 15).join('\n') + (names.length > 15 ? '\n...（共 ' + names.length + ' 个）' : '');
     if (!confirm('确定删除以下 ' + names.length + ' 个 Topic？\n\n' + preview + '\n\n此操作不可恢复，将删除 Topic 及其全部消息！')) return;
-    try {
-        showLoading();
-        var res = await fetchWithTimeout('/api/kafka/' + encodeURIComponent(currentCluster) + '/topics/batch-delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topics: names })
-        }, 60000);
-        var data = await res.json();
-        hideLoading();
-        if (!data.success) { showToast('批量删除失败: ' + (data.error || ''), 'error'); return; }
-        var d = data.data || {};
-        var failed = (d.results || []).filter(function (r) { return !r.success; });
-        if (failed.length) {
-            showToast('删除完成：成功 ' + d.successCount + ' 个，失败 ' + d.failCount + ' 个', 'error');
-            alert('以下 Topic 删除失败：\n' + failed.map(function (r) { return r.topic + '：' + (r.message || '失败'); }).join('\n'));
-        } else {
-            showToast('成功删除 ' + d.successCount + ' 个 Topic', 'success');
-        }
-        loadTopics();
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
+    await mutate('POST', '/api/kafka/' + encodeURIComponent(currentCluster) + '/topics/batch-delete',
+        { topics: names }, {
+            loading: true,
+            timeoutMs: 60000,
+            failPrefix: '批量删除失败',
+            onSuccess: function (data) {
+                var d = data || {};
+                var failed = (d.results || []).filter(function (r) { return !r.success; });
+                if (failed.length) {
+                    showToast('删除完成：成功 ' + d.successCount + ' 个，失败 ' + d.failCount + ' 个', 'error');
+                    alert('以下 Topic 删除失败：\n' + failed.map(function (r) { return r.topic + '：' + (r.message || '失败'); }).join('\n'));
+                } else {
+                    showToast('成功删除 ' + d.successCount + ' 个 Topic', 'success');
+                }
+                loadTopics();
+            }
+        });
 }
 
 function openBatchPartitionModal() {
@@ -553,20 +547,16 @@ async function submitBatchPartitions() {
     var btn = document.getElementById('batchPartitionExecBtn');
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>执行中...'; }
     try {
-        var res = await fetchWithTimeout('/api/kafka/' + encodeURIComponent(currentCluster) + '/topics/partitions/batch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        }, 120000);
-        var data = await res.json();
-        if (!data.success) {
-            showToast('批量扩分区失败: ' + (data.error || ''), 'error');
-            return;
-        }
-        renderBatchPartitionResults(data.data || {});
-        loadTopics();
-    } catch (e) {
-        showToast('请求失败: ' + e.message, 'error');
+        var data = await mutate('POST', '/api/kafka/' + encodeURIComponent(currentCluster) + '/topics/partitions/batch',
+            payload, {
+                timeoutMs: 120000,
+                failPrefix: '批量扩分区失败',
+                okText: null,
+                onSuccess: function (d) {
+                    renderBatchPartitionResults(d || {});
+                    loadTopics();
+                }
+            });
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-distribute-vertical me-1"></i>执行'; }
     }
@@ -888,22 +878,16 @@ async function saveTopicConfig() {
     const btn = document.getElementById('topicConfigSaveBtn');
     if (btn) btn.disabled = true;
     try {
-        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/configs`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topics, configs })
+        await mutate('PUT', `${API_BASE}/${currentCluster}/topics/configs`, { topics, configs }, {
+            okText: function (d, r) { return r.message || `已更新 ${d} 个 Topic 的配置`; },
+            failPrefix: '保存失败',
+            errorPrefix: '请求失败',
+            onSuccess: function () {
+                const modal = bootstrap.Modal.getInstance(document.getElementById('topicConfigModal'));
+                if (modal) modal.hide();
+                loadTopics();
+            }
         });
-        const data = await res.json();
-        if (data.success) {
-            showToast(data.message || `已更新 ${data.data} 个 Topic 的配置`, 'success');
-            const modal = bootstrap.Modal.getInstance(document.getElementById('topicConfigModal'));
-            if (modal) modal.hide();
-            loadTopics();
-        } else {
-            showToast('保存失败: ' + (data.error || ''), 'error');
-        }
-    } catch (e) {
-        showToast('请求失败: ' + e.message, 'error');
     } finally {
         if (btn) btn.disabled = false;
     }
@@ -949,38 +933,23 @@ async function createTopic() {
         return;
     }
 
-    try {
-        showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/topics`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                name: name,
-                partitions: partitions,
-                replicationFactor: replicationFactor
-            })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`Topic "${name}" 创建成功!`, 'success');
+    await mutate('POST', `${API_BASE}/${currentCluster}/topics`, {
+        name: name,
+        partitions: partitions,
+        replicationFactor: replicationFactor
+    }, {
+        loading: true,
+        okText: `Topic "${name}" 创建成功!`,
+        failPrefix: '创建失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () {
             bootstrap.Modal.getInstance(document.getElementById('createTopicModal')).hide();
             document.getElementById('newTopicName').value = '';
             document.getElementById('newTopicPartitions').value = '1';
             document.getElementById('newTopicReplicationFactor').value = '1';
             loadTopics(); // 刷新列表
-        } else {
-            showToast('创建失败: ' + data.error, 'error');
         }
-        hideLoading();
-    } catch (error) {
-        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
-        hideLoading();
-        showToast('请求失败: ' + error.message, 'error');
-    }
+    });
 }
 
 // 当前正在运维的 Topic（分区/截断/重分配/选举共用）
@@ -1028,28 +997,18 @@ async function updateTopicPartitions() {
         return;
     }
 
-    try {
-        showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}/partitions`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ partitionCount: newCount })
+    await mutate('POST', `${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}/partitions`,
+        { partitionCount: newCount }, {
+            loading: true,
+            okText: `Topic "${topicName}" 分区数已增加为 ${newCount}`,
+            failPrefix: '修改分区数失败',
+            errorPrefix: '请求失败',
+            onSuccess: function () {
+                const modal = bootstrap.Modal.getInstance(document.getElementById('partitionModal'));
+                if (modal) modal.hide();
+                loadTopics(); // 刷新列表
+            }
         });
-        const data = await response.json();
-        hideLoading();
-
-        if (data.success) {
-            showToast(`Topic "${topicName}" 分区数已增加为 ${newCount}`, 'success');
-            const modal = bootstrap.Modal.getInstance(document.getElementById('partitionModal'));
-            if (modal) modal.hide();
-            loadTopics(); // 刷新列表
-        } else {
-            showToast('修改分区数失败: ' + data.error, 'error');
-        }
-    } catch (error) {
-        hideLoading();
-        showToast('请求失败: ' + error.message, 'error');
-    }
 }
 
 // ==================== Topic 运维：截断消息 / 副本重分配 / Leader 选举 ====================
@@ -1157,58 +1116,44 @@ function buildTruncatePayload() {
 async function previewTruncate() {
     const payload = buildTruncatePayload();
     if (!payload) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(currentTopicOps.name)}/delete-records?preview=true`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+    await mutate('POST', `${API_BASE}/${currentCluster}/topics/${encodeURIComponent(currentTopicOps.name)}/delete-records?preview=true`,
+        payload, {
+            loading: true,
+            okType: 'info',
+            okText: function (data) { return '预览完成：将删除约 ' + formatNumber((data || {}).totalWillDelete || 0) + ' 条消息'; },
+            failPrefix: '预览失败',
+            errorPrefix: '请求失败',
+            onSuccess: function (data) {
+                const d = data || {};
+                document.getElementById('truncateExecBtn').disabled = !((d.totalWillDelete || 0) > 0);
+                if (payload.mode === 'OFFSET') {
+                    // 逐分区填了位点，直接按返回值重画（保留输入框与对应目标值）
+                    renderTruncateTable({
+                        rows: (d.rows || []).map(function (r) { return { partition: r.partition, targetOffset: r.targetOffset, willDelete: r.willDelete, note: r.note }; })
+                    });
+                } else {
+                    renderTruncateTable(d);
+                }
+            }
         });
-        const data = await res.json();
-        hideLoading();
-        if (!data.success) { showToast('预览失败: ' + data.error, 'error'); return; }
-        const d = data.data || {};
-        document.getElementById('truncateExecBtn').disabled = !((d.totalWillDelete || 0) > 0);
-        if (payload.mode === 'OFFSET') {
-            // 逐分区填了位点，直接按返回值重画（保留输入框与对应目标值）
-            renderTruncateTable({
-                rows: (d.rows || []).map(function (r) { return { partition: r.partition, targetOffset: r.targetOffset, willDelete: r.willDelete, note: r.note }; })
-            });
-        } else {
-            renderTruncateTable(d);
-        }
-        showToast('预览完成：将删除约 ' + formatNumber(d.totalWillDelete || 0) + ' 条消息', 'info');
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
 }
 
 async function executeTruncate() {
     if (!confirm('确定要截断 Topic「' + currentTopicOps.name + '」的消息吗？\n\n此操作不可恢复：会推进分区起始位点，并在所有副本上删除历史数据。')) return;
     const payload = buildTruncatePayload();
     if (!payload) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(currentTopicOps.name)}/delete-records`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+    await mutate('POST', `${API_BASE}/${currentCluster}/topics/${encodeURIComponent(currentTopicOps.name)}/delete-records`,
+        payload, {
+            loading: true,
+            okText: function (d, r) { return r.message || '截断完成'; },
+            failPrefix: '截断失败',
+            errorPrefix: '请求失败',
+            onSuccess: function () {
+                const modal = bootstrap.Modal.getInstance(document.getElementById('truncateModal'));
+                if (modal) modal.hide();
+                loadTopics();
+            }
         });
-        const data = await res.json();
-        hideLoading();
-        if (data.success) {
-            showToast(data.message || '截断完成', 'success');
-            const modal = bootstrap.Modal.getInstance(document.getElementById('truncateModal'));
-            if (modal) modal.hide();
-            loadTopics();
-        } else {
-            showToast('截断失败: ' + data.error, 'error');
-        }
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
 }
 
 // ---------- 副本重分配 ----------
@@ -1268,57 +1213,41 @@ function buildReassignPayload() {
 async function previewReassign() {
     const payload = buildReassignPayload();
     if (!payload) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/partitions/reassign?preview=true`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        hideLoading();
-        if (!data.success) { showToast('方案生成失败: ' + data.error, 'error'); return; }
-        const d = data.data || {};
-        document.getElementById('reassignPreviewWrap').style.display = '';
-        document.getElementById('reassignPreviewBody').innerHTML = (d.rows || []).map(function (r) {
-            return '<tr>' +
-                '<td>' + escapeHtml(r.topic) + '</td>' +
-                '<td>P' + r.partition + '</td>' +
-                '<td>' + escapeHtml((r.currentReplicas || []).join(',')) + '</td>' +
-                '<td><strong>' + escapeHtml((r.newReplicas || []).join(',')) + '</strong></td>' +
-                '</tr>';
-        }).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">副本分布已均衡，无需调整</td></tr>';
-        document.getElementById('reassignExecBtn').disabled = !((d.changedCount || 0) > 0);
-        showToast('需调整 ' + (d.changedCount || 0) + ' 个分区（跳过进行中 ' + (d.skippedCount || 0) + ' 个）', 'info');
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
+    await mutate('POST', `${API_BASE}/${currentCluster}/partitions/reassign?preview=true`, payload, {
+        loading: true,
+        okType: 'info',
+        okText: function (d) {
+            return '需调整 ' + ((d || {}).changedCount || 0) + ' 个分区（跳过进行中 ' + ((d || {}).skippedCount || 0) + ' 个）';
+        },
+        failPrefix: '方案生成失败',
+        errorPrefix: '请求失败',
+        onSuccess: function (data) {
+            const d = data || {};
+            document.getElementById('reassignPreviewWrap').style.display = '';
+            document.getElementById('reassignPreviewBody').innerHTML = (d.rows || []).map(function (r) {
+                return '<tr>' +
+                    '<td>' + escapeHtml(r.topic) + '</td>' +
+                    '<td>P' + r.partition + '</td>' +
+                    '<td>' + escapeHtml((r.currentReplicas || []).join(',')) + '</td>' +
+                    '<td><strong>' + escapeHtml((r.newReplicas || []).join(',')) + '</strong></td>' +
+                    '</tr>';
+            }).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">副本分布已均衡，无需调整</td></tr>';
+            document.getElementById('reassignExecBtn').disabled = !((d.changedCount || 0) > 0);
+        }
+    });
 }
 
 async function executeReassign() {
     if (!confirm('确定要执行副本重分配吗？\n\n重分配会在集群内迁移分区副本，过程中会占用网络与磁盘 IO，可能影响读写性能。')) return;
     const payload = buildReassignPayload();
     if (!payload) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/partitions/reassign`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        hideLoading();
-        if (data.success) {
-            showToast(data.message || '已提交重分配任务', 'success');
-            loadReassignProgress();
-        } else {
-            showToast('重分配失败: ' + data.error, 'error');
-        }
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
+    await mutate('POST', `${API_BASE}/${currentCluster}/partitions/reassign`, payload, {
+        loading: true,
+        okText: function (d, r) { return r.message || '已提交重分配任务'; },
+        failPrefix: '重分配失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () { loadReassignProgress(); }
+    });
 }
 
 /** 进行中的重分配任务 */
@@ -1405,26 +1334,16 @@ async function executeElectLeaders() {
         !confirm('强制选举（UNCLEAN）在首选副本不在 ISR 时会强制切换 Leader，可能造成数据丢失。确定继续吗？')) {
         return;
     }
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/partitions/elect-leaders`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        hideLoading();
-        if (data.success) {
-            showToast(data.message || '已发起 Leader 选举', 'success');
+    await mutate('POST', `${API_BASE}/${currentCluster}/partitions/elect-leaders`, payload, {
+        loading: true,
+        okText: function (d, r) { return r.message || '已发起 Leader 选举'; },
+        failPrefix: '选举失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () {
             const modal = bootstrap.Modal.getInstance(document.getElementById('electLeadersModal'));
             if (modal) modal.hide();
-        } else {
-            showToast('选举失败: ' + data.error, 'error');
         }
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
+    });
 }
 
 // 删除Topic
@@ -1435,26 +1354,13 @@ async function deleteTopic(topicName) {
         return;
     }
 
-    try {
-        showLoading();
-        const response = await fetch(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`, {
-            method: 'DELETE'
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`Topic "${topicName}" 删除成功`, 'success');
-            loadTopics(); // 刷新列表
-        } else {
-            showToast('删除失败: ' + data.error, 'error');
-        }
-        hideLoading();
-    } catch (error) {
-        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
-        hideLoading();
-        showToast('请求失败: ' + error.message, 'error');
-    }
+    await mutate('DELETE', `${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`, undefined, {
+        loading: true,
+        okText: `Topic "${topicName}" 删除成功`,
+        failPrefix: '删除失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () { loadTopics(); } // 刷新列表
+    });
 }
 
 // 加载消费者组
@@ -1615,38 +1521,33 @@ async function previewResetOffsets() {
     const groupId = document.getElementById('resetGroupId').value;
     const payload = buildResetPayload();
     if (!payload) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/offsets/reset?preview=true`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+    await mutate('POST', `${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/offsets/reset?preview=true`,
+        payload, {
+            loading: true,
+            okText: null,
+            failPrefix: '预览失败',
+            errorPrefix: '请求失败',
+            onSuccess: function (data) {
+                const d = data || {};
+                const rows = d.rows || [];
+                document.getElementById('resetPreviewWrap').style.display = '';
+                document.getElementById('resetPreviewSummary').textContent =
+                    '共 ' + rows.length + ' 个分区 · 重置后总 Lag ≈ ' + formatNumber(d.totalNewLag || 0);
+                document.getElementById('resetPreviewBody').innerHTML = rows.map(function (r) {
+                    return '<tr>' +
+                        '<td>' + escapeHtml(r.topic) + '</td>' +
+                        '<td>P' + r.partition + '</td>' +
+                        '<td>' + formatNumber(r.currentOffset) + '</td>' +
+                        '<td><strong>' + formatNumber(r.targetOffset) + '</strong>' +
+                            (r.note ? ' <span class="text-muted" style="font-size:11px;">(' + escapeHtml(r.note) + ')</span>' : '') + '</td>' +
+                        '<td>' + formatNumber(r.logEndOffset) + '</td>' +
+                        '<td' + (r.currentLag > 0 ? ' class="lag-warning"' : '') + '>' + formatNumber(r.currentLag) + '</td>' +
+                        '<td' + (r.newLag > 0 ? ' class="lag-warning"' : '') + '>' + formatNumber(r.newLag) + '</td>' +
+                        '</tr>';
+                }).join('');
+                document.getElementById('resetExecBtn').disabled = rows.length === 0;
+            }
         });
-        const data = await res.json();
-        hideLoading();
-        if (!data.success) { showToast('预览失败: ' + data.error, 'error'); return; }
-        const d = data.data || {};
-        const rows = d.rows || [];
-        document.getElementById('resetPreviewWrap').style.display = '';
-        document.getElementById('resetPreviewSummary').textContent =
-            '共 ' + rows.length + ' 个分区 · 重置后总 Lag ≈ ' + formatNumber(d.totalNewLag || 0);
-        document.getElementById('resetPreviewBody').innerHTML = rows.map(function (r) {
-            return '<tr>' +
-                '<td>' + escapeHtml(r.topic) + '</td>' +
-                '<td>P' + r.partition + '</td>' +
-                '<td>' + formatNumber(r.currentOffset) + '</td>' +
-                '<td><strong>' + formatNumber(r.targetOffset) + '</strong>' +
-                    (r.note ? ' <span class="text-muted" style="font-size:11px;">(' + escapeHtml(r.note) + ')</span>' : '') + '</td>' +
-                '<td>' + formatNumber(r.logEndOffset) + '</td>' +
-                '<td' + (r.currentLag > 0 ? ' class="lag-warning"' : '') + '>' + formatNumber(r.currentLag) + '</td>' +
-                '<td' + (r.newLag > 0 ? ' class="lag-warning"' : '') + '>' + formatNumber(r.newLag) + '</td>' +
-                '</tr>';
-        }).join('');
-        document.getElementById('resetExecBtn').disabled = rows.length === 0;
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
 }
 
 async function executeResetOffsets() {
@@ -1654,48 +1555,29 @@ async function executeResetOffsets() {
     if (!confirm('确定要重置消费组「' + groupId + '」的位点吗？\n\n请确保已停止该组的所有消费者实例，重置后消费者将从新位点开始消费。')) return;
     const payload = buildResetPayload();
     if (!payload) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/offsets/reset`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+    await mutate('POST', `${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/offsets/reset`,
+        payload, {
+            loading: true,
+            okText: function (d, r) { return r.message || '位点已重置'; },
+            failPrefix: '重置失败',
+            errorPrefix: '请求失败',
+            onSuccess: function () {
+                const modal = bootstrap.Modal.getInstance(document.getElementById('resetOffsetModal'));
+                if (modal) modal.hide();
+            }
         });
-        const data = await res.json();
-        hideLoading();
-        if (data.success) {
-            showToast(data.message || '位点已重置', 'success');
-            const modal = bootstrap.Modal.getInstance(document.getElementById('resetOffsetModal'));
-            if (modal) modal.hide();
-        } else {
-            showToast('重置失败: ' + data.error, 'error');
-        }
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
 }
 
 /** 删除消费者组（仅允许删除无活跃成员的组） */
 async function deleteConsumerGroup(groupId) {
     if (!confirm('确定要删除消费者组「' + groupId + '」吗？\n\n仅当该组没有活跃成员时才能删除；删除后该组提交的位点信息会丢失。')) return;
-    try {
-        showLoading();
-        const res = await fetch(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`, {
-            method: 'DELETE'
-        });
-        const data = await res.json();
-        hideLoading();
-        if (data.success) {
-            showToast('消费者组已删除', 'success');
-            loadConsumerGroups();
-        } else {
-            showToast('删除失败: ' + data.error, 'error');
-        }
-    } catch (e) {
-        hideLoading();
-        showToast('请求失败: ' + e.message, 'error');
-    }
+    await mutate('DELETE', `${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`, undefined, {
+        loading: true,
+        okText: '消费者组已删除',
+        failPrefix: '删除失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () { loadConsumerGroups(); }
+    });
 }
 
 // 切换消费者组详情展开/折叠
@@ -2003,6 +1885,20 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
+/** 属性安全转义与声明式动作属性串：委托 shared/dom-utils.js（compat 挂载，ADR 0043） */
+function escapeAttr(str) {
+    return window.kafkamonitor.escapeAttr(str);
+}
+
+function actionAttrs(action, data) {
+    return window.kafkamonitor.actionAttrs(action, data);
+}
+
+/** 写请求统一入口：委托 shared/http-request.js 的 mutate（compat 挂载，ADR 0042） */
+function mutate(method, url, body, options) {
+    return window.kafkamonitor.mutate(method, url, body, options);
+}
+
 function truncateString(str, maxLength) {
     if (!str) return '-';
     return str.length > maxLength ? str.substring(0, maxLength) + '...' : str;
@@ -2057,27 +1953,19 @@ async function produceBatch() {
 }
 
 async function doProduce(topic, key, value, compressionType, showResult) {
-    try {
-        var response = await fetch(API_BASE + '/' + currentCluster + '/produce', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topic: topic, key: key || null, value: value, compressionType: compressionType || 'none' })
-        });
-        var data = await response.json();
-        if (showResult) {
-            if (data.success) {
-                showToast('发送成功! Partition: ' + data.data.partition + ', Offset: ' + data.data.offset, 'success');
-                var ev = document.getElementById('producerValue');
-                if (ev) ev.value = '';
-            } else {
-                showToast('发送失败: ' + data.error, 'error');
-            }
-        }
-        return data.success;
-    } catch (error) {
-        if (showResult) showToast('请求失败: ' + error.message, 'error');
-        return false;
-    }
+    var data = await mutate('POST', API_BASE + '/' + currentCluster + '/produce', {
+        topic: topic, key: key || null, value: value, compressionType: compressionType || 'none'
+    }, {
+        silent: !showResult,
+        okText: function (d) { return '发送成功! Partition: ' + d.partition + ', Offset: ' + d.offset; },
+        failPrefix: '发送失败',
+        errorPrefix: '请求失败',
+        onSuccess: showResult ? function () {
+            var ev = document.getElementById('producerValue');
+            if (ev) ev.value = '';
+        } : null
+    });
+    return !!data.success;
 }
 
 // 显示/隐藏加载状态：compat 加载后委托 feedback，未加载时保留 legacy fallback
@@ -2231,23 +2119,15 @@ async function submitChangePassword() {
     var confirmP = document.getElementById('cpConfirm').value;
     if (!oldP || !newP) { showToast('请填写原密码和新密码', 'error'); return; }
     if (newP !== confirmP) { showToast('两次输入的新密码不一致', 'error'); return; }
-    try {
-        var res = await fetch('/api/auth/change-password', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ oldPassword: oldP, newPassword: newP })
-        });
-        var data = await res.json();
-        if (data.success) {
+    await mutate('POST', '/api/auth/change-password', { oldPassword: oldP, newPassword: newP }, {
+        okText: '密码修改成功',
+        failText: function (error) { return error || '修改失败'; },
+        errorPrefix: '请求失败',
+        onSuccess: function () {
             var inst = bootstrap.Modal.getInstance(document.getElementById('changePasswordModal'));
             if (inst) inst.hide();
-            showToast('密码修改成功', 'success');
-        } else {
-            showToast(data.error || '修改失败', 'error');
         }
-    } catch (e) {
-        showToast('请求失败: ' + e.message, 'error');
-    }
+    });
 }
 
 // 加载当前用户信息（所有页面通用）
@@ -2330,7 +2210,7 @@ async function doLoadClusterConfigs() {
                             '<td><div class="action-buttons">' +
                             '<button class="btn-info-action" onclick="editCluster(' + cluster.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
                             '<button class="' + (cluster.enabled ? 'btn-warning-action' : 'btn-info-action') + '" onclick="toggleCluster(' + cluster.id + ', ' + (!cluster.enabled) + ')" title="' + (cluster.enabled ? '停用' : '启用') + '"><i class="bi bi-power"></i></button>' +
-                            '<button class="btn-danger-action" onclick="deleteCluster(' + cluster.id + ', \'' + escapeHtml(cluster.clusterName || '') + '\')" title="删除"><i class="bi bi-trash"></i></button>' +
+                            '<button class="btn-danger-action"' + actionAttrs('deleteCluster', { id: cluster.id, name: cluster.clusterName || '' }) + ' title="删除"><i class="bi bi-trash"></i></button>' +
                             '</div></td>';
                     });
                 }
@@ -2638,42 +2518,18 @@ async function saveCluster() {
         remark: document.getElementById('remark').value.trim() || null
     };
 
-    try {
-        showLoading();
-
-        let response;
-        if (editingClusterId) {
-            // 编辑模式 - 使用 PUT
-            response = await fetch(`/api/clusters/${editingClusterId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(clusterData)
-            });
-        } else {
-            // 新增模式 - 使用 POST
-            response = await fetch('/api/clusters', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(clusterData)
-            });
-        }
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(editingClusterId ? '集群更新成功' : '集群添加成功', 'success');
-            bootstrap.Modal.getInstance(document.getElementById('addClusterModal')).hide();
-            resetClusterForm();
-            refreshClusterLists();
-        } else {
-            showToast('操作失败: ' + data.error, 'error');
-        }
-        hideLoading();
-    } catch (error) {
-        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
-        hideLoading();
-        showToast('请求失败: ' + error.message, 'error');
-    }
+    await mutate(editingClusterId ? 'PUT' : 'POST',
+        editingClusterId ? `/api/clusters/${editingClusterId}` : '/api/clusters', clusterData, {
+            loading: true,
+            okText: editingClusterId ? '集群更新成功' : '集群添加成功',
+            failPrefix: '操作失败',
+            errorPrefix: '请求失败',
+            onSuccess: function () {
+                bootstrap.Modal.getInstance(document.getElementById('addClusterModal')).hide();
+                resetClusterForm();
+                refreshClusterLists();
+            }
+        });
 }
 
 // 重置集群表单
@@ -2720,26 +2576,12 @@ async function toggleCluster(id, enabled) {
         return;
     }
 
-    try {
-        const response = await fetch(`/api/clusters/${id}/toggle`, {
-            method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ enabled: enabled })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`集群已${action}`, 'success');
-            refreshClusterLists();
-        } else {
-            showToast('操作失败: ' + data.error, 'error');
-        }
-    } catch (error) {
-        showToast('请求失败: ' + error.message, 'error');
-    }
+    await mutate('PATCH', `/api/clusters/${id}/toggle`, { enabled: enabled }, {
+        okText: `集群已${action}`,
+        failPrefix: '操作失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () { refreshClusterLists(); }
+    });
 }
 
 // 删除集群（物理删除）
@@ -2750,26 +2592,13 @@ async function deleteCluster(id, clusterName) {
         return;
     }
 
-    try {
-        showLoading();
-        const response = await fetch(`/api/clusters/${id}`, {
-            method: 'DELETE'
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(`集群"${clusterName}"已删除`, 'success');
-            refreshClusterLists();
-        } else {
-            showToast('删除失败: ' + data.error, 'error');
-        }
-        hideLoading();
-    } catch (error) {
-        console.error('[loadClusterConfigs] 错误堆栈:', error.stack);
-        hideLoading();
-        showToast('请求失败: ' + error.message, 'error');
-    }
+    await mutate('DELETE', `/api/clusters/${id}`, undefined, {
+        loading: true,
+        okText: `集群"${clusterName}"已删除`,
+        failPrefix: '删除失败',
+        errorPrefix: '请求失败',
+        onSuccess: function () { refreshClusterLists(); }
+    });
 }
 
 // 切换安全配置字段显示
@@ -4228,7 +4057,7 @@ function renderProducersTable() {
         html += '<td>' + (t.active ? '<span class="badge badge-success">生产中</span>'
             : '<span class="badge badge-secondary">空闲</span>') + '</td>';
         html += '<td><div class="action-buttons">' +
-            '<button class="btn-info-action" onclick="viewTopicProducers(\'' + escapeHtml(t.name) + '\')">' +
+            '<button class="btn-info-action"' + actionAttrs('viewTopicProducers', { name: t.name }) + '>' +
             '<i class="bi bi-send-check"></i> 生产者</button></div></td>';
         html += '</tr>';
     });
@@ -4548,20 +4377,20 @@ function renderConnectorsTable(connectors) {
         var taskCount = c.tasks ? c.tasks.length : 0;
         var stateBadge = connectorStateBadge(c.state);
         html += '<tr>';
-        html += '<td><button class="btn-toggle-detail" onclick="toggleConnectorDetail(this, \'' + escapeHtml(c.name) + '\')"><span class="toggle-icon">▶</span></button> <span class="topic-name">' + escapeHtml(c.name) + '</span></td>';
+        html += '<td><button class="btn-toggle-detail"' + actionAttrs('toggleConnectorDetail', { name: c.name }) + '><span class="toggle-icon">▶</span></button> <span class="topic-name">' + escapeHtml(c.name) + '</span></td>';
         html += '<td>' + escapeHtml(c.type || '-') + '</td>';
         html += '<td>' + stateBadge + '</td>';
         html += '<td>' + taskCount + '</td>';
         html += '<td><small>' + escapeHtml(c.workerId || '-') + '</small></td>';
         html += '<td class="action-buttons">';
-        html += '<button class="btn-warning-action" onclick="openUpdateConfigModal(\'' + escapeHtml(c.name) + '\')" title="修改配置"><i class="bi bi-sliders"></i></button>';
+        html += '<button class="btn-warning-action"' + actionAttrs('openUpdateConfigModal', { name: c.name }) + ' title="修改配置"><i class="bi bi-sliders"></i></button>';
         if (c.state === 'PAUSED') {
-            html += '<button class="btn-info-action" onclick="resumeConnector(\'' + escapeHtml(c.name) + '\')" title="恢复"><i class="bi bi-play-fill"></i></button>';
+            html += '<button class="btn-info-action"' + actionAttrs('resumeConnector', { name: c.name }) + ' title="恢复"><i class="bi bi-play-fill"></i></button>';
         } else if (c.state === 'RUNNING') {
-            html += '<button class="btn-warning-action" onclick="pauseConnector(\'' + escapeHtml(c.name) + '\')" title="暂停"><i class="bi bi-pause-fill"></i></button>';
+            html += '<button class="btn-warning-action"' + actionAttrs('pauseConnector', { name: c.name }) + ' title="暂停"><i class="bi bi-pause-fill"></i></button>';
         }
-        html += '<button class="btn-info-action" onclick="restartConnector(\'' + escapeHtml(c.name) + '\')" title="重启"><i class="bi bi-arrow-clockwise"></i></button>';
-        html += '<button class="btn-danger-action" onclick="deleteConnector(\'' + escapeHtml(c.name) + '\')" title="删除"><i class="bi bi-trash"></i></button>';
+        html += '<button class="btn-info-action"' + actionAttrs('restartConnector', { name: c.name }) + ' title="重启"><i class="bi bi-arrow-clockwise"></i></button>';
+        html += '<button class="btn-danger-action"' + actionAttrs('deleteConnector', { name: c.name }) + ' title="删除"><i class="bi bi-trash"></i></button>';
         html += '</td></tr>';
         // 详情行
         html += '<tr class="detail-row" id="connect-detail-' + escapeHtml(c.name).replace(/[^a-zA-Z0-9_-]/g, '_') + '"><td colspan="6" class="detail-cell"><div class="detail-inner" id="connect-detail-content-' + escapeHtml(c.name).replace(/[^a-zA-Z0-9_-]/g, '_') + '"></div></td></tr>';
@@ -4627,7 +4456,7 @@ function renderConnectorDetail(connector) {
         html += '<table class="table table-sm"><thead><tr><th>Task ID</th><th>状态</th><th>Worker</th><th>操作</th></tr></thead><tbody>';
         connector.tasks.forEach(function(t) {
             html += '<tr><td>' + t.id + '</td><td>' + connectorStateBadge(t.state) + '</td><td><small>' + escapeHtml(t.workerId || '-') + '</small></td>';
-            html += '<td><button class="btn-info-action" onclick="restartConnectorTask(\'' + escapeHtml(connector.name) + '\', ' + t.id + ')"><i class="bi bi-arrow-clockwise me-1"></i>重启 Task</button></td></tr>';
+            html += '<td><button class="btn-info-action"' + actionAttrs('restartConnectorTask', { name: connector.name, count: t.id }) + '><i class="bi bi-arrow-clockwise me-1"></i>重启 Task</button></td></tr>';
             if (t.trace) {
                 html += '<tr><td colspan="4"><div class="alert alert-danger py-2 px-3 mb-0" style="font-size:12px;max-height:120px;overflow:auto;white-space:pre-wrap;">' + escapeHtml(t.trace) + '</div></td></tr>';
             }
@@ -4681,77 +4510,59 @@ async function createConnector() {
     // 确保 name 字段与输入框一致
     config.name = name;
 
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(config)
-        });
-        var data = await res.json();
-        if (data.success) {
-            showToast('Connector 创建成功', 'success');
+    await mutate('POST', connectApi('/connectors'), config, {
+        okText: 'Connector 创建成功',
+        failText: function (error) { return '创建失败: ' + (error || '未知错误'); },
+        errorPrefix: '创建失败',
+        onSuccess: function () {
             var modal = bootstrap.Modal.getInstance(document.getElementById('createConnectorModal'));
             if (modal) modal.hide();
             loadConnectors();
-        } else {
-            showToast('创建失败: ' + (data.error || '未知错误'), 'error');
         }
-    } catch (e) {
-        showToast('创建失败: ' + e.message, 'error');
-    }
+    });
 }
 
 // 暂停 Connector
 async function pauseConnector(name) {
     if (!confirm('确定暂停 Connector "' + name + '" 吗？')) return;
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/pause'), { method: 'PUT' });
-        var data = await res.json();
-        if (data.success) { showToast('已暂停', 'success'); loadConnectors(); }
-        else showToast('暂停失败: ' + (data.error || ''), 'error');
-    } catch (e) { showToast('暂停失败: ' + e.message, 'error'); }
+    await mutate('PUT', connectApi('/connectors/' + encodeURIComponent(name) + '/pause'), undefined, {
+        okText: '已暂停', failPrefix: '暂停失败', errorPrefix: '暂停失败',
+        onSuccess: function () { loadConnectors(); }
+    });
 }
 
 // 恢复 Connector
 async function resumeConnector(name) {
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/resume'), { method: 'PUT' });
-        var data = await res.json();
-        if (data.success) { showToast('已恢复', 'success'); loadConnectors(); }
-        else showToast('恢复失败: ' + (data.error || ''), 'error');
-    } catch (e) { showToast('恢复失败: ' + e.message, 'error'); }
+    await mutate('PUT', connectApi('/connectors/' + encodeURIComponent(name) + '/resume'), undefined, {
+        okText: '已恢复', failPrefix: '恢复失败', errorPrefix: '恢复失败',
+        onSuccess: function () { loadConnectors(); }
+    });
 }
 
 // 重启 Connector
 async function restartConnector(name) {
     if (!confirm('确定重启 Connector "' + name + '" 吗？')) return;
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/restart'), { method: 'POST' });
-        var data = await res.json();
-        if (data.success) { showToast('已重启', 'success'); loadConnectors(); }
-        else showToast('重启失败: ' + (data.error || ''), 'error');
-    } catch (e) { showToast('重启失败: ' + e.message, 'error'); }
+    await mutate('POST', connectApi('/connectors/' + encodeURIComponent(name) + '/restart'), undefined, {
+        okText: '已重启', failPrefix: '重启失败', errorPrefix: '重启失败',
+        onSuccess: function () { loadConnectors(); }
+    });
 }
 
 // 重启 Connector Task
 async function restartConnectorTask(name, taskId) {
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/tasks/' + taskId + '/restart'), { method: 'POST' });
-        var data = await res.json();
-        if (data.success) { showToast('Task ' + taskId + ' 已重启', 'success'); loadConnectors(); }
-        else showToast('重启失败: ' + (data.error || ''), 'error');
-    } catch (e) { showToast('重启失败: ' + e.message, 'error'); }
+    await mutate('POST', connectApi('/connectors/' + encodeURIComponent(name) + '/tasks/' + taskId + '/restart'), undefined, {
+        okText: 'Task ' + taskId + ' 已重启', failPrefix: '重启失败', errorPrefix: '重启失败',
+        onSuccess: function () { loadConnectors(); }
+    });
 }
 
 // 删除 Connector
 async function deleteConnector(name) {
     if (!confirm('确定删除 Connector "' + name + '" 吗？此操作不可恢复。')) return;
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name)), { method: 'DELETE' });
-        var data = await res.json();
-        if (data.success) { showToast('已删除', 'success'); loadConnectors(); }
-        else showToast('删除失败: ' + (data.error || ''), 'error');
-    } catch (e) { showToast('删除失败: ' + e.message, 'error'); }
+    await mutate('DELETE', connectApi('/connectors/' + encodeURIComponent(name)), undefined, {
+        okText: '已删除', failPrefix: '删除失败', errorPrefix: '删除失败',
+        onSuccess: function () { loadConnectors(); }
+    });
 }
 
 // 打开修改 Connector 配置模态框（懒加载现有配置）
@@ -4790,24 +4601,16 @@ async function submitUpdateConfig() {
 
     if (!confirm('确定使用上述配置完全覆盖 Connector "' + name + '" 吗？\n\n该操作不可恢复，建议先备份当前配置。')) return;
 
-    try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name) + '/config'), {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(config)
-        });
-        var data = await res.json();
-        if (data.success) {
-            showToast('配置已更新，Connector 将自动重启应用新配置', 'success');
+    await mutate('PUT', connectApi('/connectors/' + encodeURIComponent(name) + '/config'), config, {
+        okText: '配置已更新，Connector 将自动重启应用新配置',
+        failPrefix: '更新失败',
+        errorPrefix: '更新失败',
+        onSuccess: function () {
             var modal = bootstrap.Modal.getInstance(document.getElementById('updateConfigModal'));
             if (modal) modal.hide();
             loadConnectors();
-        } else {
-            showToast('更新失败: ' + (data.error || ''), 'error');
         }
-    } catch (e) {
-        showToast('更新失败: ' + e.message, 'error');
-    }
+    });
 }
 
 // ==================== Connect 实例管理 ====================
@@ -4843,7 +4646,7 @@ async function renderConnectInstancesTable() {
             html += '<td><span class="badge badge-' + (inst.enabled ? 'success' : 'secondary') + '">' + (inst.enabled ? '启用' : '停用') + '</span></td>';
             html += '<td>' + (escapeHtml(inst.remark) || '-') + '</td>';
             html += '<td><div class="action-buttons">' +
-                '<button class="btn-success-action" onclick="testConnectInstance(\'' + escapeHtml(inst.connectName) + '\')" title="测试连接"><i class="bi bi-plug"></i></button>' +
+                '<button class="btn-success-action"' + actionAttrs('testConnectInstance', { name: inst.connectName }) + ' title="测试连接"><i class="bi bi-plug"></i></button>' +
                 '<button class="btn-info-action" onclick="editConnectInstance(' + inst.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
                 '<button class="btn-danger-action" onclick="deleteConnectInstance(' + inst.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
                 '</div></td></tr>';
@@ -4864,26 +4667,17 @@ async function addConnectInstance() {
     if (!name) { showToast('请输入实例名称', 'error'); return; }
     if (!url) { showToast('请输入 Connect 地址', 'error'); return; }
 
-    try {
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/connect-clusters', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ connectName: name, connectUrl: url, remark: remark || null, enabled: true })
+    await mutate('POST', API_BASE + '/' + currentCluster + '/connect-clusters',
+        { connectName: name, connectUrl: url, remark: remark || null, enabled: true }, {
+            okText: '实例添加成功', failPrefix: '添加失败', errorPrefix: '添加失败',
+            onSuccess: async function () {
+                document.getElementById('newConnectName').value = '';
+                document.getElementById('newConnectUrl').value = '';
+                document.getElementById('newConnectRemark').value = '';
+                await renderConnectInstancesTable();
+                await loadConnectInstances();
+            }
         });
-        var data = await res.json();
-        if (data.success) {
-            showToast('实例添加成功', 'success');
-            document.getElementById('newConnectName').value = '';
-            document.getElementById('newConnectUrl').value = '';
-            document.getElementById('newConnectRemark').value = '';
-            await renderConnectInstancesTable();
-            await loadConnectInstances();
-        } else {
-            showToast('添加失败: ' + (data.error || ''), 'error');
-        }
-    } catch (e) {
-        showToast('添加失败: ' + e.message, 'error');
-    }
 }
 
 // 打开编辑实例模态框
@@ -4910,25 +4704,16 @@ async function updateConnectInstance() {
     if (!name) { showToast('请输入实例名称', 'error'); return; }
     if (!url) { showToast('请输入 Connect 地址', 'error'); return; }
 
-    try {
-        var res = await fetchWithTimeout('/api/connect-clusters/' + id, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ connectName: name, connectUrl: url, remark: remark || null, enabled: enabled })
+    await mutate('PUT', '/api/connect-clusters/' + id,
+        { connectName: name, connectUrl: url, remark: remark || null, enabled: enabled }, {
+            okText: '实例更新成功', failPrefix: '更新失败', errorPrefix: '更新失败',
+            onSuccess: async function () {
+                var modal = bootstrap.Modal.getInstance(document.getElementById('editConnectModal'));
+                if (modal) modal.hide();
+                await renderConnectInstancesTable();
+                await loadConnectInstances();
+            }
         });
-        var data = await res.json();
-        if (data.success) {
-            showToast('实例更新成功', 'success');
-            var modal = bootstrap.Modal.getInstance(document.getElementById('editConnectModal'));
-            if (modal) modal.hide();
-            await renderConnectInstancesTable();
-            await loadConnectInstances();
-        } else {
-            showToast('更新失败: ' + (data.error || ''), 'error');
-        }
-    } catch (e) {
-        showToast('更新失败: ' + e.message, 'error');
-    }
 }
 
 // 删除 Connect 实例
@@ -4938,33 +4723,21 @@ async function deleteConnectInstance(id) {
     if (!await confirmAction('确定删除 Connect 实例 "' + name + '" 吗？此操作仅删除本系统内的配置，不会删除远端 Connector。', {
         title: '删除确认', confirmText: '确认删除', level: 'danger'
     })) return;
-    try {
-        var res = await fetchWithTimeout('/api/connect-clusters/' + id, { method: 'DELETE' });
-        var data = await res.json();
-        if (data.success) {
-            showToast('实例已删除', 'success');
+    await mutate('DELETE', '/api/connect-clusters/' + id, undefined, {
+        okText: '实例已删除', failPrefix: '删除失败', errorPrefix: '删除失败',
+        onSuccess: async function () {
             await renderConnectInstancesTable();
             await loadConnectInstances();
-        } else {
-            showToast('删除失败: ' + (data.error || ''), 'error');
         }
-    } catch (e) {
-        showToast('删除失败: ' + e.message, 'error');
-    }
+    });
 }
 
 // 测试 Connect 连接
 async function testConnectInstance(connectName) {
     showToast('正在测试连接 ' + connectName + ' ...', 'info');
-    try {
-        var res = await fetchWithTimeout(API_BASE + '/' + encodeURIComponent(currentCluster) + '/connect/' + encodeURIComponent(connectName) + '/test');
-        var data = await res.json();
-        if (data.success) {
-            showToast('连接成功: ' + connectName + ' (版本 ' + (data.version || '未知') + ')', 'success');
-        } else {
-            showToast('连接失败: ' + (data.error || '无法访问 ' + data.url), 'error');
-        }
-    } catch (e) {
-        showToast('测试失败: ' + e.message, 'error');
-    }
+    await mutate('GET', API_BASE + '/' + encodeURIComponent(currentCluster) + '/connect/' + encodeURIComponent(connectName) + '/test', undefined, {
+        okText: function (d, r) { return '连接成功: ' + connectName + ' (版本 ' + ((r.raw && r.raw.version) || '未知') + ')'; },
+        failText: function (error, r) { return '连接失败: ' + (error || '无法访问 ' + (r.raw && r.raw.url)); },
+        errorPrefix: '测试失败'
+    });
 }

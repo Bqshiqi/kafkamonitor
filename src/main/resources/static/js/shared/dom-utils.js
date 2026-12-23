@@ -23,5 +23,27 @@ export function fmtTime(t) {
     return String(t).replace('T', ' ').substring(0, 19);
 }
 
+/** HTML 属性值安全转义：同时转义 & < > " '，避免动态值截断双引号包裹的属性（ADR 0043）。 */
+export function escapeAttr(str) {
+    if (str === undefined || str === null) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/** 构造声明式动作属性串（data-action + data-*），供 innerHTML 拼接；值统一走 escapeAttr。 */
+export function actionAttrs(action, data = {}) {
+    let out = ' data-action="' + escapeAttr(action) + '"';
+    Object.entries(data || {}).forEach(function ([key, value]) {
+        if (value === undefined || value === null) return;
+        const attrKey = 'data-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+        out += ' ' + attrKey + '="' + escapeAttr(value) + '"';
+    });
+    return out;
+}
+
 // Toast 统一收敛到 feedback.js（安全 textContent 渲染）；保留 re-export 兼容既有 import
 export { showToast } from './feedback.js';

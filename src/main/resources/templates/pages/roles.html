@@ -150,29 +150,21 @@
         };
         if (!payload.roleName) { showToast('请输入角色名称', 'error'); return; }
         if (!id && !payload.roleCode) { showToast('请输入角色编码', 'error'); return; }
-        try {
-          const res = await fetch('/api/roles' + (id ? '/' + id : ''), {
-            method: id ? 'PUT' : 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (data.success) {
+        await window.kafkamonitor.mutate(id ? 'PUT' : 'POST', '/api/roles' + (id ? '/' + id : ''), payload, {
+          okText: id ? '角色已更新' : '角色已创建', failPrefix: '保存失败', errorPrefix: '请求失败',
+          onSuccess: function () {
             bootstrap.Modal.getInstance(document.getElementById('roleModal')).hide();
-            showToast(id ? '角色已更新' : '角色已创建', 'success');
             loadRoles();
-          } else showToast('保存失败: ' + (data.error || ''), 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+          }
+        });
       }
 
       async function deleteRole(id) {
         if (!confirm('确认删除该角色？')) return;
-        try {
-          const res = await fetch('/api/roles/' + id, { method: 'DELETE' });
-          const data = await res.json();
-          if (data.success) { showToast('已删除', 'success'); loadRoles(); }
-          else showToast('删除失败: ' + (data.error || ''), 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+        await window.kafkamonitor.mutate('DELETE', '/api/roles/' + id, undefined, {
+          okText: '已删除', failPrefix: '删除失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadRoles(); }
+        });
       }
     </script>
     <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->

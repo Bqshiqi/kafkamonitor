@@ -20,7 +20,7 @@ const actions = new Map();
 const DELEGATED_EVENTS = ['click', 'change', 'input'];
 const DATASET_KEYS = ['name', 'groupId', 'count', 'id', 'flag'];
 
-// 10 处高风险迁移动作的签名；'element' 占第一个形参位，其余从 dataset 读取。
+// 高风险迁移动作的签名；'element' 占第一个形参位，其余从 dataset 读取（ADR 0022 / 0043）。
 const ACTION_PARAMS = {
     viewTopicDetail: ['name'],
     openTopicConfigModal: ['name'],
@@ -31,7 +31,18 @@ const ACTION_PARAMS = {
     toggleConsumerGroupDetail: ['element', 'groupId'],
     openResetOffsetModal: ['groupId'],
     deleteConsumerGroup: ['groupId'],
-    selectGroup: ['groupId']
+    selectGroup: ['groupId'],
+    // ADR 0043：10 处非 topic/group 的动态 onclick 迁移
+    deleteCluster: ['id', 'name'],
+    viewTopicProducers: ['name'],
+    toggleConnectorDetail: ['element', 'name'],
+    openUpdateConfigModal: ['name'],
+    resumeConnector: ['name'],
+    pauseConnector: ['name'],
+    restartConnector: ['name'],
+    deleteConnector: ['name'],
+    restartConnectorTask: ['name', 'count'],
+    testConnectInstance: ['name']
 };
 
 /** 显式登记动作函数（后注册覆盖前者）；非法入参仅告警不抛错。 */

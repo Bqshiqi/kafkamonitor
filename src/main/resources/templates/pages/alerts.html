@@ -266,41 +266,24 @@
         const id = document.getElementById('silenceRuleId').value;
         const minutes = parseInt(document.getElementById('silenceMinutes').value, 10) || 60;
         const reason = document.getElementById('silenceReason').value.trim();
-        try {
-          const res = await fetchWithTimeout('/api/alerts/rules/' + id + '/silence', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ minutes: minutes, reason: reason })
+        await window.kafkamonitor.mutate('POST', '/api/alerts/rules/' + id + '/silence',
+          { minutes: minutes, reason: reason }, {
+            okText: '已静默 ' + minutes + ' 分钟', failPrefix: '静默失败', errorPrefix: '请求失败',
+            onSuccess: function () {
+              const modal = bootstrap.Modal.getInstance(document.getElementById('silenceModal'));
+              if (modal) modal.hide();
+              loadAlerts();
+            }
           });
-          const data = await res.json();
-          if (data.success) {
-            showToast('已静默 ' + minutes + ' 分钟', 'success');
-            const modal = bootstrap.Modal.getInstance(document.getElementById('silenceModal'));
-            if (modal) modal.hide();
-            loadAlerts();
-          } else {
-            showToast('静默失败: ' + (data.error || ''), 'error');
-          }
-        } catch (e) {
-          showToast('请求失败: ' + e.message, 'error');
-        }
       }
 
       async function cancelSilence(id) {
         const ru = rulesCache.find(r => r.id === id);
         if (!confirm('确定取消「' + (ru ? ru.ruleName : '该规则') + '」的静默吗？\n取消后立即恢复告警评估与通知。')) return;
-        try {
-          const res = await fetchWithTimeout('/api/alerts/rules/' + id + '/silence', { method: 'DELETE' });
-          const data = await res.json();
-          if (data.success) {
-            showToast('已取消静默', 'success');
-            loadAlerts();
-          } else {
-            showToast('取消失败: ' + (data.error || ''), 'error');
-          }
-        } catch (e) {
-          showToast('请求失败: ' + e.message, 'error');
-        }
+        await window.kafkamonitor.mutate('DELETE', '/api/alerts/rules/' + id + '/silence', undefined, {
+          okText: '已取消静默', failPrefix: '取消失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadAlerts(); }
+        });
       }
 
       function renderChannels(channels) {
@@ -454,23 +437,21 @@
           suppressRelated: document.getElementById('ruleSuppressRelated').checked
         };
         if (!payload.ruleName) { showToast('请输入规则名称', 'error'); return; }
-        try {
-          const res = await fetch('/api/alerts/rules' + (id ? '/' + id : ''), {
-            method: id ? 'PUT' : 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (data.success) { bootstrap.Modal.getInstance(document.getElementById('ruleModal')).hide(); showToast(id ? '规则已更新' : '规则已创建', 'success'); loadAlerts(); }
-          else showToast('保存失败: ' + data.error, 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+        await window.kafkamonitor.mutate(id ? 'PUT' : 'POST', '/api/alerts/rules' + (id ? '/' + id : ''), payload, {
+          okText: id ? '规则已更新' : '规则已创建', failPrefix: '保存失败', errorPrefix: '请求失败',
+          onSuccess: function () {
+            bootstrap.Modal.getInstance(document.getElementById('ruleModal')).hide();
+            loadAlerts();
+          }
+        });
       }
 
       async function deleteRule(id) {
         if (!confirm('确认删除该规则？')) return;
-        const res = await fetch('/api/alerts/rules/' + id, { method: 'DELETE' });
-        const data = await res.json();
-        if (data.success) { showToast('已删除', 'success'); loadAlerts(); } else showToast('删除失败: ' + data.error, 'error');
+        await window.kafkamonitor.mutate('DELETE', '/api/alerts/rules/' + id, undefined, {
+          okText: '已删除', failPrefix: '删除失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadAlerts(); }
+        });
       }
 
       // ===== 渠道模态 =====
@@ -525,67 +506,63 @@
           enabled: document.getElementById('channelEnabled').checked
         };
         if (!payload.name) { showToast('请输入渠道名称', 'error'); return; }
-        try {
-          const res = await fetch('/api/alerts/notifications' + (id ? '/' + id : ''), {
-            method: id ? 'PUT' : 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (data.success) { bootstrap.Modal.getInstance(document.getElementById('channelModal')).hide(); showToast(id ? '渠道已更新' : '渠道已创建', 'success'); loadAlerts(); }
-          else showToast('保存失败: ' + data.error, 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+        await window.kafkamonitor.mutate(id ? 'PUT' : 'POST', '/api/alerts/notifications' + (id ? '/' + id : ''), payload, {
+          okText: id ? '渠道已更新' : '渠道已创建', failPrefix: '保存失败', errorPrefix: '请求失败',
+          onSuccess: function () {
+            bootstrap.Modal.getInstance(document.getElementById('channelModal')).hide();
+            loadAlerts();
+          }
+        });
       }
 
       async function deleteChannel(id) {
         if (!confirm('确认删除该渠道？')) return;
-        const res = await fetch('/api/alerts/notifications/' + id, { method: 'DELETE' });
-        const data = await res.json();
-        if (data.success) { showToast('已删除', 'success'); loadAlerts(); } else showToast('删除失败: ' + data.error, 'error');
+        await window.kafkamonitor.mutate('DELETE', '/api/alerts/notifications/' + id, undefined, {
+          okText: '已删除', failPrefix: '删除失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadAlerts(); }
+        });
       }
 
       async function testChannel(id) {
-        const res = await fetch('/api/alerts/test/' + id, { method: 'POST' });
-        const data = await res.json();
-        if (data.success) showToast(data.message || '测试通知已发送', 'success');
-        else showToast('测试失败: ' + data.error, 'error');
+        await window.kafkamonitor.mutate('POST', '/api/alerts/test/' + id, undefined, {
+          okText: function (d, r) { return r.message || '测试通知已发送'; },
+          failPrefix: '测试失败'
+        });
       }
 
       async function resolveEvent(id) {
-        const res = await fetch('/api/alerts/events/' + id + '/resolve', { method: 'POST' });
-        const data = await res.json();
-        if (data.success) { showToast('事件已恢复', 'success'); loadAlerts(); }
-        else showToast('操作失败: ' + data.error, 'error');
+        await window.kafkamonitor.mutate('POST', '/api/alerts/events/' + id + '/resolve', undefined, {
+          okText: '事件已恢复', failPrefix: '操作失败',
+          onSuccess: function () { loadAlerts(); }
+        });
       }
 
       async function markEventRead(id) {
-        try {
-          const res = await fetch('/api/alerts/events/' + id + '/read', { method: 'POST' });
-          const data = await res.json();
-          if (data.success) { loadAlerts(); }
-          else showToast('操作失败: ' + data.error, 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+        await window.kafkamonitor.mutate('POST', '/api/alerts/events/' + id + '/read', undefined, {
+          okText: null, failPrefix: '操作失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadAlerts(); }
+        });
       }
 
       // 一键已读：仅标记当前所选集群范围内的未读事件（未选集群时标记全部）
       async function markAllRead() {
-        try {
-          const url = '/api/alerts/events/read-all' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '');
-          const res = await fetch(url, { method: 'POST' });
-          const data = await res.json();
-          if (data.success) {
-            showToast(data.message || '已全部标记为已读', 'success');
+        const url = '/api/alerts/events/read-all' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '');
+        await window.kafkamonitor.mutate('POST', url, undefined, {
+          okText: function (d, r) { return r.message || '已全部标记为已读'; },
+          failPrefix: '操作失败', errorPrefix: '请求失败',
+          onSuccess: function () {
             loadAlerts();
             if (typeof refreshAlertBadge === 'function') refreshAlertBadge();
-          } else showToast('操作失败: ' + data.error, 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+          }
+        });
       }
 
       async function cleanupEvents() {
-        const res = await fetch('/api/alerts/events', { method: 'DELETE' });
-        const data = await res.json();
-        if (data.success) { showToast(data.message || '已清理', 'success'); loadAlerts(); }
-        else showToast('清理失败: ' + data.error, 'error');
+        await window.kafkamonitor.mutate('DELETE', '/api/alerts/events', undefined, {
+          okText: function (d, r) { return r.message || '已清理'; },
+          failPrefix: '清理失败',
+          onSuccess: function () { loadAlerts(); }
+        });
       }
 
       function condText(op) { return { GT: '>', GTE: '≥', LT: '<', LTE: '≤', EQ: '=' }[op] || op; }

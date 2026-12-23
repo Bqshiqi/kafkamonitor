@@ -255,23 +255,15 @@
         const btn = document.getElementById('aclSaveBtn');
         if (btn) btn.disabled = true;
         try {
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/acls', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+          await window.kafkamonitor.mutate('POST', API_BASE + '/' + currentCluster + '/acls', payload, {
+            okText: 'ACL 已添加', failPrefix: '添加失败', errorPrefix: '请求失败',
+            onSuccess: function () {
+              const modalEl = document.getElementById('aclModal');
+              const modal = bootstrap.Modal.getInstance(modalEl);
+              if (modal) modal.hide();
+              loadAcls();
+            }
           });
-          const data = await res.json();
-          if (data.success) {
-            showToast('ACL 已添加', 'success');
-            const modalEl = document.getElementById('aclModal');
-            const modal = bootstrap.Modal.getInstance(modalEl);
-            if (modal) modal.hide();
-            loadAcls();
-          } else {
-            showToast('添加失败: ' + (data.error || ''), 'error');
-          }
-        } catch (e) {
-          showToast('请求失败: ' + e.message, 'error');
         } finally {
           if (btn) btn.disabled = false;
         }
@@ -282,22 +274,15 @@
         if (!a) return;
         const desc = a.resourceType + ' / ' + (a.resourceName || '*') + ' / ' + a.principal + ' / ' + a.operation + ' / ' + a.permissionType;
         if (!confirm('确定删除该 ACL 吗？\n\n' + desc + '\n\n删除后对应主体将立即失去（或不再被拒绝）该权限。')) return;
-        try {
-          const qs = buildAclQuery({
-            principal: a.principal, resourceType: a.resourceType, resourceName: a.resourceName,
-            patternType: a.patternType, host: a.host, operation: a.operation, permissionType: a.permissionType
-          });
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/acls?' + qs, { method: 'DELETE' });
-          const data = await res.json();
-          if (data.success) {
-            showToast('已删除 ' + (data.data || 0) + ' 条 ACL', 'success');
-            loadAcls();
-          } else {
-            showToast('删除失败: ' + (data.error || ''), 'error');
-          }
-        } catch (e) {
-          showToast('请求失败: ' + e.message, 'error');
-        }
+        const qs = buildAclQuery({
+          principal: a.principal, resourceType: a.resourceType, resourceName: a.resourceName,
+          patternType: a.patternType, host: a.host, operation: a.operation, permissionType: a.permissionType
+        });
+        await window.kafkamonitor.mutate('DELETE', API_BASE + '/' + currentCluster + '/acls?' + qs, undefined, {
+          okText: function (d) { return '已删除 ' + (d || 0) + ' 条 ACL'; },
+          failPrefix: '删除失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadAcls(); }
+        });
       }
     </script>
     <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->

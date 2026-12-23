@@ -164,29 +164,21 @@
           payload.password = document.getElementById('userPassword').value;
           if (!payload.password) { showToast('请输入初始密码', 'error'); return; }
         }
-        try {
-          const res = await fetch('/api/users' + (id ? '/' + id : ''), {
-            method: id ? 'PUT' : 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (data.success) {
+        await window.kafkamonitor.mutate(id ? 'PUT' : 'POST', '/api/users' + (id ? '/' + id : ''), payload, {
+          okText: id ? '用户已更新' : '用户已创建', failPrefix: '保存失败', errorPrefix: '请求失败',
+          onSuccess: function () {
             bootstrap.Modal.getInstance(document.getElementById('userModal')).hide();
-            showToast(id ? '用户已更新' : '用户已创建', 'success');
             loadUsers();
-          } else showToast('保存失败: ' + (data.error || ''), 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+          }
+        });
       }
 
       async function deleteUser(id) {
         if (!confirm('确认删除该用户？')) return;
-        try {
-          const res = await fetch('/api/users/' + id, { method: 'DELETE' });
-          const data = await res.json();
-          if (data.success) { showToast('已删除', 'success'); loadUsers(); }
-          else showToast('删除失败: ' + (data.error || ''), 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+        await window.kafkamonitor.mutate('DELETE', '/api/users/' + id, undefined, {
+          okText: '已删除', failPrefix: '删除失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadUsers(); }
+        });
       }
 
       function openResetPwd(id) {
@@ -199,27 +191,22 @@
         const id = document.getElementById('resetUserId').value;
         const newPassword = document.getElementById('resetNewPassword').value;
         if (!newPassword) { showToast('请输入新密码', 'error'); return; }
-        try {
-          const res = await fetch('/api/users/' + id + '/reset-password', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ newPassword: newPassword })
+        await window.kafkamonitor.mutate('POST', '/api/users/' + id + '/reset-password',
+          { newPassword: newPassword }, {
+            okText: function (d, r) { return r.message || '密码已重置'; },
+            failPrefix: '重置失败', errorPrefix: '请求失败',
+            onSuccess: function () {
+              bootstrap.Modal.getInstance(document.getElementById('resetPwdModal')).hide();
+              loadUsers();
+            }
           });
-          const data = await res.json();
-          if (data.success) {
-            bootstrap.Modal.getInstance(document.getElementById('resetPwdModal')).hide();
-            showToast(data.message || '密码已重置', 'success');
-            loadUsers();
-          } else showToast('重置失败: ' + (data.error || ''), 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
       }
 
       async function unlockUser(id) {
-        try {
-          const res = await fetch('/api/users/' + id + '/unlock', { method: 'POST' });
-          const data = await res.json();
-          if (data.success) { showToast('已解除锁定', 'success'); loadUsers(); }
-          else showToast('操作失败: ' + (data.error || ''), 'error');
-        } catch (e) { showToast('请求失败: ' + e.message, 'error'); }
+        await window.kafkamonitor.mutate('POST', '/api/users/' + id + '/unlock', undefined, {
+          okText: '已解除锁定', failPrefix: '操作失败', errorPrefix: '请求失败',
+          onSuccess: function () { loadUsers(); }
+        });
       }
     </script>
     <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->

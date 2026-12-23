@@ -325,7 +325,7 @@
 
     <script type="module">
       import { currentCluster } from '/js/shared/cluster-context.js';
-      import { fetchWithTimeout } from '/js/shared/http-request.js';
+      import { fetchWithTimeout, mutate } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
       import { escapeHtml, formatNumber } from '/js/shared/dom-utils.js';
       import { showToast } from '/js/shared/feedback.js';
@@ -1011,23 +1011,17 @@
           btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中...';
         }
         try {
-          const res = await fetchWithTimeout('/api/consumption/config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-          }, 30000);
-          const data = await res.json();
-          if (!data.success) {
-            showToast('保存失败：' + (data.error || ''), 'error');
-            return;
-          }
-          showToast('统计范围已保存，从下一次采集开始生效', 'success');
-          const modalEl = document.getElementById('csConfigModal');
-          const m = bootstrap.Modal.getInstance(modalEl);
-          if (m) m.hide();
-          await initConsumptionStatPage();
-        } catch (e) {
-          showToast('保存失败：' + e.message, 'error');
+          await mutate('PUT', '/api/consumption/config', body, {
+            timeoutMs: 30000,
+            okText: '统计范围已保存，从下一次采集开始生效',
+            failPrefix: '保存失败：', errorPrefix: '保存失败：',
+            onSuccess: async function () {
+              const modalEl = document.getElementById('csConfigModal');
+              const m = bootstrap.Modal.getInstance(modalEl);
+              if (m) m.hide();
+              await initConsumptionStatPage();
+            }
+          });
         } finally {
           if (btn) {
             btn.disabled = false;
