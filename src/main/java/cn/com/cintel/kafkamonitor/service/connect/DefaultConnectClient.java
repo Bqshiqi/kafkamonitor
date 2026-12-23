@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 /**
  * Kafka Connect REST API 的默认出站 adapter。
@@ -139,43 +138,20 @@ public class DefaultConnectClient implements ConnectClient {
         String type = configResp != null && configResp.get("type") != null
                 ? String.valueOf(configResp.get("type")) : null;
 
-        String state = null;
-        String workerId = null;
-        String trace = null;
-        if (statusResp != null && statusResp.get("connector") != null) {
-            Map<String, Object> connStatus = (Map<String, Object>) statusResp.get("connector");
-            state = connStatus.get("state") != null ? String.valueOf(connStatus.get("state")) : null;
-            workerId = connStatus.get("worker_id") != null ? String.valueOf(connStatus.get("worker_id")) : null;
-            trace = connStatus.get("trace") != null ? String.valueOf(connStatus.get("trace")) : null;
-        }
-
-        List<TaskInfo> tasks = new ArrayList<>();
-        if (statusResp != null && statusResp.get("tasks") instanceof List) {
-            List<Map<String, Object>> taskList = (List<Map<String, Object>>) statusResp.get("tasks");
-            for (Map<String, Object> t : taskList) {
-                tasks.add(TaskInfo.builder()
-                        .id(t.get("id") != null ? ((Number) t.get("id")).intValue() : 0)
-                        .state(t.get("state") != null ? String.valueOf(t.get("state")) : null)
-                        .workerId(t.get("worker_id") != null ? String.valueOf(t.get("worker_id")) : null)
-                        .trace(t.get("trace") != null ? String.valueOf(t.get("trace")) : null)
-                        .build());
-            }
-        }
-
-        Map<String, String> config = null;
-        if (configResp != null && configResp.get("config") instanceof Map) {
-            config = ((Map<String, Object>) configResp.get("config")).entrySet().stream()
-                    .collect(Collectors.toMap(Map.Entry::getKey, e -> String.valueOf(e.getValue())));
-        }
+        ConnectResponseDecoder.ConnectorStatus status = ConnectResponseDecoder.decodeStatus(statusResp);
+        List<TaskInfo> tasks = ConnectResponseDecoder.decodeTasks(
+                statusResp != null ? statusResp.get("tasks") : null);
+        Map<String, String> config = ConnectResponseDecoder.decodeConfig(
+                configResp != null ? configResp.get("config") : null);
 
         return ConnectorInfo.builder()
                 .name(name)
                 .type(type)
-                .state(state)
-                .workerId(workerId)
+                .state(status.state())
+                .workerId(status.workerId())
                 .config(config)
                 .tasks(tasks)
-                .trace(trace)
+                .trace(status.trace())
                 .build();
     }
 
@@ -253,23 +229,11 @@ public class DefaultConnectClient implements ConnectClient {
 
     /** 列出可用的 Connector 插件 */
     @Override
-    @SuppressWarnings("unchecked")
     public List<ConnectorPluginInfo> listConnectorPlugins(String clusterName, String connectName) {
-        var response = buildClient(clusterName, connectName).get()
+        List<?> response = buildClient(clusterName, connectName).get()
                 .uri("/connector-plugins")
                 .retrieve()
                 .body(List.class);
-        List<ConnectorPluginInfo> result = new ArrayList<>();
-        if (response != null) {
-            for (Object o : response) {
-                Map<String, Object> m = (Map<String, Object>) o;
-                result.add(ConnectorPluginInfo.builder()
-                        .className(m.get("class") != null ? String.valueOf(m.get("class")) : null)
-                        .type(m.get("type") != null ? String.valueOf(m.get("type")) : null)
-                        .version(m.get("version") != null ? String.valueOf(m.get("version")) : null)
-                        .build());
-            }
-        }
-        return result;
+        return ConnectResponseDecoder.decodePlugins(response);
     }
 }
