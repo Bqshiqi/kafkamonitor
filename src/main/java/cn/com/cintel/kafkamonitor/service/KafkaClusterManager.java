@@ -10,6 +10,7 @@ import cn.com.cintel.kafkamonitor.entity.TopicRecord;
 import cn.com.cintel.kafkamonitor.entity.MetricsSnapshot;
 import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
+import cn.com.cintel.kafkamonitor.service.admin.BrokerStateProjector;
 import cn.com.cintel.kafkamonitor.service.admin.ClusterOpsModule;
 import cn.com.cintel.kafkamonitor.service.admin.ConsumerGroupModule;
 import cn.com.cintel.kafkamonitor.service.admin.OpsRequestCodec;
@@ -122,8 +123,7 @@ public class KafkaClusterManager {
      */
     public List<BrokerInfo> getBrokers(String clusterName) throws ExecutionException, InterruptedException {
         // 1. 一次 describeCluster（带显式超时）；失败则降级为「沿用数据库上次状态」
-        Set<Integer> onlineIds = new LinkedHashSet<>();
-        Map<Integer, Node> onlineNodeMap = new LinkedHashMap<>();
+        List<BrokerStateProjector.ProbeNode> onlineNodes = new ArrayList<>();
         int controllerId = -1;
         boolean probeOk = false;
         try {
@@ -134,8 +134,8 @@ public class KafkaClusterManager {
             controllerId = (controllerNode != null) ? controllerNode.id() : -1;
             Collection<Node> clusterNodes = result.nodes().get(BROKER_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             for (Node node : clusterNodes) {
-                onlineIds.add(node.id());
-                onlineNodeMap.put(node.id(), node);
+                onlineNodes.add(new BrokerStateProjector.ProbeNode(
+                        node.id(), node.host(), node.port(), node.rack()));
             }
             probeOk = true;
             if (unreachableClusters.remove(clusterName)) {
@@ -150,106 +150,18 @@ public class KafkaClusterManager {
             }
         }
 
-        // 2. 从数据库加载已知节点
+        // 2. 从数据库加载已知节点，交由纯投影器合并状态与落库规则
         List<BrokerNode> dbNodes = brokerNodeRepository.findByClusterName(clusterName);
-        Map<Integer, BrokerNode> dbNodeMap = new LinkedHashMap<>();
-        for (BrokerNode dbn : dbNodes) {
-            dbNodeMap.put(dbn.getBrokerId(), dbn);
-        }
+        BrokerStateProjector.ProbeResult probe = probeOk
+                ? new BrokerStateProjector.ProbeResult(true, controllerId, onlineNodes)
+                : BrokerStateProjector.ProbeResult.failed(onlineNodes);
+        BrokerStateProjector.Projection projection = BrokerStateProjector.project(
+                clusterName, probe, dbNodes, java.time.LocalDateTime.now());
 
-        // 3. 合并节点 ID：数据库已知节点 ∪ 集群在线节点
-        Set<Integer> allIds = new LinkedHashSet<>();
-        allIds.addAll(dbNodeMap.keySet());
-        allIds.addAll(onlineIds);
+        // 3. 立即持久化状态（不再等到方法末尾，避免中途异常导致状态丢失）
+        persistBrokerNodes(clusterName, projection.nodesToSave());
 
-        // 4. 判定状态并构建结果
-        List<BrokerInfo> brokers = new ArrayList<>();
-        List<BrokerNode> toSave = new ArrayList<>();
-
-        for (Integer brokerId : allIds) {
-            BrokerNode dbNode = dbNodeMap.get(brokerId);
-            Node onlineNode = onlineNodeMap.get(brokerId);
-
-            String status;
-            if (probeOk) {
-                status = (onlineNode != null) ? "online" : "offline";
-            } else {
-                // 集群不可达：全部节点置为离线；恢复后由下一次探测重新置为在线
-                status = "offline";
-            }
-
-            boolean isController = probeOk && brokerId == controllerId;
-
-            // host/port/rack：在线优先取实时元数据，离线或探测失败保留数据库值
-            String host;
-            int port;
-            String rack;
-            if (onlineNode != null) {
-                host = onlineNode.host();
-                port = onlineNode.port();
-                rack = onlineNode.rack();
-            } else if (dbNode != null) {
-                host = dbNode.getHost();
-                port = dbNode.getPort();
-                rack = dbNode.getRack();
-            } else {
-                host = "unknown";
-                port = -1;
-                rack = null;
-            }
-
-            brokers.add(BrokerInfo.builder()
-                    .id(brokerId)
-                    .host(host)
-                    .port(port)
-                    .rack(rack)
-                    .status(status)
-                    .controller(isController)
-                    .build());
-
-            toSave.add(buildNodeToSave(clusterName, brokerId, host, port, rack, status, isController, dbNode));
-        }
-
-        // 5. 立即持久化状态（不再等到方法末尾，避免中途异常导致状态丢失）
-        persistBrokerNodes(clusterName, toSave);
-
-        return brokers;
-    }
-
-    /**
-     * 构建待保存的 BrokerNode（不在线的只更新状态）
-     */
-    private BrokerNode buildNodeToSave(String clusterName, int brokerId, String host,
-                                        int port, String rack, String status,
-                                        boolean isController, BrokerNode existing) {
-        if (existing != null) {
-            if ("online".equals(status)) {
-                // 在线：更新全部字段
-                existing.setHost(host);
-                existing.setPort(port);
-                existing.setRack(rack);
-                existing.setStatus(status);
-                existing.setIsController(isController);
-                existing.setLastCheckTime(java.time.LocalDateTime.now());
-            } else {
-                // 离线：只更新状态和时间，保留原有 host/port
-                existing.setStatus(status);
-                existing.setIsController(isController);
-                existing.setLastCheckTime(java.time.LocalDateTime.now());
-            }
-            return existing;
-        } else {
-            return BrokerNode.builder()
-                    .clusterName(clusterName)
-                    .brokerId(brokerId)
-                    .host(host)
-                    .port(port)
-                    .rack(rack)
-                    .status(status)
-                    .isController(isController)
-                    .lastCheckTime(java.time.LocalDateTime.now())
-                    .build();
-        }
+        return projection.brokers();
     }
 
     /**

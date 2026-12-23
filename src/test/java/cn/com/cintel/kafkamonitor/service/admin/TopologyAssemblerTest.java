@@ -71,6 +71,14 @@ class TopologyAssemblerTest {
         return (T) o;
     }
 
+    private static Map<String, Object> map(Object o) {
+        return cast(o);
+    }
+
+    private static List<Map<String, Object>> maps(Object o) {
+        return cast(o);
+    }
+
     @Test
     void toTopology_returnsFourKeysAndCorrectNodesLinksStats() {
         Map<String, Object> result = assembler.toTopology(sampleTopics(), sampleGroups());
@@ -219,5 +227,92 @@ class TopologyAssemblerTest {
             assertEquals(4, assembler.toTopology(null, null).size());
             assertEquals(2, assembler.toTopicsOverview(null, null).size());
         });
+    }
+
+    @Test
+    void typedIntermediateRecords_produceEquivalentMapViews() {
+        TopologyAssembler.TopicLink link = new TopologyAssembler.TopicLink(
+                "orders", Arrays.asList(0, 1), 300L, 230L, 70L);
+        Map<String, Object> detail = link.toDetailMap();
+        assertEquals(Arrays.asList("topic", "partitions", "partitionCount", "totalOffset", "committedOffset", "lag"),
+                new ArrayList<>(detail.keySet()));
+        assertEquals(Arrays.asList("topic", "group", "partitions", "partitionCount",
+                        "totalOffset", "committedOffset", "lag"),
+                new ArrayList<>(link.toLinkMap("g1").keySet()));
+        assertEquals("g1", link.toLinkMap("g1").get("group"));
+        assertEquals(70L, detail.get("lag"));
+
+        TopologyAssembler.TopicOverviewNode node = new TopologyAssembler.TopicOverviewNode(
+                "orders", false, 2, 2, 300L, Collections.emptyList(),
+                new ArrayList<>(List.of(new TopologyAssembler.TopicConsumer("g1", "Stable", 2, link))));
+        assertEquals(70L, node.totalLag());
+        assertTrue(node.subscribed());
+        Map<String, Object> nodeMap = node.toDetailMap();
+        assertEquals(Arrays.asList("name", "internal", "partitionCount", "replicationFactor",
+                        "totalMessages", "partitions", "consumerGroupCount", "totalLag", "consumers"),
+                new ArrayList<>(nodeMap.keySet()));
+        assertEquals(1, nodeMap.get("consumerGroupCount"));
+        assertEquals(70L, nodeMap.get("totalLag"));
+        Map<String, Object> consumer = maps(nodeMap.get("consumers")).get(0);
+        assertEquals(Arrays.asList("groupId", "state", "memberCount", "partitionCount",
+                        "partitions", "totalOffset", "committedOffset", "lag"),
+                new ArrayList<>(consumer.keySet()));
+        assertEquals(70L, consumer.get("lag"));
+        assertEquals(230L, consumer.get("committedOffset"));
+    }
+
+    @Test
+    void outputMapKeyOrder_isPreservedAcrossBothViews() {
+        Map<String, Object> topo = assembler.toTopology(sampleTopics(), sampleGroups());
+        // 顶层结果沿用原 HashMap 契约，仅断言键集合；内部 LinkedHashMap 断言精确键序
+        assertEquals(4, topo.size());
+        assertTrue(topo.keySet().containsAll(Arrays.asList("topics", "groups", "links", "stats")));
+        Map<String, Object> topicNode = maps(topo.get("topics")).get(0);
+        assertEquals(Arrays.asList("name", "internal", "partitionCount", "totalOffset"),
+                new ArrayList<>(topicNode.keySet()));
+        Map<String, Object> groupNode = maps(topo.get("groups")).get(0);
+        assertEquals(Arrays.asList("groupId", "state", "protocol", "memberCount", "topicCount",
+                        "partitionCount", "totalOffset", "committedOffset", "lag", "topics"),
+                new ArrayList<>(groupNode.keySet()));
+        Map<String, Object> groupTopic = maps(groupNode.get("topics")).get(0);
+        assertEquals(Arrays.asList("topic", "partitions", "partitionCount", "totalOffset", "committedOffset", "lag"),
+                new ArrayList<>(groupTopic.keySet()));
+        Map<String, Object> link = maps(topo.get("links")).get(0);
+        assertEquals(Arrays.asList("topic", "group", "partitions", "partitionCount",
+                        "totalOffset", "committedOffset", "lag"),
+                new ArrayList<>(link.keySet()));
+        assertEquals(Arrays.asList("topicCount", "groupCount", "linkCount", "totalLag"),
+                new ArrayList<>(map(topo.get("stats")).keySet()));
+
+        Map<String, Object> overview = assembler.toTopicsOverview(sampleTopics(), sampleGroups());
+        assertEquals(2, overview.size());
+        assertTrue(overview.keySet().containsAll(Arrays.asList("topics", "stats")));
+        assertEquals(Arrays.asList("name", "internal", "partitionCount", "replicationFactor",
+                        "totalMessages", "partitions", "consumerGroupCount", "totalLag", "consumers"),
+                new ArrayList<>(maps(overview.get("topics")).get(0).keySet()));
+        assertEquals(Arrays.asList("topicCount", "subscribedCount", "unsubscribedCount",
+                        "groupCount", "linkCount", "totalLag"),
+                new ArrayList<>(map(overview.get("stats")).keySet()));
+    }
+
+    @Test
+    void dualTotalLagSemantics_remainDistinctForUnmatchedTopics() {
+        List<TopicInfo> topics = Collections.singletonList(
+                topic("orders", false, part(0, 1, Collections.singletonList(1), 0, 100)));
+        ConsumerGroupInfo g = ConsumerGroupInfo.builder()
+                .groupId("g").state("Stable").members(members(1))
+                .offsets(Arrays.asList(
+                        off("orders", 0, 100, 93, 7),
+                        off("ghost", 0, 50, 45, 5)))
+                .build();
+
+        Map<String, Object> topoStats = map(assembler.toTopology(topics, List.of(g)).get("stats"));
+        Map<String, Object> overviewStats = map(assembler.toTopicsOverview(topics, List.of(g)).get("stats"));
+        // 拓扑按 group 汇总：含未匹配 Topic 的连线 (7 + 5)
+        assertEquals(12L, topoStats.get("totalLag"));
+        // 概览按匹配 link 累加：只计 orders (7)
+        assertEquals(7L, overviewStats.get("totalLag"));
+        Map<String, Object> ordersNode = maps(assembler.toTopicsOverview(topics, List.of(g)).get("topics")).get(0);
+        assertEquals(7L, ordersNode.get("totalLag"));
     }
 }

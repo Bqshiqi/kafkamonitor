@@ -48,6 +48,92 @@ public class TopologyAssembler {
         private long lag;
     }
 
+    /** 单条 (group, topic) 连线的 typed 中间态，替代裸 Map 拼接。 */
+    public record TopicLink(String topic, List<Integer> partitions, long totalOffset,
+                            long committedOffset, long lag) {
+        /** 组内 Topic 明细（拓扑 groups[].topics[]） */
+        public Map<String, Object> toDetailMap() {
+            Map<String, Object> td = new LinkedHashMap<>();
+            td.put("topic", topic);
+            td.put("partitions", partitions);
+            td.put("partitionCount", partitions.size());
+            td.put("totalOffset", totalOffset);
+            td.put("committedOffset", committedOffset);
+            td.put("lag", lag);
+            return td;
+        }
+
+        /** 拓扑连线（拓扑 links[]） */
+        public Map<String, Object> toLinkMap(String groupId) {
+            Map<String, Object> link = new LinkedHashMap<>();
+            link.put("topic", topic);
+            link.put("group", groupId);
+            link.put("partitions", partitions);
+            link.put("partitionCount", partitions.size());
+            link.put("totalOffset", totalOffset);
+            link.put("committedOffset", committedOffset);
+            link.put("lag", lag);
+            return link;
+        }
+    }
+
+    /** 概览视图中单个 Topic 的消费者条目（由 TopicLink + 组元数据构成）。 */
+    public record TopicConsumer(String groupId, String state, int memberCount, TopicLink link) {
+        public Map<String, Object> toMap() {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("groupId", groupId);
+            c.put("state", state);
+            c.put("memberCount", memberCount);
+            c.put("partitionCount", link.partitions().size());
+            c.put("partitions", link.partitions());
+            c.put("totalOffset", link.totalOffset());
+            c.put("committedOffset", link.committedOffset());
+            c.put("lag", link.lag());
+            return c;
+        }
+    }
+
+    /** 概览视图中单个 Topic 的 typed 中间态；消费者列表与 totalLag 由 typed 字段派生。 */
+    public record TopicOverviewNode(String name, boolean internal, int partitionCount,
+                                    int replicationFactor, long totalMessages,
+                                    List<Map<String, Object>> partitions,
+                                    List<TopicConsumer> consumers) {
+        /** 概览按匹配 link 累加的 totalLag（与拓扑按 group 汇总的口径并存的双 lag 语义） */
+        public long totalLag() {
+            long sum = 0;
+            for (TopicConsumer c : consumers) {
+                sum += c.link().lag();
+            }
+            return sum;
+        }
+
+        public boolean subscribed() {
+            return !consumers.isEmpty();
+        }
+
+        public Map<String, Object> toDetailMap() {
+            List<Map<String, Object>> consumerMaps = new ArrayList<>(consumers.size());
+            for (TopicConsumer c : consumers) {
+                consumerMaps.add(c.toMap());
+            }
+            Map<String, Object> tm = new LinkedHashMap<>();
+            tm.put("name", name);
+            tm.put("internal", internal);
+            tm.put("partitionCount", partitionCount);
+            tm.put("replicationFactor", replicationFactor);
+            tm.put("totalMessages", totalMessages);
+            tm.put("partitions", partitions);
+            tm.put("consumerGroupCount", consumers.size());
+            tm.put("totalLag", totalLag());
+            tm.put("consumers", consumerMaps);
+            return tm;
+        }
+    }
+
+    private static TopicLink toTopicLink(GroupAggregate ga, TopicAggregate ta) {
+        return new TopicLink(ta.topic, ta.partitions, ta.totalOffset, ta.committedOffset, ta.lag);
+    }
+
     /**
      * 共享聚合：按消费者组、再按 Topic 汇总 total/committed/lag 与排序后的分区列表。
      * 单个组聚合失败（数据缺失/null）则跳过该组，不抛异常。
@@ -135,28 +221,13 @@ public class TopologyAssembler {
             int groupPartitions = 0;
             List<Map<String, Object>> topicDetails = new ArrayList<>();
             for (TopicAggregate ta : ga.topics) {
-                groupTotal += ta.totalOffset;
-                groupCommitted += ta.committedOffset;
-                groupPartitions += ta.partitionCount;
+                TopicLink link = toTopicLink(ga, ta);
+                groupTotal += link.totalOffset();
+                groupCommitted += link.committedOffset();
+                groupPartitions += link.partitions().size();
 
-                Map<String, Object> td = new LinkedHashMap<>();
-                td.put("topic", ta.topic);
-                td.put("partitions", ta.partitions);
-                td.put("partitionCount", ta.partitionCount);
-                td.put("totalOffset", ta.totalOffset);
-                td.put("committedOffset", ta.committedOffset);
-                td.put("lag", ta.lag);
-                topicDetails.add(td);
-
-                Map<String, Object> link = new LinkedHashMap<>();
-                link.put("topic", ta.topic);
-                link.put("group", ga.groupId);
-                link.put("partitions", ta.partitions);
-                link.put("partitionCount", ta.partitionCount);
-                link.put("totalOffset", ta.totalOffset);
-                link.put("committedOffset", ta.committedOffset);
-                link.put("lag", ta.lag);
-                links.add(link);
+                topicDetails.add(link.toDetailMap());
+                links.add(link.toLinkMap(ga.groupId));
             }
 
             Map<String, Object> gn = new LinkedHashMap<>();
@@ -192,8 +263,8 @@ public class TopologyAssembler {
     public Map<String, Object> toTopicsOverview(List<TopicInfo> topics, List<ConsumerGroupInfo> groups) {
         Map<String, Object> result = new HashMap<>();
 
-        List<Map<String, Object>> topicNodes = new ArrayList<>();
-        Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+        List<TopicOverviewNode> topicNodes = new ArrayList<>();
+        Map<String, TopicOverviewNode> byName = new LinkedHashMap<>();
         try {
             if (topics != null) {
                 for (TopicInfo t : topics) {
@@ -215,18 +286,11 @@ public class TopologyAssembler {
                             partitions.add(pm);
                         }
                     }
-                    Map<String, Object> tm = new LinkedHashMap<>();
-                    tm.put("name", t.getName());
-                    tm.put("internal", t.isInternal());
-                    tm.put("partitionCount", partitionCount);
-                    tm.put("replicationFactor", replicationFactor);
-                    tm.put("totalMessages", totalMessages);
-                    tm.put("partitions", partitions);
-                    tm.put("consumerGroupCount", 0);
-                    tm.put("totalLag", 0L);
-                    tm.put("consumers", new ArrayList<Map<String, Object>>());
-                    topicNodes.add(tm);
-                    byName.put(t.getName(), tm);
+                    TopicOverviewNode node = new TopicOverviewNode(
+                            t.getName(), t.isInternal(), partitionCount, replicationFactor,
+                            totalMessages, partitions, new ArrayList<>());
+                    topicNodes.add(node);
+                    byName.put(node.name(), node);
                 }
             }
         } catch (Exception e) {
@@ -239,33 +303,21 @@ public class TopologyAssembler {
         for (GroupAggregate ga : aggregateByGroupAndTopic(groups)) {
             if (ga.topics.isEmpty()) continue;
             for (TopicAggregate ta : ga.topics) {
-                Map<String, Object> owner = byName.get(ta.topic);
+                TopicOverviewNode owner = byName.get(ta.topic);
                 if (owner == null) continue;
 
+                TopicLink link = toTopicLink(ga, ta);
                 linkCount++;
-                globalLag += ta.lag;
-
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> consumers = (List<Map<String, Object>>) owner.get("consumers");
-                Map<String, Object> c = new LinkedHashMap<>();
-                c.put("groupId", ga.groupId);
-                c.put("state", ga.state);
-                c.put("memberCount", ga.memberCount);
-                c.put("partitionCount", ta.partitionCount);
-                c.put("partitions", ta.partitions);
-                c.put("totalOffset", ta.totalOffset);
-                c.put("committedOffset", ta.committedOffset);
-                c.put("lag", ta.lag);
-                consumers.add(c);
-
-                owner.put("consumerGroupCount", consumers.size());
-                owner.put("totalLag", ((Number) owner.get("totalLag")).longValue() + ta.lag);
+                globalLag += link.lag();
+                owner.consumers().add(new TopicConsumer(ga.groupId, ga.state, ga.memberCount, link));
             }
         }
 
         int subscribed = 0;
-        for (Map<String, Object> t : topicNodes) {
-            if (((Number) t.get("consumerGroupCount")).intValue() > 0) subscribed++;
+        List<Map<String, Object>> topicMaps = new ArrayList<>(topicNodes.size());
+        for (TopicOverviewNode node : topicNodes) {
+            if (node.subscribed()) subscribed++;
+            topicMaps.add(node.toDetailMap());
         }
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("topicCount", topicNodes.size());
@@ -275,7 +327,7 @@ public class TopologyAssembler {
         stats.put("linkCount", linkCount);
         stats.put("totalLag", globalLag);
 
-        result.put("topics", topicNodes);
+        result.put("topics", topicMaps);
         result.put("stats", stats);
         return result;
     }
