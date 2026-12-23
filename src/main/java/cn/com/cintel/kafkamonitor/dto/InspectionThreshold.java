@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.dto;
 
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -24,10 +25,10 @@ public class InspectionThreshold {
     public static final String DIR_LOWER = "lower";
     public static final String DIR_NONE = "none";
 
-    public static final String STATUS_PASS = "PASS";
-    public static final String STATUS_WARN = "WARN";
-    public static final String STATUS_FAIL = "FAIL";
-    public static final String STATUS_COLLECT_FAILED = "COLLECT_FAILED";
+    public static final String STATUS_PASS = InspectionStatus.PASS;
+    public static final String STATUS_WARN = InspectionStatus.WARN;
+    public static final String STATUS_FAIL = InspectionStatus.FAIL;
+    public static final String STATUS_COLLECT_FAILED = InspectionStatus.COLLECT_FAILED;
 
     private String dir = DIR_UPPER;
 

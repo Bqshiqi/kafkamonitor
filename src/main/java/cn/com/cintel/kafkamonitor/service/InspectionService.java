@@ -19,6 +19,8 @@ import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionItemRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionReportRepository;
 import cn.com.cintel.kafkamonitor.service.admin.ClusterReadPort;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionScorer;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +46,14 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_CLUSTER;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_GROUP;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_PERF;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_TOPIC;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus.COLLECT_FAILED;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus.FAIL;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus.PASS;
+import static cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus.WARN;
 
 /**
  * 巡检报告服务：手动/定时巡检、阈值配置驱动的判定、评分结论与结果落库。
@@ -62,32 +72,6 @@ import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
 public class InspectionService {
 
     private static final Logger log = LoggerFactory.getLogger(InspectionService.class);
-
-    // ==================== 状态 ====================
-    private static final String PASS = "PASS";
-    private static final String WARN = "WARN";
-    private static final String FAIL = "FAIL";
-    private static final String COLLECT_FAILED = "COLLECT_FAILED";
-
-    // ==================== 维度 ====================
-    private static final String CAT_CLUSTER = "CLUSTER";
-    private static final String CAT_TOPIC = "TOPIC";
-    private static final String CAT_GROUP = "GROUP";
-    private static final String CAT_PERF = "PERF";
-
-    /** 维度定义：编码 / 名称 / 权重（系统固定值） */
-    private record Dim(String code, String name, int weight) {}
-
-    private static final List<Dim> DIMENSIONS = List.of(
-            new Dim(CAT_CLUSTER, "集群与 Broker", 30),
-            new Dim(CAT_TOPIC, "Topic 与副本", 20),
-            new Dim(CAT_GROUP, "消费组与积压", 25),
-            new Dim(CAT_PERF, "性能与稳定性", 25));
-
-    private static final String SEV_CRITICAL = "严重";
-
-    /** 严重级失败项触发总分封顶值 */
-    private static final int CAP_SCORE = 74;
 
     /** RF 配置级检查的 Topic 数上限（避免巡检耗时过长） */
     private static final int MAX_RF_CONFIG_CHECK = 50;
@@ -199,14 +183,14 @@ public class InspectionService {
             InspectionItemConfigView cfg = cfgs.get(code);
             if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
             String status = cfg.getThreshold().evaluate(value);
-            out.add(build(category, cfg, status, metric == null ? "-" : metric,
-                    statusMsg(status, passMsg, warnMsg, failMsg, cfMsg)));
+            out.add(build(category, cfg, status, metric == null ? InspectionStatus.EMPTY_TEXT : metric,
+                    InspectionStatus.messageFor(status, passMsg, warnMsg, failMsg, cfMsg)));
         }
 
         /** 数值型巡检项（自动格式化 metric = 值 + 单位） */
         void addNum(String category, String code, String unit, Double value,
                     String passMsg, String warnMsg, String failMsg, String cfMsg) {
-            String metric = value == null ? "-" : fmt1(value) + (unit == null ? "" : unit);
+            String metric = value == null ? InspectionStatus.EMPTY_TEXT : fmt1(value) + (unit == null ? "" : unit);
             add(category, code, metric, value, passMsg, warnMsg, failMsg, cfMsg);
         }
 
@@ -216,25 +200,12 @@ public class InspectionService {
             InspectionItemConfigView cfg = cfgs.get(code);
             if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
             String st = status == null ? COLLECT_FAILED : status;
-            out.add(build(category, cfg, st, metric == null ? "-" : metric,
-                    statusMsg(st, passMsg, warnMsg, failMsg, cfMsg)));
+            out.add(build(category, cfg, st, metric == null ? InspectionStatus.EMPTY_TEXT : metric,
+                    InspectionStatus.messageFor(st, passMsg, warnMsg, failMsg, cfMsg)));
         }
 
         List<InspectionItemResult> results() {
             return out;
-        }
-
-        private static String statusMsg(String status, String passMsg, String warnMsg, String failMsg, String cfMsg) {
-            return switch (status) {
-                case PASS -> nz(passMsg);
-                case WARN -> nz(warnMsg);
-                case FAIL -> nz(failMsg);
-                default -> nz(cfMsg);
-            };
-        }
-
-        private static String nz(String s) {
-            return s == null ? "-" : s;
         }
     }
 
@@ -242,7 +213,7 @@ public class InspectionService {
                                               String metricValue, String message) {
         return InspectionItemResult.builder()
                 .category(category)
-                .categoryName(cfg.getCategoryName() != null ? cfg.getCategoryName() : dimName(category))
+                .categoryName(cfg.getCategoryName() != null ? cfg.getCategoryName() : InspectionScorer.dimName(category))
                 .itemCode(cfg.getItemCode())
                 .itemName(cfg.getItemName())
                 .severity(cfg.getSeverity())
@@ -250,7 +221,7 @@ public class InspectionService {
                 .metricValue(metricValue)
                 .status(status)
                 .message(message)
-                .suggestion(PASS.equals(status) ? "-" : cfg.getSuggestion())
+                .suggestion(PASS.equals(status) ? InspectionStatus.EMPTY_TEXT : cfg.getSuggestion())
                 .build();
     }
 
@@ -379,7 +350,7 @@ public class InspectionService {
                 .endTime(r.getEndTime())
                 .durationMs(r.getDurationMs() == null ? 0L : r.getDurationMs())
                 .capped(Boolean.TRUE.equals(r.getCapped()))
-                .dimensions(aggregateDimensions(items))
+                .dimensions(InspectionScorer.aggregateDimensions(items))
                 .build();
     }
 
@@ -882,105 +853,32 @@ public class InspectionService {
     private InspectionReportResult buildReport(String cluster, String triggerType, String rangeType,
                                                LocalDateTime start, LocalDateTime end,
                                                List<InspectionItemResult> items) {
-        List<InspectionDimensionResult> dims = aggregateDimensions(items);
-
-        double weightedSum = 0, weightSum = 0;
-        for (InspectionDimensionResult d : dims) {
-            boolean scorable = (d.getPassedCount() + d.getWarnCount() + d.getFailedCount()) > 0;
-            if (!scorable) continue;
-            weightedSum += d.getScore() * (double) d.getWeight();
-            weightSum += d.getWeight();
-        }
-        int score = weightSum > 0 ? (int) Math.round(weightedSum / weightSum) : 0;
-
-        boolean capped = false;
-        boolean criticalFail = items.stream()
-                .anyMatch(i -> SEV_CRITICAL.equals(i.getSeverity()) && FAIL.equals(i.getStatus()));
-        if (criticalFail && score > CAP_SCORE) {
-            score = CAP_SCORE;
-            capped = true;
-        }
-
-        int passedCount = (int) items.stream().filter(i -> PASS.equals(i.getStatus())).count();
-        int warnCount = (int) items.stream().filter(i -> WARN.equals(i.getStatus())).count();
-        int failedCount = (int) items.stream().filter(i -> FAIL.equals(i.getStatus())).count();
-        int collectFailedCount = items.size() - passedCount - warnCount - failedCount;
+        InspectionScorer.ScoreResult sc = InspectionScorer.evaluate(items);
 
         return InspectionReportResult.builder()
                 .reportNo("INS-" + start.format(REPORT_NO_FMT))
                 .clusterName(cluster)
-                .score(score)
-                .grade(gradeCode(score))
-                .gradeName(gradeName(score))
+                .score(sc.score())
+                .grade(InspectionScorer.gradeCode(sc.score()))
+                .gradeName(InspectionScorer.gradeName(sc.score()))
                 .totalItems(items.size())
-                .passedCount(passedCount)
-                .warnCount(warnCount)
-                .failedCount(failedCount)
-                .collectFailedCount(collectFailedCount)
+                .passedCount(sc.passedCount())
+                .warnCount(sc.warnCount())
+                .failedCount(sc.failedCount())
+                .collectFailedCount(sc.collectFailedCount())
                 .triggerType(triggerType)
                 .rangeType(rangeType)
                 .startTime(start)
                 .endTime(end)
                 .durationMs(java.time.Duration.between(start, end).toMillis())
-                .capped(capped)
-                .dimensions(dims)
+                .capped(sc.capped())
+                .dimensions(sc.dimensions())
                 .build();
-    }
-
-    /** 按维度聚合巡检项，计算维度得分与计数（采集失败项不计入得分） */
-    private List<InspectionDimensionResult> aggregateDimensions(List<InspectionItemResult> items) {
-        List<InspectionDimensionResult> dims = new ArrayList<>();
-        for (Dim d : DIMENSIONS) {
-            List<InspectionItemResult> catItems = items.stream()
-                    .filter(i -> d.code().equals(i.getCategory()))
-                    .collect(Collectors.toList());
-            if (catItems.isEmpty()) continue;
-
-            int passed = 0, warn = 0, failed = 0, collectFailed = 0, sum = 0, scorable = 0;
-            for (InspectionItemResult i : catItems) {
-                switch (i.getStatus()) {
-                    case PASS -> { passed++; sum += 100; scorable++; }
-                    case WARN -> { warn++; sum += 60; scorable++; }
-                    case FAIL -> { failed++; scorable++; }
-                    default -> collectFailed++;
-                }
-            }
-            int dimScore = scorable > 0 ? (int) Math.round(sum * 1.0 / scorable) : 0;
-            dims.add(InspectionDimensionResult.builder()
-                    .code(d.code()).name(d.name()).weight(d.weight())
-                    .score(dimScore).grade(gradeCode(dimScore))
-                    .totalItems(catItems.size())
-                    .passedCount(passed).warnCount(warn).failedCount(failed).collectFailedCount(collectFailed)
-                    .items(catItems)
-                    .build());
-        }
-        return dims;
     }
 
     // ==================================================================
     // 工具方法
     // ==================================================================
-
-    private static String dimName(String code) {
-        for (Dim d : DIMENSIONS) {
-            if (d.code().equals(code)) return d.name();
-        }
-        return code;
-    }
-
-    private static String gradeCode(int score) {
-        if (score >= 90) return "EXCELLENT";
-        if (score >= 75) return "GOOD";
-        if (score >= 60) return "WARN";
-        return "DANGER";
-    }
-
-    private static String gradeName(int score) {
-        if (score >= 90) return "优秀";
-        if (score >= 75) return "良好";
-        if (score >= 60) return "警告";
-        return "危险";
-    }
 
     private static int parseInt(String s, int def) {
         if (s == null) return def;

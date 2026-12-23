@@ -3,6 +3,8 @@ package cn.com.cintel.kafkamonitor.service;
 import cn.com.cintel.kafkamonitor.dto.InspectionDimensionResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportResult;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionScorer;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionStatus;
 import com.lowagie.text.Document;
 import com.lowagie.text.Element;
 import com.lowagie.text.Font;
@@ -108,7 +110,7 @@ public class InspectionPdfService {
         Paragraph subtitle = new Paragraph(
                 "集群： " + safe(report.getClusterName())
                         + "    报告编号： " + safe(report.getReportNo())
-                        + "    巡检时间： " + (report.getEndTime() != null ? report.getEndTime().format(TIME_FMT) : "-"),
+                        + "    巡检时间： " + (report.getEndTime() != null ? report.getEndTime().format(TIME_FMT) : InspectionStatus.EMPTY_TEXT),
                 subTitleFont);
         subtitle.setAlignment(Element.ALIGN_CENTER);
         subtitle.setSpacingAfter(16f);
@@ -208,26 +210,10 @@ public class InspectionPdfService {
 
     private List<Element> buildRiskSection(InspectionReportResult r, Font bodyFont, Font smallFont) {
         List<Element> elements = new ArrayList<>();
-        if (r.getDimensions() != null) {
-            for (InspectionDimensionResult d : r.getDimensions()) {
-                if (d.getItems() == null) continue;
-                for (InspectionItemResult i : d.getItems()) {
-                    if (!"FAIL".equals(i.getStatus()) && !"WARN".equals(i.getStatus())) continue;
-                    StringBuilder sb = new StringBuilder();
-                    sb.append("[").append("FAIL".equals(i.getStatus()) ? "失败" : "警告").append("] ")
-                            .append("[").append(safe(i.getSeverity())).append("] ")
-                            .append(safe(i.getItemName()));
-                    if (i.getMessage() != null && !i.getMessage().isBlank()) {
-                        sb.append(" —— ").append(i.getMessage());
-                    }
-                    if (i.getSuggestion() != null && !"-".equals(i.getSuggestion()) && !i.getSuggestion().isBlank()) {
-                        sb.append("（建议：").append(i.getSuggestion()).append("）");
-                    }
-                    Paragraph p = new Paragraph(sb.toString(), bodyFont);
-                    p.setSpacingAfter(4f);
-                    elements.add(p);
-                }
-            }
+        for (String line : InspectionScorer.riskLines(r.getDimensions())) {
+            Paragraph p = new Paragraph(line, bodyFont);
+            p.setSpacingAfter(4f);
+            elements.add(p);
         }
         if (elements.isEmpty()) {
             Paragraph ok = new Paragraph("未发现风险项，集群状态良好。", bodyFont);
@@ -264,12 +250,12 @@ public class InspectionPdfService {
             }
             if (d.getItems() != null) {
                 for (InspectionItemResult i : d.getItems()) {
-                    table.addCell(bodyCell(statusText(i.getStatus()), bodyFont, Element.ALIGN_CENTER));
+                    table.addCell(bodyCell(InspectionScorer.statusText(i.getStatus()), bodyFont, Element.ALIGN_CENTER));
                     table.addCell(bodyCell(safe(i.getItemName()), bodyFont, Element.ALIGN_LEFT));
-                    table.addCell(bodyCell(i.getMetricValue() == null ? "-" : i.getMetricValue(), bodyFont, Element.ALIGN_LEFT));
+                    table.addCell(bodyCell(InspectionStatus.orEmpty(i.getMetricValue()), bodyFont, Element.ALIGN_LEFT));
                     table.addCell(bodyCell(safe(i.getSeverity()), bodyFont, Element.ALIGN_CENTER));
-                    StringBuilder sb = new StringBuilder(i.getMessage() == null ? "-" : i.getMessage());
-                    if (i.getSuggestion() != null && !"-".equals(i.getSuggestion()) && !i.getSuggestion().isBlank()) {
+                    StringBuilder sb = new StringBuilder(InspectionStatus.orEmpty(i.getMessage()));
+                    if (InspectionScorer.hasSuggestion(i.getSuggestion())) {
                         sb.append("\n建议：").append(i.getSuggestion());
                     }
                     table.addCell(bodyCell(sb.toString(), smallFont, Element.ALIGN_LEFT));
@@ -316,18 +302,8 @@ public class InspectionPdfService {
         return p;
     }
 
-    private static String statusText(String status) {
-        if (status == null) return "-";
-        switch (status) {
-            case "PASS": return "通过";
-            case "WARN": return "警告";
-            case "FAIL": return "失败";
-            default: return "采集失败";
-        }
-    }
-
     private static String safe(String s) {
-        return s == null ? "-" : s;
+        return InspectionStatus.orEmpty(s);
     }
 
     // ==================== 字体解析 ====================

@@ -5,15 +5,18 @@ import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.repository.InspectionItemRepository;
 import cn.com.cintel.kafkamonitor.repository.InspectionReportRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
+import cn.com.cintel.kafkamonitor.service.inspection.CronState;
+import cn.com.cintel.kafkamonitor.service.inspection.CronTriggerGate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -40,28 +43,41 @@ public class InspectionScheduleService {
     private final KafkaClusterRepository clusterRepository;
     private final InspectionReportRepository reportRepository;
     private final InspectionItemRepository itemRepository;
+    private final Clock clock;
+    private final CronTriggerGate gate = new CronTriggerGate();
 
     /** 报告保留天数 */
     @Value("${inspection.retention-days:30}")
     private int retentionDays;
 
-    /** 最近一次已处理的 cron 触发点 */
-    private volatile LocalDateTime lastTrigger;
-    /** 上次使用的 cron（变更时重置基线） */
-    private volatile String lastCron;
+    /** cron 触发游标（最近一次已处理触发点 + 上次使用的 cron，由 gate 纯决策产出） */
+    private volatile CronState state = CronState.empty();
     /** 单飞标记：避免同一时刻重复进入巡检（慢巡检 + 多实例/线程池扩容时的兜底） */
     private final AtomicBoolean running = new AtomicBoolean(false);
 
+    @Autowired
     public InspectionScheduleService(InspectionConfigService configService,
                                      InspectionService inspectionService,
                                      KafkaClusterRepository clusterRepository,
                                      InspectionReportRepository reportRepository,
                                      InspectionItemRepository itemRepository) {
+        this(configService, inspectionService, clusterRepository, reportRepository, itemRepository,
+                Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock，使 cron 边界判定可测。 */
+    public InspectionScheduleService(InspectionConfigService configService,
+                                     InspectionService inspectionService,
+                                     KafkaClusterRepository clusterRepository,
+                                     InspectionReportRepository reportRepository,
+                                     InspectionItemRepository itemRepository,
+                                     Clock clock) {
         this.configService = configService;
         this.inspectionService = inspectionService;
         this.clusterRepository = clusterRepository;
         this.reportRepository = reportRepository;
         this.itemRepository = itemRepository;
+        this.clock = clock;
     }
 
     // ==================================================================
@@ -72,8 +88,7 @@ public class InspectionScheduleService {
     public void tick() {
         try {
             if (!configService.isScheduleEnabled()) {
-                lastTrigger = null;
-                lastCron = null;
+                state = CronState.empty();
                 return;
             }
             String cron = configService.getScheduleCron();
@@ -81,21 +96,11 @@ public class InspectionScheduleService {
                 log.warn("定时巡检 cron 表达式无效，跳过: {}", cron);
                 return;
             }
-            LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
+            LocalDateTime now = LocalDateTime.now(clock).withSecond(0).withNano(0);
 
-            if (lastCron == null || !lastCron.equals(cron) || lastTrigger == null) {
-                // 首次启用 / cron 变更：建立基线，避免立即补跑历史时间点
-                lastCron = cron;
-                lastTrigger = now.minusSeconds(POLL_SECONDS);
-                return;
-            }
-
-            CronExpression expr = CronExpression.parse(cron);
-            LocalDateTime next = expr.next(lastTrigger);
-            if (next != null && !next.isAfter(now)) {
-                // 游标直接推进到当前时刻：丢弃巡检耗时期间错过的窗口。
-                // 原实现只前进一个 cron 点，慢巡检（数分钟）会让每轮 tick 都命中过去的时间点，形成连续补跑。
-                lastTrigger = now;
+            CronTriggerGate.Decision decision = gate.decide(state, cron, now, POLL_SECONDS);
+            state = decision.nextState();
+            if (decision.shouldTrigger()) {
                 if (!running.compareAndSet(false, true)) {
                     log.debug("上一轮定时巡检尚未结束，跳过本次触发");
                     return;
