@@ -328,7 +328,7 @@
         </div>
     </div>
 
-    <div class="toast-container" id="toastContainer"></div>
+    <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
     <script>
         async function handleLogin(event) {
@@ -393,28 +393,17 @@
             document.getElementById('errorMsg').classList.remove('show');
         }
 
-        function showToast(message, type) {
-            const container = document.getElementById('toastContainer');
-            const toast = document.createElement('div');
-            toast.className = 'toast ' + type;
-            toast.innerHTML = `
-                <i class="bi bi-${type === 'success' ? 'check-circle-fill text-success' : 'exclamation-circle-fill text-danger'}"></i>
-                <span>${message}</span>
-            `;
-            container.appendChild(toast);
-            setTimeout(() => {
-                toast.style.opacity = '0';
-                toast.style.transition = 'opacity 0.3s';
-                setTimeout(() => toast.remove(), 300);
-            }, 2000);
-        }
-
         // 回车键提交
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Enter') {
                 document.getElementById('loginBtn').click();
             }
         });
+    </script>
+    <!-- 统一反馈层：挂到 window.showToast，供上方经典脚本 handleLogin 在交互时调用 -->
+    <script type="module">
+        import { showToast } from '/js/shared/feedback.js';
+        window.showToast = showToast;
     </script>
 </body>
 </html>

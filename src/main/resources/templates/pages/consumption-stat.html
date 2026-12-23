@@ -213,6 +213,7 @@
                         <div class="stat-card"><div class="stat-icon info"><i class="bi bi-archive"></i></div><div class="stat-info"><h6>存量消息</h6><h3 id="csPartMessages">-</h3></div></div>
                         <div class="stat-card"><div class="stat-icon warning"><i class="bi bi-arrow-down-circle"></i></div><div class="stat-info"><h6>总积压</h6><h3 id="csPartLag">-</h3></div></div>
                     </div>
+                    <div id="csPartState" style="font-size:12px;"></div>
                     <div class="table-container" style="max-height:420px;overflow:auto;">
                         <table class="table" id="csPartTable">
                             <thead>
@@ -322,7 +323,24 @@
         </div>
     </div>
 
-    <script>
+    <script type="module">
+      import { currentCluster } from '/js/shared/cluster-context.js';
+      import { fetchWithTimeout } from '/js/shared/http-request.js';
+      import { registerPageInitializer } from '/js/shared/page-registry.js';
+      import { escapeHtml, formatNumber } from '/js/shared/dom-utils.js';
+      import { showToast } from '/js/shared/feedback.js';
+      import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
+
+      // Chart 按需加载：UMD 作为副作用模块导入后挂到 globalThis.Chart；
+      // 本页保持单 module 契约，故不另加经典脚本标签；Node 契约测试无此资源，容错忽略。
+      try { await import('/js/chart.umd.min.js'); } catch (e) { /* 测试环境忽略 */ }
+
+      // 把字符串安全嵌入双引号 HTML 属性内的 JS 字符串字面量：
+      // JSON.stringify 生成带完整转义的 JS 字符串，再将其双引号转成 &quot; 避免截断属性。
+      function csJsArg(s) {
+        return escapeHtml(JSON.stringify(s)).replace(/"/g, '&quot;');
+      }
+
       let csChart = null;
       let csStatTopics = [];
       let csCandidates = [];
@@ -335,7 +353,7 @@
 
       async function initConsumptionStatPage() {
         const label = document.getElementById('csClusterLabel');
-        if (label) label.textContent = '当前集群：' + (currentCluster || '-');
+        if (label) label.textContent = '当前集群：' + (currentCluster() || '-');
         renderCsRangeOptions();
         const cfg = await loadConsumptionConfig();
         if (!cfg) return;
@@ -378,7 +396,7 @@
 
       async function refreshConsumptionTopics() {
         try {
-          const res = await fetchWithTimeout('/api/consumption/topics?cluster=' + encodeURIComponent(currentCluster), {}, 20000);
+          const res = await fetchWithTimeout('/api/consumption/topics?cluster=' + encodeURIComponent(currentCluster()), {}, 20000);
           const data = await res.json();
           if (!data.success || !data.data) return;
           csCandidates = data.data.candidates || [];
@@ -469,7 +487,7 @@
         if (!csState.topic) return;
         const isCompare = csState.type === 'COMPARE';
         let url = (isCompare ? '/api/consumption/compare' : '/api/consumption/stat')
-          + '?cluster=' + encodeURIComponent(currentCluster)
+          + '?cluster=' + encodeURIComponent(currentCluster())
           + '&topic=' + encodeURIComponent(csState.topic)
           + (isCompare ? '' : '&type=' + encodeURIComponent(csState.type))
           + '&granularity=' + encodeURIComponent(csState.granularity)
@@ -633,7 +651,7 @@
                 return '<label class="dropdown-item d-flex align-items-center gap-2" style="font-size:13px;">'
                   + '<input class="form-check-input mt-0 flex-shrink-0" type="checkbox"'
                   + (csGroupSet.has(g) ? ' checked' : '')
-                  + ' onchange="csToggleGroup(this, \'' + escapeHtml(g).replace(/'/g, "\\'") + '\')">'
+                  + ' onchange="csToggleGroup(this, ' + csJsArg(g) + ')">'
                   + '<span class="text-truncate">' + escapeHtml(g) + '</span></label>';
               }).join('');
         }
@@ -739,7 +757,7 @@
           if (body) body.innerHTML = '<tr><td class="text-muted">请先选择 Topic</td></tr>';
           return;
         }
-        let url = '/api/consumption/partitions?cluster=' + encodeURIComponent(currentCluster)
+        let url = '/api/consumption/partitions?cluster=' + encodeURIComponent(currentCluster())
           + '&topic=' + encodeURIComponent(topic);
         if (group) url += '&group=' + encodeURIComponent(group);
         if (body) body.innerHTML = '<tr><td class="text-muted"><span class="spinner-border spinner-border-sm me-2"></span>加载中...</td></tr>';
@@ -765,13 +783,19 @@
         document.getElementById('csPartMessages').textContent = formatNumber(r.totalMessages || 0);
         document.getElementById('csPartLag').textContent = hasGroup ? formatNumber(r.totalLag || 0) : '-';
 
+        // 表格 seam：纯函数分页/排序（page=1，size=全部），仅加“共 N 条”提示，UI 控件留后续。
+        const ordered = sortRows(rows, 'partition', 'asc');
+        const paged = paginate(ordered, 1, rows.length || 1);
+        const shown = paged.rows;
+        renderState(document.getElementById('csPartState'), 'count', paged.total);
+
         const body = document.getElementById('csPartBody');
         if (!body) return;
-        if (!rows.length) {
+        if (!shown.length) {
           body.innerHTML = '<tr><td class="text-muted">暂无分区数据</td></tr>';
           return;
         }
-        body.innerHTML = rows.map(function (p) {
+        body.innerHTML = shown.map(function (p) {
           const cell = function (v) {
             return (v === null || v === undefined) ? '<span class="text-muted">-</span>' : formatNumber(v);
           };
@@ -813,7 +837,7 @@
         const minBaseline = (document.getElementById('csDropMinBaseline') || {}).value || '100';
         const body = document.getElementById('csDropBody');
         if (body) body.innerHTML = '<tr><td class="text-muted"><span class="spinner-border spinner-border-sm me-2"></span>检测中...</td></tr>';
-        let url = '/api/consumption/drops?cluster=' + encodeURIComponent(currentCluster)
+        let url = '/api/consumption/drops?cluster=' + encodeURIComponent(currentCluster())
           + '&hours=' + encodeURIComponent(hours)
           + '&threshold=' + encodeURIComponent(threshold)
           + '&minBaseline=' + encodeURIComponent(minBaseline);
@@ -882,7 +906,7 @@
 
       async function loadConsumptionConfig() {
         try {
-          const res = await fetchWithTimeout('/api/consumption/config?cluster=' + encodeURIComponent(currentCluster), {}, 20000);
+          const res = await fetchWithTimeout('/api/consumption/config?cluster=' + encodeURIComponent(currentCluster()), {}, 20000);
           const data = await res.json();
           if (!data.success) {
             showToast('加载统计配置失败：' + (data.error || ''), 'error');
@@ -937,7 +961,7 @@
           const id = 'csTopicChk_' + Math.abs(hashCode(t));
           return '<div class="form-check">'
             + '<input class="form-check-input" type="checkbox" id="' + id + '"' + checked
-            + ' onchange="toggleCsTopic(this, \'' + escapeHtml(t).replace(/'/g, "\\'") + '\')">'
+            + ' onchange="toggleCsTopic(this, ' + csJsArg(t) + ')">'
             + '<label class="form-check-label" for="' + id + '" style="font-size:13px;">' + escapeHtml(t) + '</label>'
             + '</div>';
         }).join('');
@@ -973,7 +997,7 @@
       async function saveConsumptionConfig() {
         const isAll = document.getElementById('csModeAll').checked;
         const body = {
-          clusterName: currentCluster,
+          clusterName: currentCluster(),
           mode: isAll ? 'ALL' : 'SPECIFIED',
           topics: isAll ? [] : Array.from(csConfigSelected)
         };
@@ -1011,11 +1035,27 @@
           }
         }
       }
-    </script>
-    <!-- 页面注册 seam：初始化入口改走 pageRegistry；经典脚本全局函数保留供 onclick 使用 -->
-    <script type="module">
-      import { registerPageInitializer } from '/js/shared/page-registry.js';
-      registerPageInitializer('consumption-stat', window.initConsumptionStatPage);
+
+      // 页面注册 seam：顶层注册初始化入口（不再依赖 window.initConsumptionStatPage）
+      registerPageInitializer('consumption-stat', initConsumptionStatPage);
+      // window 桥保留：25 处内联 onclick/onchange/oninput 所需的 17 个全局函数（不追求零全局）
+      window.openConsumptionConfig = openConsumptionConfig;
+      window.switchCsType = switchCsType;
+      window.switchCsGranularity = switchCsGranularity;
+      window.queryConsumptionStat = queryConsumptionStat;
+      window.onCsTopicChange = onCsTopicChange;
+      window.openCsPartitionModal = openCsPartitionModal;
+      window.openCsDropsModal = openCsDropsModal;
+      window.toggleCsConfigMode = toggleCsConfigMode;
+      window.renderCsTopicPicker = renderCsTopicPicker;
+      window.csSelectAllTopics = csSelectAllTopics;
+      window.saveConsumptionConfig = saveConsumptionConfig;
+      window.loadCsPartitions = loadCsPartitions;
+      window.loadCsDrops = loadCsDrops;
+      window.renderCsDrops = renderCsDrops;
+      window.csGroupSelectAll = csGroupSelectAll;
+      window.csToggleGroup = csToggleGroup;
+      window.toggleCsTopic = toggleCsTopic;
     </script>
 </th:block>
 </html>

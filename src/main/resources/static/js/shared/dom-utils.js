@@ -1,7 +1,7 @@
 /**
  * DOM 展示工具（实现层 module）。
- * 从 app.js 逐行迁入 formatNumber/escapeHtml/fmtTime/showToast，行为保持一致；
- * 供页面 module 与 compat 桥共用，app.js 原全局函数暂不删除（未迁页面仍依赖）。
+ * 从 app.js 逐行迁入 formatNumber/escapeHtml/fmtTime；
+ * showToast 收敛为 feedback.js 的 re-export，供页面 module 与 compat 桥共用。
  * 使用 globalThis.document 以便在 Node 测试里通过 stub 注入浏览器全局。
  */
 
@@ -23,23 +23,5 @@ export function fmtTime(t) {
     return String(t).replace('T', ' ').substring(0, 19);
 }
 
-// Toast通知（保持对 #toastContainer 的 DOM 依赖，找不到容器时与 app.js 一致抛出异常）
-export function showToast(message, type = 'info') {
-    const container = globalThis.document.getElementById('toastContainer');
-    const toast = globalThis.document.createElement('div');
-    toast.className = 'toast show';
-    toast.innerHTML = `
-        <div class="toast-body p-3">
-            <div class="d-flex align-items-center">
-                <i class="bi bi-${type === 'success' ? 'check-circle-fill text-success' : type === 'error' ? 'exclamation-circle-fill text-danger' : 'info-circle-fill text-primary'} me-2"></i>
-                <span>${message}</span>
-            </div>
-        </div>
-    `;
-    container.appendChild(toast);
-
-    setTimeout(() => {
-        toast.classList.remove('show');
-        setTimeout(() => toast.remove(), 300);
-    }, 3000);
-}
+// Toast 统一收敛到 feedback.js（安全 textContent 渲染）；保留 re-export 兼容既有 import
+export { showToast } from './feedback.js';

@@ -2,6 +2,8 @@
 <html xmlns:th="http://www.thymeleaf.org"
       th:replace="~{fragments/layout :: layout(title='性能监控', activePage='performance', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
+    <!-- Chart 按需加载：性能页 4 张图由 app.js 渲染，需先加载 Chart -->
+    <script th:src="@{/js/chart.umd.min.js}"></script>
     <div id="performance-section">
     <div class="section-header">
         <h2><i class="bi bi-speedometer2 me-2"></i>性能监控</h2>

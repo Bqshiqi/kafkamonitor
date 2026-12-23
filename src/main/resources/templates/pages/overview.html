@@ -2,6 +2,8 @@
 <html xmlns:th="http://www.thymeleaf.org"
       th:replace="~{fragments/layout :: layout(title='集群总览', activePage='overview', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
+    <!-- Chart 按需加载：总览相关图表由 app.js 渲染，需先加载 Chart -->
+    <script th:src="@{/js/chart.umd.min.js}"></script>
     <div class="section-header">
         <h2><i class="bi bi-grid-1x2 me-2"></i>集群总览
             <span class="text-muted" id="ovClusterName" style="font-size:13px;font-weight:400;"></span>
@@ -218,13 +220,19 @@
         return n;
       }
 
-      /** 自动刷新：只刷新当前页签 */
+      /** 自动刷新：只刷新当前页签（改走统一轮询，含可见性门控与失败退避） */
       function toggleClusterTabAuto(on) {
-        if (clusterTabAutoTimer) { clearInterval(clusterTabAutoTimer); clusterTabAutoTimer = null; }
-        if (on) {
-          clusterTabAutoTimer = setInterval(function () {
-            if (typeof refreshActiveClusterTab === 'function') refreshActiveClusterTab();
-          }, 30000);
+        if (clusterTabAutoTimer) { clusterTabAutoTimer.stop(); clusterTabAutoTimer = null; }
+        if (!on) return;
+        var refresh = function () {
+          if (typeof refreshActiveClusterTab === 'function') refreshActiveClusterTab();
+        };
+        var p = window.kafkamonitor && window.kafkamonitor.poller;
+        if (p && typeof p.poll === 'function') {
+          clusterTabAutoTimer = p.poll('overview-cluster-tab', refresh, 30000);
+        } else {
+          var id = setInterval(refresh, 30000);
+          clusterTabAutoTimer = { stop: function () { clearInterval(id); } };
         }
       }
 

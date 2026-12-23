@@ -2,8 +2,10 @@
  * 统一 HTTP 请求（实现层 module）。
  * 统一 15s 超时、403 Toast、返回 {success, data, error}，不抛异常。
  * 不改变现有 {success,data,error} 前端契约；401 不处理，沿用现有拦截逻辑。
- * 使用 globalThis.* 以便在 Node 测试里通过 stub 注入浏览器全局。
+ * 显式 import feedback.showToast（不依赖 compat 挂载的全局 showToast），
+ * fetch 等浏览器全局仍通过 globalThis 在 Node 测试里 stub 注入。
  */
+import { showToast } from './feedback.js';
 
 export const API_BASE = '/api/kafka';
 
@@ -11,9 +13,7 @@ const DEFAULT_TIMEOUT_MS = 15000;
 
 function toast(message, type) {
     try {
-        if (typeof globalThis.showToast === 'function') {
-            globalThis.showToast(message, type);
-        }
+        showToast(message, type);
     } catch (e) {
         /* ignore */
     }

@@ -334,7 +334,17 @@
         const body = document.getElementById('eventsBody');
         const empty = document.getElementById('eventsEmpty');
         if (!body) return;
-        if (events.length === 0) { body.innerHTML = ''; if (empty) empty.style.display = 'block'; return; }
+        if (events.length === 0) {
+          body.innerHTML = '';
+          if (empty) {
+            empty.style.display = 'block';
+            // 统一状态工具示范：经典脚本经 compat 访问 state()
+            if (window.kafkamonitor && window.kafkamonitor.state) {
+              window.kafkamonitor.state(empty, 'empty', { message: '暂无告警' });
+            }
+          }
+          return;
+        }
         if (empty) empty.style.display = 'none';
         body.innerHTML = events.map(function (ev) {
           const unread = !ev.readFlag;

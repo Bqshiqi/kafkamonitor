@@ -6,10 +6,18 @@ const path = require('node:path');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/dom-utils.js');
+const FEEDBACK_PATH = path.join(
+    __dirname, '../../main/resources/static/js/shared/feedback.js');
+
+function toDataUrl(src) {
+    return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
+}
 
 function loadModule() {
-    const src = fs.readFileSync(MODULE_PATH, 'utf8');
-    return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+    // data: URL 无法解析相对 import，把 re-export 目标替换为 feedback.js 的 data: URL
+    const src = fs.readFileSync(MODULE_PATH, 'utf8')
+        .replace("'./feedback.js'", JSON.stringify(toDataUrl(fs.readFileSync(FEEDBACK_PATH, 'utf8'))));
+    return import(toDataUrl(src));
 }
 
 // 最小 DOM stub：仅模拟 createElement('div') 的 textContent -> innerHTML 转义语义。
@@ -65,5 +73,4 @@ test('formatNumber 空值、千分位与小数', async () => {
     assert.equal(m.formatNumber('987654321'), '987,654,321');
 });
 
-// showToast 依赖 #toastContainer DOM；为与 app.js 行为一致，容器缺失时同样直接抛 TypeError，
-// 因此不在 Node 环境测其成功渲染路径（由浏览器端 DOM 承载）。
+// showToast 已收敛为 feedback.js 的 re-export，安全渲染与降级行为见 feedback.test.js。

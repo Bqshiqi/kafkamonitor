@@ -2,6 +2,8 @@
 <html xmlns:th="http://www.thymeleaf.org"
       th:replace="~{fragments/layout :: layout(title='生产者监控', activePage='producers', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
+    <!-- Chart 按需加载：生产者排行/趋势图由 app.js 渲染，需先加载 Chart -->
+    <script th:src="@{/js/chart.umd.min.js}"></script>
     <div class="section-header">
         <h2><i class="bi bi-send-check me-2"></i>Topic 生产者监控</h2>
         <div class="section-actions d-flex align-items-center gap-2">

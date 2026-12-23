@@ -28,6 +28,7 @@
                 </div>
             </div>
             <div id="insHistorySummary" class="text-muted mb-2" style="font-size:12px;"></div>
+            <div id="insHistoryCount" class="mb-2" style="font-size:12px;"></div>
             <div class="table-container">
                 <table class="table">
                     <thead><tr>
@@ -35,6 +36,7 @@
                     </tr></thead>
                     <tbody id="insHistoryBody"><tr><td colspan="8" class="text-muted">加载中...</td></tr></tbody>
                 </table>
+                <div id="insHistoryState" class="empty-state" style="display:none;"></div>
             </div>
         </div>
     </div>
@@ -163,6 +165,12 @@
       import { fetchWithTimeout } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
       import { showToast, escapeHtml, fmtTime } from '/js/shared/dom-utils.js';
+      import { confirmAction, state } from '/js/shared/feedback.js';
+      import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
+
+      // Chart 按需加载：UMD 作为副作用模块导入后挂到 globalThis.Chart；
+      // 本页保持单 module 契约，故不另加经典脚本标签；Node 契约测试无此资源，容错忽略。
+      try { await import('/js/chart.umd.min.js'); } catch (e) { /* 测试环境忽略 */ }
 
       let insScoreChart = null;
 
@@ -427,10 +435,19 @@
 
       async function loadInspectionHistory() {
         const body = document.getElementById('insHistoryBody');
+        const stateBox = document.getElementById('insHistoryState');
         const summary = document.getElementById('insHistorySummary');
         const dateEl = document.getElementById('insHistoryDate');
         const date = dateEl ? dateEl.value : '';
-        if (body) body.innerHTML = '<tr><td colspan="8" class="text-muted">加载中...</td></tr>';
+        // 统一状态工具示范：loading / empty / error 三态与重试
+        function showHistoryState(kind, options) {
+          if (body) body.innerHTML = '';
+          if (stateBox) {
+            stateBox.style.display = 'block';
+            state(stateBox, kind, options);
+          }
+        }
+        showHistoryState('loading');
         try {
           const url = date
             ? ('/api/inspection/reports/daily-summary?cluster=' + encodeURIComponent(currentCluster()) + '&date=' + date)
@@ -438,7 +455,10 @@
           const resp = await fetchWithTimeout(url, {}, 20000);
           const data = await resp.json();
           if (!data.success || !data.data) {
-            if (body) body.innerHTML = '<tr><td colspan="8" class="text-danger">加载失败：' + escapeHtml(data.error || '') + '</td></tr>';
+            showHistoryState('error', {
+              message: '加载失败：' + (data.error || ''),
+              onRetry: loadInspectionHistory
+            });
             return;
           }
           const list = date ? (data.data.reports || []) : (data.data.content || []);
@@ -447,11 +467,17 @@
               ? (data.data.date + ' 共 ' + data.data.count + ' 次巡检')
               : ('共 ' + (data.data.total || 0) + ' 条报告');
           }
-          if (!list.length) {
-            if (body) body.innerHTML = '<tr><td colspan="8" class="text-muted">暂无巡检报告</td></tr>';
+          // 表格 seam：纯函数分页/排序（page=1，size=全部），叠加“共 N 条”提示，UI 控件留后续。
+          const ordered = sortRows(list, 'createdAt', 'desc');
+          const paged = paginate(ordered, 1, list.length || 1);
+          const shown = paged.rows;
+          renderState(document.getElementById('insHistoryCount'), 'count', paged.total);
+          if (!shown.length) {
+            showHistoryState('empty', { message: '暂无巡检报告' });
             return;
           }
-          if (body) body.innerHTML = list.map(function (r) {
+          if (stateBox) stateBox.style.display = 'none';
+          if (body) body.innerHTML = shown.map(function (r) {
             return '<tr>' +
               '<td style="white-space:nowrap;">' + escapeHtml(fmtTime(r.createdAt)) + '</td>' +
               '<td><span class="badge ' + insScoreBadgeClass(r.score) + '">' + r.score + '</span></td>' +
@@ -468,7 +494,7 @@
             '</tr>';
           }).join('');
         } catch (e) {
-          if (body) body.innerHTML = '<tr><td colspan="8" class="text-danger">加载失败：' + escapeHtml(e.message) + '</td></tr>';
+          showHistoryState('error', { message: '加载失败：' + e.message, onRetry: loadInspectionHistory });
         }
       }
 
@@ -494,7 +520,9 @@
       }
 
       async function deleteInspectionReport(id) {
-        if (!confirm('确认删除该巡检报告？删除后不可恢复。')) return;
+        if (!await confirmAction('确认删除该巡检报告？删除后不可恢复。', {
+          title: '删除确认', confirmText: '确认删除', level: 'danger'
+        })) return;
         try {
           const resp = await fetchWithTimeout('/api/inspection/reports/' + id, { method: 'DELETE' }, 20000);
           const data = await resp.json();

@@ -149,10 +149,17 @@ test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/oncha
     const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
     const registryUrl = toDataUrl(
         fs.readFileSync(path.join(sharedDir, 'page-registry.js'), 'utf8') + '\n// nonce=' + (++nonce));
+    const feedbackUrl = toDataUrl(fs.readFileSync(path.join(sharedDir, 'feedback.js'), 'utf8'));
     const sharedUrls = {
         'cluster-context.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'cluster-context.js'), 'utf8')),
-        'http-request.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'http-request.js'), 'utf8')),
-        'dom-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'dom-utils.js'), 'utf8')),
+        'http-request.js': toDataUrl(
+            fs.readFileSync(path.join(sharedDir, 'http-request.js'), 'utf8')
+                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
+        'dom-utils.js': toDataUrl(
+            fs.readFileSync(path.join(sharedDir, 'dom-utils.js'), 'utf8')
+                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
+        'feedback.js': feedbackUrl,
+        'table-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'table-utils.js'), 'utf8')),
         'page-registry.js': registryUrl
     };
     const moduleSrc = scripts[0][2]
@@ -167,7 +174,7 @@ test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/oncha
     assert.equal(init.name, 'initInspectionPage');
     assert.equal(globalThis.window.initInspectionPage, undefined, '初始化入口不再依赖 window.initInspectionPage');
 
-    const handlers = [...html.matchAll(/on(?:click|change)="([A-Za-z_$][\w$]*)\(/g)].map(m => m[1]);
+    const handlers = [...html.matchAll(/on(?:click|change|input)="([A-Za-z_$][\w$]*)\(/g)].map(m => m[1]);
     assert.equal(handlers.length, 10);
     assert.equal(new Set(handlers).size, 9);
     for (const name of new Set(handlers)) {
@@ -175,20 +182,82 @@ test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/oncha
     }
 });
 
+test('契约：consumption-stat 单 module 顶层注册且 25 处内联 handler 所需 17 个函数均挂 window 桥', async () => {
+    const htmlPath = path.join(__dirname, '../../main/resources/templates/pages/consumption-stat.html');
+    const sharedDir = path.join(__dirname, '../../main/resources/static/js/shared');
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1, 'consumption-stat 只应保留一个 module script');
+    assert.match(scripts[0][1], /type="module"/);
+    assert.ok(!/<script(?![^>]*type="module")/.test(html), '不应残留经典 script');
+
+    const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
+    const registryUrl = toDataUrl(
+        fs.readFileSync(path.join(sharedDir, 'page-registry.js'), 'utf8') + '\n// nonce=' + (++nonce));
+    const feedbackUrl = toDataUrl(fs.readFileSync(path.join(sharedDir, 'feedback.js'), 'utf8'));
+    const sharedUrls = {
+        'cluster-context.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'cluster-context.js'), 'utf8')),
+        'http-request.js': toDataUrl(
+            fs.readFileSync(path.join(sharedDir, 'http-request.js'), 'utf8')
+                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
+        'dom-utils.js': toDataUrl(
+            fs.readFileSync(path.join(sharedDir, 'dom-utils.js'), 'utf8')
+                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
+        'feedback.js': feedbackUrl,
+        'table-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'table-utils.js'), 'utf8')),
+        'page-registry.js': registryUrl
+    };
+    const moduleSrc = scripts[0][2]
+        .replace(/from '\/js\/shared\/([^']+)'/g, (_, name) => `from '${sharedUrls[name]}'`)
+        + '\n// nonce=' + (++nonce);
+
+    freshGlobals();
+    await import(toDataUrl(moduleSrc));
+    const registry = await import(registryUrl);
+    const init = registry.getPageInitializer('consumption-stat');
+    assert.equal(init instanceof Function, true);
+    assert.equal(init.name, 'initConsumptionStatPage');
+    assert.equal(globalThis.window.initConsumptionStatPage, undefined, '初始化入口不再依赖 window.initConsumptionStatPage');
+
+    // handler 正则须含 input，才能覆盖 :166 的 renderCsTopicPicker（否则只数到 24/16）
+    const handlers = [...html.matchAll(/on(?:click|change|input)="([A-Za-z_$][\w$]*)\(/g)].map(m => m[1]);
+    assert.equal(handlers.length, 25);
+    assert.equal(new Set(handlers).size, 17);
+    for (const name of new Set(handlers)) {
+        assert.equal(typeof globalThis.window[name], 'function', 'window 桥缺失: ' + name);
+    }
+
+    // 7 处 currentCluster 裸变量已改为函数调用（排除 import 行）
+    const body = moduleSrc.split('\n').filter(l => !/^\s*import\b/.test(l)).join('\n');
+    assert.ok(!/\bcurrentCluster\b(?!\s*\()/.test(body), 'currentCluster 必须以 currentCluster() 形式调用');
+    // 引号转义缺陷已修复：改用 JSON.stringify，不再用脆弱的单引号 replace
+    assert.ok(!/replace\(\/'\//.test(moduleSrc), '不应残留脆弱的单引号 replace 转义');
+    assert.ok(moduleSrc.includes('JSON.stringify'), 'onchange 字符串应改用 JSON.stringify 安全嵌入');
+});
+
 test('契约：compat.js 挂载 dom-utils 且不覆盖 app.js 全局符号；app.js 旧工具函数仍保留', async () => {
     const compatPath = path.join(__dirname, '../../main/resources/static/js/shared/compat.js');
     const sharedDir = path.join(__dirname, '../../main/resources/static/js/shared');
     const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
+    const feedbackUrl = toDataUrl(fs.readFileSync(path.join(sharedDir, 'feedback.js'), 'utf8'));
     const compatSrc = fs.readFileSync(compatPath, 'utf8')
-        .replace(/from '\.\/([^']+)'/g, (_, name) =>
-            `from '${toDataUrl(fs.readFileSync(path.join(sharedDir, name), 'utf8'))}'`)
+        .replace(/from '\.\/([^']+)'/g, (_, name) => {
+            const src = fs.readFileSync(path.join(sharedDir, name), 'utf8')
+                .replace("'./feedback.js'", JSON.stringify(feedbackUrl));
+            return `from '${toDataUrl(src)}'`;
+        })
         + '\n// nonce=' + (++nonce);
 
     freshGlobals();
     await import(toDataUrl(compatSrc));
     const ns = globalThis.window.kafkamonitor;
-    for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber']) {
+    for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber', 'confirmAction', 'state',
+        'showLoading', 'hideLoading', 'showDetailModal']) {
         assert.equal(typeof ns[fn], 'function', 'window.kafkamonitor 缺少 ' + fn);
+    }
+    // 唯一显式全局挂载：window.showToast 指向 feedback.showToast，供 app.js 经典脚本委托
+    assert.equal(globalThis.window.showToast, ns.showToast);
+    for (const fn of ['escapeHtml', 'fmtTime', 'formatNumber', 'confirmAction', 'state']) {
         assert.equal(globalThis.window[fn], undefined, 'compat 不应覆盖全局 ' + fn);
     }
     assert.equal(typeof ns.pageRegistry.registerPageInitializer, 'function');

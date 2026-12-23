@@ -2,6 +2,8 @@
 <html xmlns:th="http://www.thymeleaf.org"
       th:replace="~{fragments/layout :: layout(title='监控图表', activePage='monitor', content=~{::page-content}, embed=${embed})}">
 <th:block th:fragment="page-content">
+    <!-- Chart 按需加载：监控图表页 3 张概览图由 app.js 渲染，需先加载 Chart -->
+    <script th:src="@{/js/chart.umd.min.js}"></script>
     <div class="section-header">
         <h2><i class="bi bi-bar-chart-line me-2"></i>实时监控图表</h2>
         <div class="section-actions">

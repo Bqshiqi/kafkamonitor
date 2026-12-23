@@ -205,6 +205,24 @@ document.addEventListener('DOMContentLoaded', function() {
     initPage();
 });
 
+/** 经典脚本侧轮询入口：优先用 compat 暴露的 poller（可见性门控 + 失败退避），缺失时退回 setInterval。 */
+function kmPoll(key, fn, intervalMs) {
+    var p = window.kafkamonitor && window.kafkamonitor.poller;
+    if (p && typeof p.poll === 'function') return p.poll(key, fn, intervalMs);
+    var id = setInterval(fn, intervalMs);
+    return {
+        start: function () { return this; },
+        stop: function () { clearInterval(id); return this; },
+        isRunning: function () { return true; }
+    };
+}
+
+/** 经典脚本侧 Chart 工具入口：compat 未就绪时返回 null，调用方保留原 destroy+new 兜底。 */
+function kmChartUtils() {
+    var km = window.kafkamonitor;
+    return km && typeof km.upsertChart === 'function' ? km : null;
+}
+
 // 全局告警轮询：每 30 秒检查当前集群未恢复的告警事件，通过 Toast 提示（避免重复打扰）
 let alertPollStarted = false;
 function startAlertPolling() {
@@ -212,7 +230,7 @@ function startAlertPolling() {
     if (isPortalPage()) return; // 门户页尚未选定集群，不轮询
     alertPollStarted = true;
     pollAlerts();
-    setInterval(pollAlerts, 30000);
+    kmPoll('alerts', pollAlerts, 30000);
 }
 async function pollAlerts() {
     if (!currentCluster) return;
@@ -255,9 +273,11 @@ async function refreshAlertBadge() {
     } catch (e) { /* 忽略角标刷新错误 */ }
 }
 
-// 离开页面时关闭 WebSocket
+// 离开页面时关闭 WebSocket 并停止全部统一轮询
 window.addEventListener('beforeunload', function() {
     disconnectMonitorWebSocket();
+    var p = window.kafkamonitor && window.kafkamonitor.poller;
+    if (p && typeof p.stopAll === 'function') p.stopAll();
 });
 
 // 确保集群配置已加载到缓存
@@ -397,18 +417,18 @@ async function loadTopics() {
                     <td>${replicationFactor}</td>
                     <td>
                         <div class="action-buttons">
-                            <button class="btn-info-action" onclick="viewTopicDetail('${escapeHtml(topic.name)}')">
+                            <button class="btn-info-action" data-action="viewTopicDetail" data-name="${escapeHtml(topic.name)}">
                                 <i class="bi bi-eye"></i> 详情
                             </button>
                             ${!topic.internal ? `
                             ${can('topic:alter') ? `
-                            <button class="btn-success-action" onclick="openTopicConfigModal('${escapeHtml(topic.name)}')">
+                            <button class="btn-success-action" data-action="openTopicConfigModal" data-name="${escapeHtml(topic.name)}">
                                 <i class="bi bi-sliders"></i> 配置
                             </button>` : ''}
-                            <button class="btn-warning-action" onclick="openPartitionModal('${escapeHtml(topic.name)}', ${partitionCount})">
+                            <button class="btn-warning-action" data-action="openPartitionModal" data-name="${escapeHtml(topic.name)}" data-count="${partitionCount}">
                                 <i class="bi bi-distribute-vertical"></i> 分区运维
                             </button>
-                            <button class="btn-danger-action" onclick="deleteTopic('${escapeHtml(topic.name)}')">
+                            <button class="btn-danger-action" data-action="deleteTopic" data-name="${escapeHtml(topic.name)}">
                                 <i class="bi bi-trash"></i> 删除
                             </button>` : ''}
                         </div>
@@ -641,7 +661,7 @@ async function viewTopicDetail(topicName) {
                 detailHtml += '<div class="d-flex justify-content-between align-items-center mt-4 mb-3">'
                     + '<h5 class="mb-0"><i class="bi bi-gear me-1"></i>配置信息</h5>'
                     + (can('topic:alter')
-                        ? `<button class="btn btn-sm btn-outline-primary" onclick="editConfigFromDetail('${escapeHtml(topic.name)}')"><i class="bi bi-sliders me-1"></i>编辑配置</button>`
+                        ? `<button class="btn btn-sm btn-outline-primary" data-action="editConfigFromDetail" data-name="${escapeHtml(topic.name)}"><i class="bi bi-sliders me-1"></i>编辑配置</button>`
                         : '')
                     + '</div>';
                 detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>配置项</th><th>值</th></tr></thead><tbody>';
@@ -667,8 +687,11 @@ function calculateTotalMessages(partitions) {
     return partitions.reduce((sum, p) => sum + (p.latestOffset - p.earliestOffset), 0);
 }
 
-// 显示详情模态框
-function showDetailModal(title, content) {
+// 显示详情模态框：compat 加载后走 feedback 纯 DOM 实现，未加载时保留 legacy fallback
+function showDetailModal(title, content, options) {
+    if (window.kafkamonitor && typeof window.kafkamonitor.showDetailModal === 'function') {
+        return window.kafkamonitor.showDetailModal(title, content, options);
+    }
     const modalHtml = `
         <div class="modal fade" id="detailModal" tabindex="-1">
             <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -1406,7 +1429,9 @@ async function executeElectLeaders() {
 
 // 删除Topic
 async function deleteTopic(topicName) {
-    if (!confirm(`确定要删除Topic "${topicName}" 吗?\n\n此操作不可恢复！`)) {
+    if (!await confirmAction(`确定要删除Topic "${topicName}" 吗?\n\n此操作不可恢复！`, {
+        title: '删除确认', confirmText: '确认删除', level: 'danger'
+    })) {
         return;
     }
 
@@ -1476,16 +1501,16 @@ async function loadConsumerGroups() {
                     <td>${memberCount}</td>
                     <td>
                         <div class="action-buttons">
-                            <button class="btn-warning-action" onclick="viewGroupStats('${escapeHtml(group.groupId)}')">
+                            <button class="btn-warning-action" data-action="viewGroupStats" data-group-id="${escapeHtml(group.groupId)}">
                                 <i class="bi bi-bar-chart"></i> 统计
                             </button>
-                            <button class="btn-toggle-detail" onclick="toggleConsumerGroupDetail(this, '${escapeHtml(group.groupId)}')">
+                            <button class="btn-toggle-detail" data-action="toggleConsumerGroupDetail" data-group-id="${escapeHtml(group.groupId)}">
                                 <span class="toggle-icon">▶</span> 详情
                             </button>
-                            <button class="btn-info-action" onclick="openResetOffsetModal('${escapeHtml(group.groupId)}')">
+                            <button class="btn-info-action" data-action="openResetOffsetModal" data-group-id="${escapeHtml(group.groupId)}">
                                 <i class="bi bi-arrow-counterclockwise"></i> 重置位点
                             </button>
-                            <button class="btn-danger-action" onclick="deleteConsumerGroup('${escapeHtml(group.groupId)}')">
+                            <button class="btn-danger-action" data-action="deleteConsumerGroup" data-group-id="${escapeHtml(group.groupId)}">
                                 <i class="bi bi-trash"></i> 删除
                             </button>
                         </div>
@@ -2055,19 +2080,26 @@ async function doProduce(topic, key, value, compressionType, showResult) {
     }
 }
 
-// 显示/隐藏加载状态
+// 显示/隐藏加载状态：compat 加载后委托 feedback，未加载时保留 legacy fallback
 function showLoading() {
+    if (window.kafkamonitor && typeof window.kafkamonitor.showLoading === 'function') {
+        return window.kafkamonitor.showLoading();
+    }
     const existing = document.getElementById('loadingOverlay');
-    if (existing) return;
+    if (existing) return existing;
 
     const overlay = document.createElement('div');
     overlay.id = 'loadingOverlay';
     overlay.className = 'spinner-overlay';
     overlay.innerHTML = '<div class="spinner"></div>';
     document.body.appendChild(overlay);
+    return overlay;
 }
 
 function hideLoading() {
+    if (window.kafkamonitor && typeof window.kafkamonitor.hideLoading === 'function') {
+        return window.kafkamonitor.hideLoading();
+    }
     const overlay = document.getElementById('loadingOverlay');
     if (overlay) overlay.remove();
 }
@@ -2095,9 +2127,13 @@ function showNoEnabledClusters(tbodySelector, colspan) {
     }
 }
 
-// Toast通知
+// Toast通知：compat.js 加载后委托统一安全实现，未加载时保留 legacy fallback 给未迁页面
 function showToast(message, type = 'info') {
+    if (window.kafkamonitor && typeof window.kafkamonitor.showToast === 'function') {
+        return window.kafkamonitor.showToast(message, type);
+    }
     const container = document.getElementById('toastContainer');
+    if (!container) return null;
     const toast = document.createElement('div');
     toast.className = 'toast show';
     toast.innerHTML = `
@@ -2114,6 +2150,15 @@ function showToast(message, type = 'info') {
         toast.classList.remove('show');
         setTimeout(() => toast.remove(), 300);
     }, 3000);
+    return toast;
+}
+
+// 统一确认模态：compat 加载后走 feedback.confirmAction，否则降级为原生 confirm
+function confirmAction(message, options) {
+    if (window.kafkamonitor && typeof window.kafkamonitor.confirmAction === 'function') {
+        return window.kafkamonitor.confirmAction(message, options);
+    }
+    return Promise.resolve(window.confirm(message));
 }
 
 // 登出
@@ -2699,7 +2744,9 @@ async function toggleCluster(id, enabled) {
 
 // 删除集群（物理删除）
 async function deleteCluster(id, clusterName) {
-    if (!confirm(`确定要删除集群"${clusterName}"吗？\n\n此操作不可恢复，将从数据库中删除所有配置信息！`)) {
+    if (!await confirmAction(`确定要删除集群"${clusterName}"吗？\n\n此操作不可恢复，将从数据库中删除所有配置信息！`, {
+        title: '删除确认', confirmText: '确认删除', level: 'danger'
+    })) {
         return;
     }
 
@@ -3186,22 +3233,22 @@ function onPerfTimeRangeChange() {
     loadPerfTimeSeriesCharts();
 }
 
-// 自动刷新开关
+// 自动刷新开关（改走统一轮询：关闭时 stop，开启时新建/复用 poller 控制器）
 function togglePerfAutoRefresh(enabled) {
-    if (perfAutoRefreshTimer) {
-        clearInterval(perfAutoRefreshTimer);
-        perfAutoRefreshTimer = null;
+    if (perfAutoRefreshTimer && typeof perfAutoRefreshTimer.stop === 'function') {
+        perfAutoRefreshTimer.stop();
     }
+    perfAutoRefreshTimer = null;
     if (enabled) {
-        perfAutoRefreshTimer = setInterval(function () {
-            loadPerformanceMetrics();
-        }, PERF_AUTO_REFRESH_MS);
+        perfAutoRefreshTimer = kmPoll('perf', loadPerformanceMetrics, PERF_AUTO_REFRESH_MS);
     }
 }
 
-// 离开页面时清理定时器
+// 离开页面时清理定时器（stopAll 已在首个 beforeunload 统一调用）
 window.addEventListener('beforeunload', function () {
-    if (perfAutoRefreshTimer) clearInterval(perfAutoRefreshTimer);
+    if (perfAutoRefreshTimer && typeof perfAutoRefreshTimer.stop === 'function') {
+        perfAutoRefreshTimer.stop();
+    }
 });
 
 // 加载性能指标
@@ -3397,13 +3444,13 @@ async function loadPerfLagChart() {
     }
 }
 
-// 通用时序折线图渲染（复用 perfChartInstances 缓存）
+// 通用时序折线图渲染（复用 perfChartInstances 缓存，20s 链路走原地更新）
 function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
     var key = 'perf_' + canvasId;
-    if (perfChartInstances[key]) perfChartInstances[key].destroy();
-    var ctx = document.getElementById(canvasId);
-    if (!ctx) return;
-    ctx = ctx.getContext('2d');
+    var cu = kmChartUtils();
+    var canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    if (cu) cu.clearChartState(canvasId); // 上次若为占位，先恢复 canvas
 
     var ds = datasets.map(function(d) {
         return {
@@ -3418,7 +3465,7 @@ function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
         };
     });
 
-    perfChartInstances[key] = new Chart(ctx, {
+    var config = {
         type: 'line',
         data: { labels: labels, datasets: ds },
         options: {
@@ -3439,11 +3486,25 @@ function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
                 }
             }
         }
-    });
+    };
+    if (cu) {
+        cu.upsertChart(canvasId, config, perfChartInstances, key);
+        return;
+    }
+    // 兼容桥未就绪兜底：保持原 destroy+new 语义
+    if (perfChartInstances[key]) perfChartInstances[key].destroy();
+    perfChartInstances[key] = new Chart(canvas.getContext('2d'), config);
 }
 
-// 空图表占位
+// 空 / 错误占位：改走 DOM 占位 + canvas aria-label，不再伪造一张空 Chart
 function renderEmptyChart(canvasId, message) {
+    var cu = kmChartUtils();
+    if (cu) {
+        var kind = /失败|错误/.test(message || '') ? 'error' : 'empty';
+        cu.renderChartState(canvasId, kind, message);
+        return;
+    }
+    // 兼容桥未就绪兜底：保持原逻辑
     var key = 'perf_' + canvasId;
     if (perfChartInstances[key]) perfChartInstances[key].destroy();
     var ctx = document.getElementById(canvasId);
@@ -3464,17 +3525,15 @@ function renderEmptyChart(canvasId, message) {
     });
 }
 
-// 性能趋势折线图（统一时间轴，关闭动画以提升渲染性能）
+// 性能趋势折线图（统一时间轴；20s 链路走原地更新，不再 destroy+new）
 function renderTrendLineChart(canvasId, yLabel, labels, datasets) {
     var key = 'perf_' + canvasId;
-    if (perfChartInstances[key]) {
-        perfChartInstances[key].destroy();
-        delete perfChartInstances[key];
-    }
+    var cu = kmChartUtils();
     var canvas = document.getElementById(canvasId);
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
     if (!ctx) return;
+    if (cu) cu.clearChartState(canvasId);
 
     var ds = datasets.map(function(d) {
         return {
@@ -3491,7 +3550,7 @@ function renderTrendLineChart(canvasId, yLabel, labels, datasets) {
         };
     });
 
-    perfChartInstances[key] = new Chart(ctx, {
+    var config = {
         type: 'line',
         data: { labels: labels, datasets: ds },
         options: {
@@ -3513,7 +3572,17 @@ function renderTrendLineChart(canvasId, yLabel, labels, datasets) {
                 }
             }
         }
-    });
+    };
+    if (cu) {
+        cu.upsertChart(canvasId, config, perfChartInstances, key);
+        return;
+    }
+    // 兼容桥未就绪兜底：保持原 destroy+new 语义
+    if (perfChartInstances[key]) {
+        perfChartInstances[key].destroy();
+        delete perfChartInstances[key];
+    }
+    perfChartInstances[key] = new Chart(ctx, config);
 }
 
 // 连接与 IO 效率趋势图（双 Y 轴：左=百分比，右=连接数/速率，避免不同量纲混画）
@@ -4060,21 +4129,22 @@ function onProducerTimeRangeChange() {
     loadProducers();
 }
 
-// 自动刷新开关
+// 自动刷新开关（改走统一轮询）
 function toggleProducerAutoRefresh(enabled) {
-    if (producerAutoRefreshTimer) {
-        clearInterval(producerAutoRefreshTimer);
-        producerAutoRefreshTimer = null;
+    if (producerAutoRefreshTimer && typeof producerAutoRefreshTimer.stop === 'function') {
+        producerAutoRefreshTimer.stop();
     }
+    producerAutoRefreshTimer = null;
     if (enabled) {
-        producerAutoRefreshTimer = setInterval(function () { loadProducers(); },
-            PRODUCER_AUTO_REFRESH_MS);
+        producerAutoRefreshTimer = kmPoll('producers', loadProducers, PRODUCER_AUTO_REFRESH_MS);
     }
 }
 
-// 离开页面时清理定时器
+// 离开页面时清理定时器（stopAll 已在首个 beforeunload 统一调用）
 window.addEventListener('beforeunload', function () {
-    if (producerAutoRefreshTimer) clearInterval(producerAutoRefreshTimer);
+    if (producerAutoRefreshTimer && typeof producerAutoRefreshTimer.stop === 'function') {
+        producerAutoRefreshTimer.stop();
+    }
 });
 
 function setProducerText(id, value) {
@@ -4865,7 +4935,9 @@ async function updateConnectInstance() {
 async function deleteConnectInstance(id) {
     var inst = connectInstancesCache.find(function(i) { return i.id === id; });
     var name = inst ? inst.connectName : id;
-    if (!confirm('确定删除 Connect 实例 "' + name + '" 吗？此操作仅删除本系统内的配置，不会删除远端 Connector。')) return;
+    if (!await confirmAction('确定删除 Connect 实例 "' + name + '" 吗？此操作仅删除本系统内的配置，不会删除远端 Connector。', {
+        title: '删除确认', confirmText: '确认删除', level: 'danger'
+    })) return;
     try {
         var res = await fetchWithTimeout('/api/connect-clusters/' + id, { method: 'DELETE' });
         var data = await res.json();
