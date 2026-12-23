@@ -12,7 +12,9 @@ import cn.com.cintel.kafkamonitor.repository.AlertRuleRepository;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.repository.KafkaClusterRepository;
 import cn.com.cintel.kafkamonitor.service.alert.AlertEvaluator;
+import cn.com.cintel.kafkamonitor.service.alert.AlertMetricCatalog;
 import cn.com.cintel.kafkamonitor.service.alert.AlertState;
+import cn.com.cintel.kafkamonitor.service.alert.AlertTargetKey;
 import cn.com.cintel.kafkamonitor.service.alert.Decision;
 import cn.com.cintel.kafkamonitor.service.alert.NotificationPort;
 import cn.com.cintel.kafkamonitor.service.alert.RuleSnapshot;
@@ -36,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.*;
+import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.clusterKey;
 
 /**
  * 告警引擎：定时评估启用的告警规则，命中后生成告警事件并通过配置渠道发送通知。
@@ -69,6 +71,9 @@ public class AlertEngineService {
 
     /** 消费量骤降检测：最小基线量（条/小时），低于该值不判定 */
     private static final long DROP_MIN_BASELINE = 100L;
+
+    /** CONSUMPTION_DROP 的文案归属 drop 分派路径，不进 AlertMetricCatalog（见 ADR 0031） */
+    private static final String DROP_METRIC_LABEL = "消费量骤降(%)";
 
     private final AlertRuleRepository alertRuleRepository;
     private final AlertEventRepository alertEventRepository;
@@ -155,7 +160,8 @@ public class AlertEngineService {
         for (AlertRule rule : rules) {
             // 静默（维护窗口）内跳过评估：不产生新事件、不发通知、也不自动恢复
             if (isSilenced(rule, now)) {
-                breachStart.keySet().removeIf(k -> k.startsWith(rule.getId() + ":"));
+                String silencePrefix = AlertTargetKey.silencePrefix(String.valueOf(rule.getId()));
+                breachStart.keySet().removeIf(k -> k.startsWith(silencePrefix));
                 continue;
             }
             for (String cluster : resolveClusters(rule.getClusterScope())) {
@@ -185,8 +191,10 @@ public class AlertEngineService {
 
         Set<String> firingKeys = new HashSet<>();
         for (AlertTarget target : targets) {
-            String key = breachKey(rule, cluster, target);
-            String agg = aggKey(rule, cluster, target);
+            AlertTargetKey targetKey = AlertTargetKey.of(
+                    String.valueOf(rule.getId()), cluster, target.topicName, target.groupId);
+            String key = targetKey.breachKey();
+            String agg = targetKey.aggKey();
             AlertEvent existing = firingByAgg.get(agg);
             LocalDateTime lastFired = existing == null ? null : existing.getLastFiredAt();
             AlertState state = new AlertState(breachStart.get(key), lastFired, false,
@@ -207,7 +215,7 @@ public class AlertEngineService {
                 continue;
             }
             if (decision.firing()) {
-                handleFiring(rule, cluster, target, now, suppressNotify, existing, decision);
+                handleFiring(rule, cluster, target, targetKey, now, suppressNotify, existing, decision);
             }
         }
         // 本轮不再命中的聚合目标：恢复事件
@@ -224,15 +232,15 @@ public class AlertEngineService {
     }
 
     /** 落库在 Engine；是否外发通知由 Evaluator 的 Decision 决定。 */
-    private void handleFiring(AlertRule rule, String cluster, AlertTarget target, LocalDateTime now,
-                              boolean suppressNotify, AlertEvent existing, Decision decision) {
+    private void handleFiring(AlertRule rule, String cluster, AlertTarget target, AlertTargetKey targetKey,
+                              LocalDateTime now, boolean suppressNotify, AlertEvent existing, Decision decision) {
         if (existing == null) {
             AlertEvent event = AlertEvent.builder()
                     .ruleId(rule.getId())
                     .ruleName(rule.getRuleName())
                     .clusterName(cluster)
                     .metricType(rule.getMetricType())
-                    .aggKey(aggKey(rule, cluster, target))
+                    .aggKey(targetKey.aggKey())
                     .topicName(target.topicName)
                     .groupId(target.groupId)
                     .severity(rule.getSeverity())
@@ -345,16 +353,22 @@ public class AlertEngineService {
         return targets;
     }
 
+    /** 通用取数：按 catalog 数据源分支，SNAPSHOT 读 metricKey，BROKER 走节点仓储聚合。 */
     private Double resolveValue(String cluster, String metricType) {
-        return switch (metricType) {
-            case "CONSUMER_LAG_TOTAL" -> metricsSnapshotStore.latestDoubleOrNull(cluster, CONSUMER_LAG_TOTAL, clusterKey());
-            case "UNDER_REPLICATED_PARTITIONS" -> metricsSnapshotStore.latestDoubleOrNull(cluster, UNDER_REPLICATED_PARTITIONS, clusterKey());
-            case "OFFLINE_PARTITIONS" -> metricsSnapshotStore.latestDoubleOrNull(cluster, OFFLINE_PARTITIONS, clusterKey());
-            case "REBALANCE_ACTIVE" -> metricsSnapshotStore.latestDoubleOrNull(cluster, REBALANCE_ACTIVE, clusterKey());
-            case "DISK_USAGE" -> metricsSnapshotStore.latestDoubleOrNull(cluster, DISK_USAGE, clusterKey());
-            case "PERF_LATENCY_AVG" -> metricsSnapshotStore.latestDoubleOrNull(cluster, PERF_LATENCY_AVG, clusterKey());
-            case "BROKER_OFFLINE_COUNT" -> brokerOfflineCount(cluster);
-            case "ONLINE_RATIO" -> onlineRatio(cluster);
+        AlertMetricCatalog.DataSource source = AlertMetricCatalog.source(metricType);
+        if (source == null) return null;
+        return switch (source) {
+            case SNAPSHOT -> metricsSnapshotStore.latestDoubleOrNull(
+                    cluster, AlertMetricCatalog.metricKey(metricType), clusterKey());
+            case BROKER -> resolveBrokerValue(cluster, AlertMetricCatalog.from(metricType));
+        };
+    }
+
+    /** BROKER 数据源的两个聚合特例（typed enum 分派，非字符串 switch）。 */
+    private Double resolveBrokerValue(String cluster, AlertMetricCatalog metric) {
+        return switch (metric) {
+            case BROKER_OFFLINE_COUNT -> brokerOfflineCount(cluster);
+            case ONLINE_RATIO -> onlineRatio(cluster);
             default -> null;
         };
     }
@@ -372,19 +386,6 @@ public class AlertEngineService {
         return Math.round(online * 1000.0 / nodes.size()) / 10.0;
     }
 
-    /** 事件聚合键：规则|集群|Topic|消费组 */
-    private String aggKey(AlertRule rule, String cluster, AlertTarget target) {
-        return rule.getId() + "|" + cluster + "|"
-                + (target.topicName == null ? "" : target.topicName) + "|"
-                + (target.groupId == null ? "" : target.groupId);
-    }
-
-    private String breachKey(AlertRule rule, String cluster, AlertTarget target) {
-        return rule.getId() + ":" + cluster + ":"
-                + (target.topicName == null ? "" : target.topicName) + ":"
-                + (target.groupId == null ? "" : target.groupId);
-    }
-
     private String buildMessage(AlertRule rule, String cluster, AlertTarget target) {
         String op = switch (rule.getConditionOp()) {
             case "GTE" -> "≥";
@@ -398,23 +399,11 @@ public class AlertEngineService {
                     cluster, target.topicName, target.groupId == null ? "-" : target.groupId,
                     target.value, op, rule.getThreshold(), rule.getRuleName());
         }
+        String label = "CONSUMPTION_DROP".equals(rule.getMetricType())
+                ? DROP_METRIC_LABEL
+                : AlertMetricCatalog.label(rule.getMetricType());
         return String.format("集群 [%s] 指标 [%s] 当前值 %.2f %s 阈值 %.2f（规则：%s）",
-                cluster, metricLabel(rule.getMetricType()), target.value, op, rule.getThreshold(), rule.getRuleName());
-    }
-
-    private String metricLabel(String type) {
-        return switch (type) {
-            case "CONSUMER_LAG_TOTAL" -> "消费者组总积压";
-            case "UNDER_REPLICATED_PARTITIONS" -> "副本不足分区数";
-            case "OFFLINE_PARTITIONS" -> "离线分区数";
-            case "REBALANCE_ACTIVE" -> "重平衡活跃";
-            case "DISK_USAGE" -> "磁盘使用率(%)";
-            case "PERF_LATENCY_AVG" -> "平均请求延迟(ms)";
-            case "BROKER_OFFLINE_COUNT" -> "离线Broker数";
-            case "ONLINE_RATIO" -> "Broker在线率(%)";
-            case "CONSUMPTION_DROP" -> "消费量骤降(%)";
-            default -> type;
-        };
+                cluster, label, target.value, op, rule.getThreshold(), rule.getRuleName());
     }
 
     /** 单个评估目标：普通指标只有值；消费骤降带 Topic/消费组与 typed 命中项 */
