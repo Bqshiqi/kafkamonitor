@@ -13,6 +13,7 @@ import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.BatchPlan;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.DeletePlan;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.DeleteRow;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.IncreaseRow;
+import cn.com.cintel.kafkamonitor.service.admin.OpsRequestCodec;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.springframework.web.bind.annotation.*;
 
@@ -124,12 +125,9 @@ public class KafkaController {
     public ApiResult updateTopicsConfig(
             @PathVariable String clusterName,
             @RequestBody Map<String, Object> body) throws Exception {
-        @SuppressWarnings("unchecked")
-        List<String> topics = (List<String>) body.get("topics");
-        @SuppressWarnings("unchecked")
-        Map<String, String> configs = (Map<String, String>) body.get("configs");
+        OpsRequestCodec.UpdateTopicsConfigRequest request = OpsRequestCodec.decodeUpdateTopicsConfig(body);
 
-        int count = clusterManager.updateTopicsConfig(clusterName, topics, configs);
+        int count = clusterManager.updateTopicsConfig(clusterName, request.topics(), request.configs());
         return ApiResult.ok(count, "已更新 " + count + " 个 Topic 的配置");
     }
 
@@ -142,14 +140,10 @@ public class KafkaController {
     public ApiResult createTopic(
             @PathVariable String clusterName,
             @RequestBody Map<String, Object> request) throws Exception {
-        String topicName = (String) request.get("name");
-        int partitions = (Integer) request.getOrDefault("partitions", 1);
-        short replicationFactor = ((Number) request.getOrDefault("replicationFactor", 1)).shortValue();
-        
-        @SuppressWarnings("unchecked")
-        Map<String, String> configs = (Map<String, String>) request.get("configs");
-        
-        clusterManager.createTopic(clusterName, topicName, partitions, replicationFactor, configs);
+        OpsRequestCodec.CreateTopicRequest decoded = OpsRequestCodec.decodeCreateTopic(request);
+
+        clusterManager.createTopic(clusterName, decoded.name(), decoded.partitions(),
+                decoded.replicationFactor(), decoded.configs());
         return ApiResult.ok(null, "Topic created successfully");
     }
     
@@ -353,13 +347,11 @@ public class KafkaController {
     public ApiResult consumeMessages(
             @PathVariable String clusterName,
             @RequestBody Map<String, Object> request) throws Exception {
-        String topic = (String) request.get("topic");
-        String groupId = (String) request.getOrDefault("groupId", "temp-consumer-" + System.currentTimeMillis());
-        int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
-        long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
-        
+        OpsRequestCodec.ConsumeRequest decoded = OpsRequestCodec.decodeConsume(
+                request, "temp-consumer-" + System.currentTimeMillis());
+
         List<MessageInfo> messages = messageService.consumeMessages(
-                clusterName, topic, groupId, maxMessages, timeoutMs);
+                clusterName, decoded.topic(), decoded.groupId(), decoded.maxMessages(), decoded.timeoutMs());
         
         return ApiResultAdapter.ok(messages).withCount(messages.size()).build();
     }
@@ -372,14 +364,11 @@ public class KafkaController {
     public ApiResult consumeFromOffset(
             @PathVariable String clusterName,
             @RequestBody Map<String, Object> request) throws Exception {
-        String topic = (String) request.get("topic");
-        int partition = (Integer) request.get("partition");
-        long offset = ((Number) request.get("offset")).longValue();
-        int maxMessages = (Integer) request.getOrDefault("maxMessages", 100);
-        long timeoutMs = ((Number) request.getOrDefault("timeoutMs", 5000)).longValue();
-        
+        OpsRequestCodec.ConsumeFromOffsetRequest decoded = OpsRequestCodec.decodeConsumeFromOffset(request);
+
         List<MessageInfo> messages = messageService.consumeFromOffset(
-                clusterName, topic, partition, offset, maxMessages, timeoutMs);
+                clusterName, decoded.topic(), decoded.partition(), decoded.offset(),
+                decoded.maxMessages(), decoded.timeoutMs());
         
         return ApiResultAdapter.ok(messages).withCount(messages.size()).build();
     }
@@ -562,8 +551,9 @@ public class KafkaController {
             @PathVariable String groupId,
             @RequestParam(defaultValue = "false") boolean preview,
             @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        OpsRequestCodec.ResetOffsetsRequest decoded = OpsRequestCodec.decodeResetOffsets(request);
         Map<String, Object> data = clusterManager.resetConsumerGroupOffsets(
-                clusterName, groupId, request != null ? request : new HashMap<>(), preview);
+                clusterName, groupId, decoded, preview);
         return ApiResult.ok(data, preview
                 ? "预览完成，共 " + data.get("rowCount") + " 个分区"
                 : "已重置 " + data.get("rowCount") + " 个分区的位点");
@@ -596,8 +586,9 @@ public class KafkaController {
             @PathVariable String topicName,
             @RequestParam(defaultValue = "false") boolean preview,
             @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        OpsRequestCodec.TruncateRecordsRequest decoded = OpsRequestCodec.decodeTruncateRecords(request);
         Map<String, Object> data = clusterManager.truncateTopicRecords(
-                clusterName, topicName, request != null ? request : new HashMap<>(), preview);
+                clusterName, topicName, decoded, preview);
         return ApiResult.ok(data, preview
                 ? "预览完成，将删除约 " + data.get("totalWillDelete") + " 条消息"
                 : "已截断消息，删除约 " + data.get("totalWillDelete") + " 条");
@@ -617,8 +608,9 @@ public class KafkaController {
             @PathVariable String clusterName,
             @RequestParam(defaultValue = "false") boolean preview,
             @RequestBody(required = false) Map<String, Object> request) throws Exception {
+        OpsRequestCodec.ReassignPartitionsRequest decoded = OpsRequestCodec.decodeReassignPartitions(request);
         Map<String, Object> data = clusterManager.reassignPartitions(
-                clusterName, request != null ? request : new HashMap<>(), preview);
+                clusterName, decoded, preview);
         return ApiResult.ok(data, preview
                 ? "方案生成完成，需调整 " + data.get("changedCount") + " 个分区"
                 : "已提交重分配任务，涉及 " + data.get("changedCount") + " 个分区");
@@ -643,8 +635,8 @@ public class KafkaController {
     public ApiResult electLeaders(
             @PathVariable String clusterName,
             @RequestBody(required = false) Map<String, Object> request) throws Exception {
-        Map<String, Object> data = clusterManager.electLeaders(
-                clusterName, request != null ? request : new HashMap<>());
+        OpsRequestCodec.ElectLeadersRequest decoded = OpsRequestCodec.decodeElectLeaders(request);
+        Map<String, Object> data = clusterManager.electLeaders(clusterName, decoded);
         return ApiResult.ok(data, "已发起 " + data.get("electionType")
                 + " 选举（" + data.get("scope") + "）");
     }

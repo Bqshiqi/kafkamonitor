@@ -7,6 +7,7 @@ import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.PartitionIssueSn
 import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.TopicPartitionSnapshot;
 import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.TopicSnapshot;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
+import cn.com.cintel.kafkamonitor.dto.ConsumerGroupSummary;
 import cn.com.cintel.kafkamonitor.service.KafkaAdminService;
 import cn.com.cintel.kafkamonitor.service.telemetry.HealthSample;
 import cn.com.cintel.kafkamonitor.service.telemetry.TelemetrySamplePort;
@@ -189,17 +190,12 @@ public class DefaultClusterReadPort implements ClusterReadPort {
             List<GroupLagSnapshot> out = new ArrayList<>();
             for (ConsumerGroupInfo g : groups) {
                 if (g == null) continue;
-                long totalLag = 0;
-                if (g.getOffsets() != null) {
-                    for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
-                        if (o != null) totalLag += o.getLag();
-                    }
-                }
+                ConsumerGroupSummary summary = ConsumerGroupSummary.from(g);
                 out.add(GroupLagSnapshot.builder()
                         .groupId(g.getGroupId())
                         .state(g.getState())
-                        .totalLag(totalLag)
-                        .memberCount(g.getMembers() != null ? g.getMembers().size() : 0)
+                        .totalLag(summary.totalLag())
+                        .memberCount(summary.memberCount())
                         .build());
             }
             return out;
@@ -223,35 +219,22 @@ public class DefaultClusterReadPort implements ClusterReadPort {
         }
     }
 
-    // ==================== 弱转换工具 ====================
+    // ==================== 弱转换工具（统一委托 OpsRequestCodec） ====================
 
     private static int intVal(Object o, int def) {
-        return o instanceof Number n ? n.intValue() : def;
+        return OpsRequestCodec.toIntVal(o, def);
     }
 
     private static long longVal(Object o) {
-        if (o instanceof Number n) return n.longValue();
-        if (o instanceof String s) {
-            try {
-                return Long.parseLong(s.trim());
-            } catch (Exception ignore) {
-                return 0L;
-            }
-        }
-        return 0L;
+        return OpsRequestCodec.toLongVal(o);
     }
 
     private static String str(Object o) {
-        return o == null ? null : String.valueOf(o);
+        return OpsRequestCodec.asString(o);
     }
 
     private static List<Integer> intList(Object o) {
-        if (!(o instanceof List<?> raw)) return Collections.emptyList();
-        List<Integer> out = new ArrayList<>();
-        for (Object v : raw) {
-            if (v instanceof Number n) out.add(n.intValue());
-        }
-        return out;
+        return OpsRequestCodec.intListOfNumbers(o);
     }
 
 }

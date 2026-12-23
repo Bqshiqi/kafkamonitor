@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
+import cn.com.cintel.kafkamonitor.dto.ConsumerGroupSummary;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 
 import java.util.ArrayList;
@@ -24,25 +25,12 @@ public final class BatchPlanner {
 
     /** 把请求里的列表参数归一化：去空白、去空串、去重并保持顺序。 */
     public static List<String> toStringList(Object value) {
-        List<String> out = new ArrayList<>();
-        if (value instanceof List<?> list) {
-            for (Object o : list) {
-                if (o == null) continue;
-                String s = String.valueOf(o).trim();
-                if (!s.isEmpty() && !out.contains(s)) out.add(s);
-            }
-        }
-        return out;
+        return OpsRequestCodec.toStringList(value);
     }
 
     /** 弱转整数：解析失败回退默认值。 */
     public static int toInt(Object value, int defaultValue) {
-        if (value == null) return defaultValue;
-        try {
-            return (int) Double.parseDouble(String.valueOf(value).trim());
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
+        return OpsRequestCodec.toInt(value, defaultValue);
     }
 
     /** 内部 Topic 判断：约定 {@code __} 前缀，无配置化前缀规则。 */
@@ -52,8 +40,7 @@ public final class BatchPlanner {
 
     /** mode 归一化：仅 SET 有效，其余一律 INCREASE。 */
     public static String normalizeMode(Object raw) {
-        String mode = raw == null ? "INCREASE" : String.valueOf(raw).trim().toUpperCase();
-        return "SET".equals(mode) ? "SET" : "INCREASE";
+        return OpsRequestCodec.normalizeMode(raw);
     }
 
     // ==================== 批量删除计划（原 KafkaController:207-231） ====================
@@ -177,26 +164,18 @@ public final class BatchPlanner {
 
     /** 消费者组 → CSV 行投影，字段顺序与原实现逐字段一致。 */
     public static Map<String, Object> projectConsumerGroup(ConsumerGroupInfo g) {
-        long totalLag = 0, totalMessages = 0, totalCommitted = 0;
-        int partitions = 0;
-        for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
-            totalLag += o.getLag();
-            totalMessages += o.getLogEndOffset();
-            totalCommitted += o.getCurrentOffset();
-            partitions += 1;
-        }
+        ConsumerGroupSummary summary = ConsumerGroupSummary.from(g);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("groupId", g.getGroupId());
         row.put("state", g.getState());
         row.put("protocol", g.getProtocol());
         row.put("groupType", g.getGroupType());
-        row.put("memberCount", g.getMembers() != null ? g.getMembers().size() : 0);
-        row.put("topicCount", g.getOffsets().stream()
-                .map(ConsumerGroupInfo.TopicOffsetInfo::getTopic).distinct().count());
-        row.put("partitionCount", partitions);
-        row.put("totalLag", totalLag);
-        row.put("totalMessages", totalMessages);
-        row.put("totalCommitted", totalCommitted);
+        row.put("memberCount", summary.memberCount());
+        row.put("topicCount", (long) summary.topicCount());
+        row.put("partitionCount", summary.partitionCount());
+        row.put("totalLag", summary.totalLag());
+        row.put("totalMessages", summary.totalMessages());
+        row.put("totalCommitted", summary.totalCommitted());
         return row;
     }
 

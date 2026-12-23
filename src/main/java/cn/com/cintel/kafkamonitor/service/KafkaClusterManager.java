@@ -2,6 +2,7 @@ package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.dto.BrokerInfo;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
+import cn.com.cintel.kafkamonitor.dto.ConsumerGroupSummary;
 import cn.com.cintel.kafkamonitor.dto.MessageInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.entity.BrokerNode;
@@ -11,6 +12,7 @@ import cn.com.cintel.kafkamonitor.event.ClusterConfigChangedEvent;
 import cn.com.cintel.kafkamonitor.repository.BrokerNodeRepository;
 import cn.com.cintel.kafkamonitor.service.admin.ClusterOpsModule;
 import cn.com.cintel.kafkamonitor.service.admin.ConsumerGroupModule;
+import cn.com.cintel.kafkamonitor.service.admin.OpsRequestCodec;
 import cn.com.cintel.kafkamonitor.service.admin.TelemetryModule;
 import cn.com.cintel.kafkamonitor.service.admin.TopicModule;
 import cn.com.cintel.kafkamonitor.service.admin.TopologyAssembler;
@@ -370,17 +372,12 @@ public class KafkaClusterManager {
     public List<Map<String, Object>> getConsumerLagForChart(String clusterName) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (ConsumerGroupInfo g : consumerGroupModule.listConsumerGroupsWithOffsets(clusterName)) {
-            long totalLag = 0;
-            if (g.getOffsets() != null) {
-                for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) {
-                    totalLag += o.getLag();
-                }
-            }
+            ConsumerGroupSummary summary = ConsumerGroupSummary.from(g);
             Map<String, Object> m = new HashMap<>();
             m.put("groupId", g.getGroupId());
             m.put("state", g.getState());
-            m.put("totalLag", totalLag);
-            m.put("memberCount", g.getMembers() != null ? g.getMembers().size() : 0);
+            m.put("totalLag", summary.totalLag());
+            m.put("memberCount", summary.memberCount());
             result.add(m);
         }
         return result;
@@ -506,6 +503,13 @@ public class KafkaClusterManager {
         return clusterOpsModule.resetConsumerGroupOffsets(clusterName, groupId, request, preview);
     }
 
+    /** typed 解码入口，保持原 Map  facade 契约不变。 */
+    public Map<String, Object> resetConsumerGroupOffsets(String clusterName, String groupId,
+                                                        OpsRequestCodec.ResetOffsetsRequest request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        return clusterOpsModule.resetConsumerGroupOffsets(clusterName, groupId, request, preview);
+    }
+
     /**
      * 删除消费者组。Kafka 仅允许删除没有活跃成员的组，委托 ClusterOpsModule。
      */
@@ -528,6 +532,13 @@ public class KafkaClusterManager {
         return clusterOpsModule.truncateTopicRecords(clusterName, topicName, request, preview);
     }
 
+    /** typed 解码入口，保持原 Map facade 契约不变。 */
+    public Map<String, Object> truncateTopicRecords(String clusterName, String topicName,
+                                                   OpsRequestCodec.TruncateRecordsRequest request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        return clusterOpsModule.truncateTopicRecords(clusterName, topicName, request, preview);
+    }
+
     /**
      * 分区副本重分配（预览 / 执行）。
      * <p>两种模式：
@@ -542,6 +553,13 @@ public class KafkaClusterManager {
      * @param preview true=只返回方案，不执行
      */
     public Map<String, Object> reassignPartitions(String clusterName, Map<String, Object> request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        return clusterOpsModule.reassignPartitions(clusterName, request, preview);
+    }
+
+    /** typed 解码入口，保持原 Map facade 契约不变。 */
+    public Map<String, Object> reassignPartitions(String clusterName,
+                                                  OpsRequestCodec.ReassignPartitionsRequest request, boolean preview)
             throws ExecutionException, InterruptedException {
         return clusterOpsModule.reassignPartitions(clusterName, request, preview);
     }
@@ -573,6 +591,12 @@ public class KafkaClusterManager {
      * UNCLEAN（强制）：必须明确指定分区，可能丢数据（首选副本不在 ISR 时强制切主）。
      */
     public Map<String, Object> electLeaders(String clusterName, Map<String, Object> request)
+            throws ExecutionException, InterruptedException {
+        return clusterOpsModule.electLeaders(clusterName, request);
+    }
+
+    /** typed 解码入口，保持原 Map facade 契约不变。 */
+    public Map<String, Object> electLeaders(String clusterName, OpsRequestCodec.ElectLeadersRequest request)
             throws ExecutionException, InterruptedException {
         return clusterOpsModule.electLeaders(clusterName, request);
     }
@@ -616,33 +640,18 @@ public class KafkaClusterManager {
     public Map<String, Object> getConsumerGroupStats(String clusterName, String groupId)
             throws ExecutionException, InterruptedException {
         ConsumerGroupInfo detail = getConsumerGroupDetail(clusterName, groupId);
-
-        long totalMessages = 0;
-        long totalCommitted = 0;
-        long totalLag = 0;
-        int partitionCount = 0;
-        Set<String> topics = new LinkedHashSet<>();
-
-        if (detail.getOffsets() != null) {
-            for (ConsumerGroupInfo.TopicOffsetInfo o : detail.getOffsets()) {
-                totalMessages += o.getLogEndOffset();
-                totalCommitted += o.getCurrentOffset();
-                totalLag += o.getLag();
-                topics.add(o.getTopic());
-                partitionCount++;
-            }
-        }
+        ConsumerGroupSummary summary = ConsumerGroupSummary.from(detail);
 
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("groupId", groupId);
         stats.put("state", detail.getState());
         stats.put("protocol", detail.getProtocol());
-        stats.put("totalMessages", totalMessages);
-        stats.put("totalCommitted", totalCommitted);
-        stats.put("totalLag", totalLag);
-        stats.put("topicCount", topics.size());
-        stats.put("partitionCount", partitionCount);
-        stats.put("memberCount", detail.getMembers() != null ? detail.getMembers().size() : 0);
+        stats.put("totalMessages", summary.totalMessages());
+        stats.put("totalCommitted", summary.totalCommitted());
+        stats.put("totalLag", summary.totalLag());
+        stats.put("topicCount", summary.topicCount());
+        stats.put("partitionCount", summary.partitionCount());
+        stats.put("memberCount", summary.memberCount());
         return stats;
     }
 
@@ -654,23 +663,13 @@ public class KafkaClusterManager {
         List<Map<String, Object>> result = new ArrayList<>();
         try {
             for (ConsumerGroupInfo g : consumerGroupModule.listConsumerGroupsWithOffsets(clusterName)) {
+                ConsumerGroupSummary summary = ConsumerGroupSummary.from(g);
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("groupId", g.getGroupId());
                 m.put("state", g.getState());
-                int memberCount = g.getMembers() != null ? g.getMembers().size() : 0;
-                m.put("memberCount", memberCount);
-                int assignmentCount = 0;
-                if (g.getMembers() != null) {
-                    for (ConsumerGroupInfo.MemberInfo mi : g.getMembers()) {
-                        assignmentCount += mi.getAssignments() != null ? mi.getAssignments().size() : 0;
-                    }
-                }
-                m.put("assignmentCount", assignmentCount);
-                long totalLag = 0;
-                if (g.getOffsets() != null) {
-                    for (ConsumerGroupInfo.TopicOffsetInfo o : g.getOffsets()) totalLag += o.getLag();
-                }
-                m.put("totalLag", totalLag);
+                m.put("memberCount", summary.memberCount());
+                m.put("assignmentCount", summary.assignmentCount());
+                m.put("totalLag", summary.totalLag());
                 result.add(m);
             }
         } catch (Exception e) {

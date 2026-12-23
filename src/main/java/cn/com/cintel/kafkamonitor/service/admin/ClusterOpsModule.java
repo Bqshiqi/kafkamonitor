@@ -31,7 +31,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -84,17 +83,12 @@ public class ClusterOpsModule {
     /** 批量创建Topic */
     public void createTopicsBatch(String clusterName, List<Map<String, Object>> topics)
             throws ExecutionException, InterruptedException {
-        List<NewTopic> newTopics = topics.stream().map(topic -> {
-            NewTopic newTopic = new NewTopic(
-                    (String) topic.get("name"),
-                    (Integer) topic.getOrDefault("partitions", 1),
-                    ((Number) topic.getOrDefault("replicationFactor", 1)).shortValue()
-            );
+        List<NewTopic> newTopics = topics.stream().map(raw -> {
+            OpsRequestCodec.CreateTopicRequest req = OpsRequestCodec.decodeCreateTopic(raw);
+            NewTopic newTopic = new NewTopic(req.name(), req.partitions(), req.replicationFactor());
 
-            @SuppressWarnings("unchecked")
-            Map<String, String> configs = (Map<String, String>) topic.get("configs");
-            if (configs != null && !configs.isEmpty()) {
-                newTopic.configs(configs);
+            if (req.configs() != null && !req.configs().isEmpty()) {
+                newTopic.configs(req.configs());
             }
 
             return newTopic;
@@ -205,18 +199,19 @@ public class ClusterOpsModule {
     public Map<String, Object> resetConsumerGroupOffsets(String clusterName, String groupId,
                                                          Map<String, Object> request, boolean preview)
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-        String mode = String.valueOf(request.getOrDefault("mode", "LATEST")).toUpperCase(Locale.ROOT);
-        Long offsetValue = toLong(request.get("offset"));
-        Long timestamp = toLong(request.get("timestamp"));
-        List<String> topicFilter = toStringList(request.get("topics"));
+        return resetConsumerGroupOffsets(clusterName, groupId,
+                OpsRequestCodec.decodeResetOffsets(request), preview);
+    }
 
-        if ("OFFSET".equals(mode) && offsetValue == null) {
-            throw new IllegalArgumentException("「指定 offset」方式必须提供 offset");
-        }
-        if ("TIMESTAMP".equals(mode) && timestamp == null) {
-            throw new IllegalArgumentException("「按时间」方式必须提供 timestamp（毫秒时间戳）");
-        }
+    /** typed 请求入口：解码与校验已由 {@link OpsRequestCodec} 完成。 */
+    public Map<String, Object> resetConsumerGroupOffsets(String clusterName, String groupId,
+                                                         OpsRequestCodec.ResetOffsetsRequest request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        Admin adminClient = adminService.getAdminClient(clusterName);
+        String mode = request.mode();
+        Long offsetValue = request.offset();
+        Long timestamp = request.timestamp();
+        List<String> topicFilter = request.topics();
 
         // 1. 组内已提交位点决定重置范围
         Map<TopicPartition, OffsetAndMetadata> committed;
@@ -322,17 +317,18 @@ public class ClusterOpsModule {
     public Map<String, Object> truncateTopicRecords(String clusterName, String topicName,
                                                     Map<String, Object> request, boolean preview)
             throws ExecutionException, InterruptedException {
-        Admin adminClient = adminService.getAdminClient(clusterName);
-        String mode = String.valueOf(request.getOrDefault("mode", "OFFSET")).toUpperCase(Locale.ROOT);
-        Long keepLastN = toLong(request.get("keepLastN"));
-        Long timestamp = toLong(request.get("timestamp"));
+        return truncateTopicRecords(clusterName, topicName,
+                OpsRequestCodec.decodeTruncateRecords(request), preview);
+    }
 
-        if (keepLastN != null && keepLastN <= 0) {
-            throw new IllegalArgumentException("「保留最近 N 条」中的 N 必须大于 0");
-        }
-        if (keepLastN == null && "TIMESTAMP".equals(mode) && timestamp == null) {
-            throw new IllegalArgumentException("按时间截断必须提供 timestamp（毫秒时间戳）");
-        }
+    /** typed 请求入口：解码与校验已由 {@link OpsRequestCodec} 完成。 */
+    public Map<String, Object> truncateTopicRecords(String clusterName, String topicName,
+                                                    OpsRequestCodec.TruncateRecordsRequest request, boolean preview)
+            throws ExecutionException, InterruptedException {
+        Admin adminClient = adminService.getAdminClient(clusterName);
+        String mode = request.mode();
+        Long keepLastN = request.keepLastN();
+        Long timestamp = request.timestamp();
 
         List<PartitionSnapshotReader.PartitionSnapshot> snapshots =
                 snapshotReader.describe(clusterName, Collections.singletonList(topicName));
@@ -341,18 +337,7 @@ public class ClusterOpsModule {
         }
 
         // OFFSET 方式：逐分区指定位点 { partitions: [ {partition, offset} ] }
-        Map<Integer, Long> manualOffsets = new HashMap<>();
-        if (request.get("partitions") instanceof List<?> list) {
-            for (Object o : list) {
-                if (o instanceof Map<?, ?> m) {
-                    Long p = toLong(m.get("partition"));
-                    Long off = toLong(m.get("offset"));
-                    if (p != null && off != null) {
-                        manualOffsets.put(p.intValue(), off);
-                    }
-                }
-            }
-        }
+        Map<Integer, Long> manualOffsets = request.partitions();
 
         // TIMESTAMP 方式：批量把时间点换算成位点
         Map<Integer, Long> timestampOffsets = new HashMap<>();
@@ -410,8 +395,15 @@ public class ClusterOpsModule {
      */
     public Map<String, Object> reassignPartitions(String clusterName, Map<String, Object> request, boolean preview)
             throws ExecutionException, InterruptedException {
+        return reassignPartitions(clusterName, OpsRequestCodec.decodeReassignPartitions(request), preview);
+    }
+
+    /** typed 请求入口：解码与校验已由 {@link OpsRequestCodec} 完成。 */
+    public Map<String, Object> reassignPartitions(String clusterName,
+                                                  OpsRequestCodec.ReassignPartitionsRequest request, boolean preview)
+            throws ExecutionException, InterruptedException {
         Admin adminClient = adminService.getAdminClient(clusterName);
-        String mode = String.valueOf(request.getOrDefault("mode", "BALANCE")).toUpperCase(Locale.ROOT);
+        String mode = request.mode();
 
         List<Integer> brokerIds = adminClient.describeCluster().nodes().get().stream()
                 .map(Node::id).sorted().collect(Collectors.toList());
@@ -433,28 +425,24 @@ public class ClusterOpsModule {
         int skipped = 0;
 
         if ("MANUAL".equals(mode)) {
-            Map<?, ?> assignments = request.get("assignments") instanceof Map<?, ?> m ? m : Collections.emptyMap();
-            for (Map.Entry<?, ?> entry : assignments.entrySet()) {
-                String topic = String.valueOf(entry.getKey());
-                if (!(entry.getValue() instanceof List<?> parts)) continue;
-                for (Object o : parts) {
-                    if (!(o instanceof Map<?, ?> pm)) continue;
-                    Long p = toLong(pm.get("partition"));
-                    List<Integer> replicas = toIntList(pm.get("replicas"));
-                    if (p == null || replicas.isEmpty()) continue;
-                    TopicPartition tp = new TopicPartition(topic, p.intValue());
+            for (Map.Entry<String, List<OpsRequestCodec.ManualAssignment>> entry : request.assignments().entrySet()) {
+                String topic = entry.getKey();
+                for (OpsRequestCodec.ManualAssignment a : entry.getValue()) {
+                    int p = a.partition();
+                    List<Integer> replicas = a.replicas();
+                    TopicPartition tp = new TopicPartition(topic, p);
                     if (inProgress.contains(tp)) {
                         skipped++;
                         continue;
                     }
-                    OpsPlanner.PartitionKey key = new OpsPlanner.PartitionKey(topic, p.intValue());
+                    OpsPlanner.PartitionKey key = new OpsPlanner.PartitionKey(topic, p);
                     OpsPlanner.requireValidManualReassign(key, replicas, brokerIds);
                     plans.put(tp, Optional.of(new NewPartitionReassignment(replicas)));
                     rows.add(OpsPlanner.reassignRow(key, null, replicas, true));
                 }
             }
         } else {
-            List<String> topics = toStringList(request.get("topics"));
+            List<String> topics = request.topics();
             if (topics.isEmpty()) {
                 topics = topicModule.listTopics(clusterName, false).stream().map(TopicInfo::getName).collect(Collectors.toList());
             }
@@ -506,22 +494,18 @@ public class ClusterOpsModule {
      */
     public Map<String, Object> electLeaders(String clusterName, Map<String, Object> request)
             throws ExecutionException, InterruptedException {
-        String electionType = String.valueOf(request.getOrDefault("electionType", "PREFERRED")).toUpperCase(Locale.ROOT);
+        return electLeaders(clusterName, OpsRequestCodec.decodeElectLeaders(request));
+    }
+
+    /** typed 请求入口：解码与校验已由 {@link OpsRequestCodec} 完成。 */
+    public Map<String, Object> electLeaders(String clusterName, OpsRequestCodec.ElectLeadersRequest request)
+            throws ExecutionException, InterruptedException {
+        String electionType = request.electionType();
         boolean unclean = "UNCLEAN".equals(electionType);
 
         Set<TopicPartition> partitions = new LinkedHashSet<>();
-        if (request.get("partitions") instanceof List<?> list) {
-            for (Object o : list) {
-                if (o instanceof Map<?, ?> m) {
-                    Long p = toLong(m.get("partition"));
-                    if (m.get("topic") != null && p != null) {
-                        partitions.add(new TopicPartition(String.valueOf(m.get("topic")), p.intValue()));
-                    }
-                }
-            }
-        }
-        if (unclean && partitions.isEmpty()) {
-            throw new IllegalArgumentException("强制选举（UNCLEAN）必须明确指定分区，该操作可能造成数据丢失");
+        for (OpsRequestCodec.PartitionRef ref : request.partitions()) {
+            partitions.add(new TopicPartition(ref.topic(), ref.partition()));
         }
 
         try {
@@ -547,36 +531,4 @@ public class ClusterOpsModule {
         return c.getMessage() != null ? c.getMessage() : String.valueOf(t.getMessage());
     }
 
-    private static Long toLong(Object value) {
-        if (value == null) return null;
-        if (value instanceof Number n) return n.longValue();
-        try {
-            return Long.parseLong(String.valueOf(value).trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    private static List<Integer> toIntList(Object value) {
-        List<Integer> list = new ArrayList<>();
-        if (value instanceof List<?> l) {
-            for (Object o : l) {
-                Long n = toLong(o);
-                if (n != null) list.add(n.intValue());
-            }
-        }
-        return list;
-    }
-
-    private static List<String> toStringList(Object value) {
-        List<String> list = new ArrayList<>();
-        if (value instanceof List<?> l) {
-            for (Object o : l) {
-                if (o != null && !String.valueOf(o).isBlank()) list.add(String.valueOf(o));
-            }
-        } else if (value instanceof String s && !s.isBlank()) {
-            list.add(s);
-        }
-        return list;
-    }
 }
