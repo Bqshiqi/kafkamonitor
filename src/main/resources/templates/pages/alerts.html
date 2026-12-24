@@ -178,9 +178,9 @@
       async function loadAlerts() {
         try {
           const [r, c, e] = await Promise.all([
-            fetchWithTimeout('/api/alerts/rules' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => r.json()),
-            fetchWithTimeout('/api/alerts/notifications').then(r => r.json()),
-            fetchWithTimeout('/api/alerts/events' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => r.json())
+            window.kafkamonitor.httpGet('/api/alerts/rules' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => { if (r.raw === null) throw new Error(r.error); return r.raw; }),
+            window.kafkamonitor.httpGet('/api/alerts/notifications').then(r => { if (r.raw === null) throw new Error(r.error); return r.raw; }),
+            window.kafkamonitor.httpGet('/api/alerts/events' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '')).then(r => { if (r.raw === null) throw new Error(r.error); return r.raw; })
           ]);
           // 规则与事件一致：仅显示当前集群（当前集群专属规则 + 适用于全部集群的规则）
           if (r.success) {
@@ -221,7 +221,7 @@
         const body = document.getElementById('rulesBody');
         if (!body) return;
         rulesCache = rules || [];
-        if (rules.length === 0) { body.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">暂无规则，点击右上角「新增规则」</td></tr>'; return; }
+        if (rules.length === 0) { window.kafkamonitor.renderTableState(body, 9, 'empty', '暂无规则，点击右上角「新增规则」'); return; }
         body.innerHTML = rules.map(function (ru) {
           const silenced = isRuleSilenced(ru);
           const statusCell = (ru.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>')
@@ -289,7 +289,7 @@
       function renderChannels(channels) {
         const body = document.getElementById('channelsBody');
         if (!body) return;
-        if (channels.length === 0) { body.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">暂无渠道，点击右上角「新增渠道」</td></tr>'; return; }
+        if (channels.length === 0) { window.kafkamonitor.renderTableState(body, 5, 'empty', '暂无渠道，点击右上角「新增渠道」'); return; }
         body.innerHTML = channels.map(function (ch) {
           let cfgText = '-';
           try {
@@ -368,7 +368,9 @@
         const msel = document.getElementById('ruleMetric');
         msel.innerHTML = METRIC_OPTIONS.map(function (m) { return '<option value="' + m[0] + '">' + m[1] + '</option>'; }).join('');
         if (id) {
-          const res = await fetchWithTimeout('/api/alerts/rules'); const data = await res.json();
+          const res = await window.kafkamonitor.httpGet('/api/alerts/rules');
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           const ru = (data.rules || []).find(x => x.id === id);
           if (!ru) return;
           document.getElementById('ruleModalTitle').innerHTML = '<i class="bi bi-pencil me-2"></i>编辑规则';
@@ -413,7 +415,9 @@
       async function ensureChannelsLoadedForSelect() {
         const sel = document.getElementById('ruleChannels');
         try {
-          const res = await fetchWithTimeout('/api/alerts/notifications'); const data = await res.json();
+          const res = await window.kafkamonitor.httpGet('/api/alerts/notifications');
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           const chs = data.channels || [];
           sel.innerHTML = '<option value="ALL">全部启用渠道</option>' + chs.map(function (c) {
             return '<option value="' + c.id + '">' + escapeHtml(c.name) + ' (' + c.channelType + ')</option>';
@@ -476,7 +480,9 @@
 
       async function openChannelModal(id) {
         if (id) {
-          const res = await fetchWithTimeout('/api/alerts/notifications'); const data = await res.json();
+          const res = await window.kafkamonitor.httpGet('/api/alerts/notifications');
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           const ch = (data.channels || []).find(x => x.id === id);
           if (!ch) return;
           document.getElementById('channelModalTitle').innerHTML = '<i class="bi bi-pencil me-2"></i>编辑渠道';

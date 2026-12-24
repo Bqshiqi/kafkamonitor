@@ -17,7 +17,10 @@ function makeEl(tag) {
         tagName: String(tag).toUpperCase(),
         className: '',
         children: [],
+        attributes: {},
         _text: '',
+        setAttribute(k, v) { this.attributes[k] = String(v); },
+        getAttribute(k) { return this.attributes[k]; },
         appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
         get textContent() { return this._text; },
         set textContent(v) { this._text = String(v); this.children = []; }
@@ -179,5 +182,62 @@ test('renderState 容器缺失时优雅返回', async () => {
     try {
         const m = await loadModule();
         assert.equal(m.renderState(null, 'count', 3), null);
+    } finally { ctx.restore(); }
+});
+
+// ---------------- renderTableState ----------------
+
+test('renderTableState 渲染保留原 DOM 结构、colspan 与 class', async () => {
+    const ctx = setup();
+    try {
+        const m = await loadModule();
+        const tbody = makeEl('tbody');
+        tbody.appendChild(makeEl('tr'));
+        const ret = m.renderTableState(tbody, 8, 'empty', '暂无记录');
+        assert.equal(ret, tbody);
+        assert.equal(tbody.children.length, 1);
+        const tr = tbody.children[0];
+        assert.equal(tr.tagName, 'TR');
+        assert.equal(tr.children.length, 1);
+        const td = tr.children[0];
+        assert.equal(td.tagName, 'TD');
+        assert.equal(td.getAttribute('colspan'), '8');
+        assert.equal(td.className, 'text-center text-muted py-3');
+        assert.equal(textOf(td), '暂无记录');
+
+        m.renderTableState(tbody, 6, 'error', '加载失败: boom');
+        assert.equal(tbody.children.length, 1, '重渲染应清空旧行');
+        assert.equal(tbody.children[0].children[0].getAttribute('colspan'), '6');
+        assert.equal(tbody.children[0].children[0].className, 'text-danger');
+        assert.equal(textOf(tbody), '加载失败: boom');
+
+        m.renderTableState(tbody, 8, 'muted', '加载中…');
+        assert.equal(tbody.children[0].children[0].className, 'text-muted');
+        assert.equal(textOf(tbody), '加载中…');
+    } finally { ctx.restore(); }
+});
+
+test('renderTableState textContent 注入，e.message 中的 HTML 不解析', async () => {
+    const ctx = setup();
+    try {
+        const m = await loadModule();
+        const tbody = makeEl('tbody');
+        const payload = '<img src=x onerror="alert(1)"> 失败';
+        m.renderTableState(tbody, 3, 'error', '加载失败: ' + payload);
+        const td = tbody.children[0].children[0];
+        assert.equal(td.children.length, 0, '不创建任何子元素');
+        assert.equal(td._text, '加载失败: ' + payload);
+    } finally { ctx.restore(); }
+});
+
+test('renderTableState 容器或 document 缺失时优雅返回', async () => {
+    const ctx = setup();
+    try {
+        const m = await loadModule();
+        assert.equal(m.renderTableState(null, 5, 'empty', 'x'), null);
+        globalThis.document = null;
+        const tbody = makeEl('tbody');
+        assert.equal(m.renderTableState(tbody, 5, 'empty', 'x'), tbody);
+        assert.equal(tbody.children.length, 0);
     } finally { ctx.restore(); }
 });

@@ -139,6 +139,60 @@ test('httpGet 403 触发真实 Toast（feedback.showToast），语义与 app.js 
     }
 });
 
+test('httpGet 透传 timeoutMs 第 3 参并保留根级字段 raw', async () => {
+    const m = await loadModule();
+    const originalFetch = globalThis.fetch;
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    let seenOpts;
+    let seenTimeout;
+    globalThis.setTimeout = (fn, ms) => { seenTimeout = ms; return 1; };
+    globalThis.clearTimeout = () => {};
+    globalThis.fetch = async (url, opts) => {
+        seenOpts = opts;
+        return jsonResponse({ success: true, data: { ok: 1 }, count: 7, rules: [] });
+    };
+    try {
+        const result = await m.httpGet('/x', { credentials: 'same-origin' }, 20000);
+        assert.equal(seenTimeout, 20000, 'timeoutMs 应透传到 AbortController 定时器');
+        assert.equal(seenOpts.method, 'GET');
+        assert.equal(seenOpts.credentials, 'same-origin');
+        assert.equal(seenOpts.body, undefined);
+        assert.equal(result.success, true);
+        assert.equal(result.raw.count, 7);
+        assert.deepEqual(result.raw.rules, []);
+    } finally {
+        globalThis.fetch = originalFetch;
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+    }
+});
+
+test('httpGet 自定义 timeoutMs 超时后收敛为 {success:false, error}，不抛异常', async () => {
+    const m = await loadModule();
+    const originalFetch = globalThis.fetch;
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    let seenTimeout;
+    globalThis.setTimeout = (fn, ms) => { seenTimeout = ms; fn(); return 1; };
+    globalThis.clearTimeout = () => {};
+    globalThis.fetch = async (_url, opts) => {
+        if (opts.signal.aborted) throw new Error('aborted');
+        return jsonResponse({ success: true });
+    };
+    try {
+        const result = await m.httpGet('/x', {}, 30000);
+        assert.equal(seenTimeout, 30000);
+        assert.equal(result.success, false);
+        assert.equal(result.error, 'aborted');
+        assert.equal(result.raw, null);
+    } finally {
+        globalThis.fetch = originalFetch;
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+    }
+});
+
 test('httpPost 以 JSON 序列化 body 并设置 Content-Type', async () => {
     const m = await loadModule();
     const originalFetch = globalThis.fetch;

@@ -18,6 +18,7 @@ import * as pageRegistry from './page-registry.js';
 import * as feedback from './feedback.js';
 import * as poller from './poller.js';
 import * as chartUtils from './chart-utils.js';
+import * as tableUtils from './table-utils.js';
 import { installActionDelegate } from './action-delegate.js';
 
 // document 级事件委托（deferred 执行，早于任何用户交互）；不覆盖全局符号。
@@ -25,7 +26,7 @@ installActionDelegate();
 
 // 多个 module 可能各自 import 本 compat；先确保命名空间存在，再合并，避免丢字段。
 window.kafkamonitor = window.kafkamonitor || {};
-Object.assign(window.kafkamonitor, clusterContext, httpRequest, domUtils, feedback);
+Object.assign(window.kafkamonitor, clusterContext, httpRequest, domUtils, feedback, tableUtils);
 window.kafkamonitor.pageRegistry = pageRegistry;
 // 轮询调度与 Chart 原地更新：经典脚本通过命名空间调用，module 页直接 import 源模块。
 window.kafkamonitor.poller = poller;

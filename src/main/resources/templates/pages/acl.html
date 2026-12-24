@@ -169,19 +169,20 @@
         const body = document.getElementById('aclBody');
         const empty = document.getElementById('aclEmpty');
         if (!body) return;
-        body.innerHTML = '<tr><td colspan="8" class="text-muted">加载中…</td></tr>';
+        window.kafkamonitor.renderTableState(body, 8, 'muted', '加载中…');
         try {
           const qs = buildAclQuery(null);
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/acls' + (qs ? '?' + qs : ''));
-          const data = await res.json();
+          const res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/acls' + (qs ? '?' + qs : ''));
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success) {
-            body.innerHTML = '<tr><td colspan="8" class="text-danger">加载失败: ' + escapeHtml(data.error || '') + '</td></tr>';
+            window.kafkamonitor.renderTableState(body, 8, 'error', '加载失败: ' + (data.error || ''));
             return;
           }
           aclCache = data.data || [];
           renderAclTable(aclCache, empty);
         } catch (e) {
-          body.innerHTML = '<tr><td colspan="8" class="text-danger">请求失败: ' + escapeHtml(e.message) + '</td></tr>';
+          window.kafkamonitor.renderTableState(body, 8, 'error', '请求失败: ' + e.message);
         }
       }
 

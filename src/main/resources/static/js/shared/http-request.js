@@ -70,8 +70,8 @@ async function request(method, url, body, opts = {}, timeoutMs = DEFAULT_TIMEOUT
     }
 }
 
-export function httpGet(url, opts = {}) {
-    return request('GET', url, undefined, opts);
+export function httpGet(url, opts = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+    return request('GET', url, undefined, opts, timeoutMs);
 }
 
 export function httpPost(url, body, opts = {}) {

@@ -59,8 +59,8 @@
       async function loadUsers() {
         try {
           const [u, r] = await Promise.all([
-            fetchWithTimeout('/api/users').then(x => x.json()),
-            fetchWithTimeout('/api/roles').then(x => x.json())
+            window.kafkamonitor.httpGet('/api/users').then(x => { if (x.raw === null) throw new Error(x.error); return x.raw; }),
+            window.kafkamonitor.httpGet('/api/roles').then(x => { if (x.raw === null) throw new Error(x.error); return x.raw; })
           ]);
           if (r.success) allRolesForUser = r.data || [];
           if (u.success) renderUsers(u.data || []);
@@ -81,7 +81,7 @@
       function renderUsers(users) {
         const body = document.getElementById('usersBody');
         if (!body) return;
-        if (!users.length) { body.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">暂无用户</td></tr>'; return; }
+        if (!users.length) { window.kafkamonitor.renderTableState(body, 6, 'empty', '暂无用户'); return; }
         body.innerHTML = users.map(function (u) {
           const status = u.enabled
             ? (u.locked ? '<span class="badge badge-danger">已锁定</span>' : '<span class="badge badge-success">启用</span>')
@@ -129,7 +129,7 @@
         document.getElementById('userPassword').value = '';
 
         if (isEdit) {
-          fetchWithTimeout('/api/users').then(x => x.json()).then(function (d) {
+          window.kafkamonitor.httpGet('/api/users').then(x => { if (x.raw === null) throw new Error(x.error); return x.raw; }).then(function (d) {
             const u = (d.data || []).find(function (x) { return x.id === id; });
             if (!u) return;
             document.getElementById('userUsername').value = u.username || '';

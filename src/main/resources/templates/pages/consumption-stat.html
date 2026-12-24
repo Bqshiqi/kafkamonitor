@@ -325,11 +325,11 @@
 
     <script type="module">
       import { currentCluster } from '/js/shared/cluster-context.js';
-      import { fetchWithTimeout, mutate } from '/js/shared/http-request.js';
+      import { httpGet, mutate } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
       import { escapeHtml, formatNumber, actionAttrs } from '/js/shared/dom-utils.js';
       import { showToast } from '/js/shared/feedback.js';
-      import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
+      import { paginate, sortRows, renderState, renderTableState } from '/js/shared/table-utils.js';
       import { upsertChart } from '/js/shared/chart-utils.js';
       import { lineChartConfig, lineDataset } from '/js/shared/chart-utils.js';
 
@@ -392,8 +392,9 @@
 
       async function refreshConsumptionTopics() {
         try {
-          const res = await fetchWithTimeout('/api/consumption/topics?cluster=' + encodeURIComponent(currentCluster()), {}, 20000);
-          const data = await res.json();
+          const res = await httpGet('/api/consumption/topics?cluster=' + encodeURIComponent(currentCluster()), {}, 20000);
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success || !data.data) return;
           csCandidates = data.data.candidates || [];
           csStatTopics = data.data.statTopics || [];
@@ -490,8 +491,9 @@
           + '&range=' + csState.range;
         csSelectedGroups().forEach(function (g) { url += '&group=' + encodeURIComponent(g); });
         try {
-          const res = await fetchWithTimeout(url, {}, 30000);
-          const data = await res.json();
+          const res = await httpGet(url, {}, 30000);
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success || !data.data) {
             showToast('查询失败：' + (data.error || ''), 'error');
             return;
@@ -739,8 +741,9 @@
         if (group) url += '&group=' + encodeURIComponent(group);
         if (body) body.innerHTML = '<tr><td class="text-muted"><span class="spinner-border spinner-border-sm me-2"></span>加载中...</td></tr>';
         try {
-          const res = await fetchWithTimeout(url, {}, 30000);
-          const data = await res.json();
+          const res = await httpGet(url, {}, 30000);
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success || !data.data) {
             showToast('加载分区失败：' + (data.error || ''), 'error');
             if (body) body.innerHTML = '<tr><td class="text-muted">' + escapeHtml(data.error || '加载失败') + '</td></tr>';
@@ -820,8 +823,9 @@
           + '&minBaseline=' + encodeURIComponent(minBaseline);
         if (topic) url += '&topic=' + encodeURIComponent(topic);
         try {
-          const res = await fetchWithTimeout(url, {}, 30000);
-          const data = await res.json();
+          const res = await httpGet(url, {}, 30000);
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success || !data.data) {
             showToast('检测失败：' + (data.error || ''), 'error');
             if (body) body.innerHTML = '<tr><td class="text-muted">' + escapeHtml(data.error || '检测失败') + '</td></tr>';
@@ -852,9 +856,8 @@
         const showAll = !!(document.getElementById('csDropShowAll') || {}).checked;
         const rows = showAll ? (d.all || []) : (d.items || []);
         if (!rows.length) {
-          body.innerHTML = '<tr><td colspan="7" class="text-muted">'
-            + (showAll ? '暂无数据（可能尚未开始采集）' : '未检测到骤降（可勾选「显示全部」查看所有组）')
-            + '</td></tr>';
+          renderTableState(body, 7, 'muted',
+            showAll ? '暂无数据（可能尚未开始采集）' : '未检测到骤降（可勾选「显示全部」查看所有组）');
           return;
         }
         body.innerHTML = rows.map(function (it) {
@@ -883,8 +886,9 @@
 
       async function loadConsumptionConfig() {
         try {
-          const res = await fetchWithTimeout('/api/consumption/config?cluster=' + encodeURIComponent(currentCluster()), {}, 20000);
-          const data = await res.json();
+          const res = await httpGet('/api/consumption/config?cluster=' + encodeURIComponent(currentCluster()), {}, 20000);
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success) {
             showToast('加载统计配置失败：' + (data.error || ''), 'error');
             return null;

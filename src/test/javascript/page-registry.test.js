@@ -262,7 +262,8 @@ test('契约：compat.js 挂载 dom-utils 且不覆盖 app.js 全局符号；app
     await loadWithNonce(compatSrc);
     const ns = globalThis.window.kafkamonitor;
     for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber', 'formatCompact',
-        'fetchWithTimeout', 'confirmAction', 'state', 'showLoading', 'hideLoading', 'showDetailModal']) {
+        'fetchWithTimeout', 'httpGet', 'confirmAction', 'state', 'showLoading', 'hideLoading', 'showDetailModal',
+        'paginate', 'sortRows', 'renderState', 'renderTableState']) {
         assert.equal(typeof ns[fn], 'function', 'window.kafkamonitor 缺少 ' + fn);
     }
     // 唯一显式全局挂载：window.showToast 指向 feedback.showToast，供 app.js 经典脚本委托

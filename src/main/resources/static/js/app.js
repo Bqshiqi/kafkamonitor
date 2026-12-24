@@ -218,8 +218,9 @@ async function pollAlerts() {
     // 角标与事件轮询并发，避免串行等待造成两次往返叠加
     refreshAlertBadge();
     try {
-        const res = await fetchWithTimeout('/api/alerts/events?status=FIRING&cluster=' + encodeURIComponent(currentCluster));
-        const data = await res.json();
+        const res = await window.kafkamonitor.httpGet('/api/alerts/events?status=FIRING&cluster=' + encodeURIComponent(currentCluster));
+        if (res.raw === null) throw new Error(res.error);
+        const data = res.raw;
         if (data.success && data.events) {
             const seen = JSON.parse(localStorage.getItem('alertSeenIds') || '[]');
             const seenSet = new Set(seen);
@@ -245,8 +246,9 @@ async function refreshAlertBadge() {
     if (!badge) return;
     if (!currentCluster) { badge.style.display = 'none'; return; }
     try {
-        const res = await fetchWithTimeout('/api/alerts/events/unread-count?cluster=' + encodeURIComponent(currentCluster));
-        const data = await res.json();
+        const res = await window.kafkamonitor.httpGet('/api/alerts/events/unread-count?cluster=' + encodeURIComponent(currentCluster));
+        if (res.raw === null) throw new Error(res.error);
+        const data = res.raw;
         if (!data.success) return;
         const n = data.count || 0;
         badge.textContent = n > 99 ? '99+' : n;
@@ -282,8 +284,9 @@ async function loadBrokers() {
             return;
         }
         showLoading();
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/brokers`);
-        const data = await response.json();
+        const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/brokers`);
+        if (response.raw === null) throw new Error(response.error);
+        const data = response.raw;
 
         if (data.success) {
             const tbody = document.querySelector('#brokersTable tbody');
@@ -360,8 +363,9 @@ async function loadTopics() {
             return;
         }
         showLoading();
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics`);
-        const data = await response.json();
+        const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/topics`);
+        if (response.raw === null) throw new Error(response.error);
+        const data = response.raw;
 
         if (data.success) {
             topicsCache = data.data;
@@ -569,8 +573,9 @@ function renderBatchPartitionResults(d) {
 // 查看Topic详情
 async function viewTopicDetail(topicName) {
     try {
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
-        const data = await response.json();
+        const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
+        if (response.raw === null) throw new Error(response.error);
+        const data = response.raw;
 
         if (data.success) {
             const topic = data.data;
@@ -719,8 +724,9 @@ async function openTopicConfigModal(topicName) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('topicConfigModal')).show();
 
     try {
-        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}/configs`);
-        const data = await res.json();
+        const res = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}/configs`);
+        if (res.raw === null) throw new Error(res.error);
+        const data = res.raw;
         if (!data.success) {
             document.getElementById('topicConfigBody').innerHTML =
                 `<tr><td colspan="4" class="text-danger">加载失败: ${escapeHtml(data.error || '')}</td></tr>`;
@@ -1003,8 +1009,9 @@ function toLocalDatetimeValue(date) {
 
 /** 拉取 Topic 分区明细（分区 / Leader / 副本 / 位点范围） */
 async function fetchTopicPartitionList(topicName) {
-    const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
-    const data = await res.json();
+    const res = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/topics/${encodeURIComponent(topicName)}`);
+    if (res.raw === null) throw new Error(res.error);
+    const data = res.raw;
     if (!data.success) throw new Error(data.error || '加载 Topic 详情失败');
     return (data.data && data.data.partitions) || [];
 }
@@ -1236,8 +1243,9 @@ async function loadReassignProgress() {
     const box = document.getElementById('reassignResult');
     if (!box) return;
     try {
-        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/partitions/reassignments`);
-        const data = await res.json();
+        const res = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/partitions/reassignments`);
+        if (res.raw === null) throw new Error(res.error);
+        const data = res.raw;
         if (!data.success) { box.innerHTML = '<span class="text-danger">' + escapeHtml(data.error || '') + '</span>'; return; }
         const rows = data.data || [];
         if (!rows.length) { box.innerHTML = '<span class="text-muted">当前没有进行中的重分配任务</span>'; return; }
@@ -1353,8 +1361,9 @@ async function loadConsumerGroups() {
             return;
         }
         showLoading();
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups`);
-        const data = await response.json();
+        const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/consumer-groups`);
+        if (response.raw === null) throw new Error(response.error);
+        const data = response.raw;
 
         if (data.success) {
             const tbody = document.querySelector('#consumerGroupsTable tbody');
@@ -1445,8 +1454,9 @@ async function openResetOffsetModal(groupId) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('resetOffsetModal')).show();
 
     try {
-        const res = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
-        const data = await res.json();
+        const res = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
+        if (res.raw === null) throw new Error(res.error);
+        const data = res.raw;
         if (!data.success) { showToast('加载消费组位点失败: ' + data.error, 'error'); return; }
         const topics = Array.from(new Set(((data.data && data.data.offsets) || []).map(o => o.topic))).sort();
         const sel = document.getElementById('resetTopics');
@@ -1589,8 +1599,9 @@ async function toggleConsumerGroupDetail(button, groupId) {
         button.querySelector('.toggle-icon').textContent = '▼';
 
         try {
-            const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
-            const data = await response.json();
+            const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}`);
+            if (response.raw === null) throw new Error(response.error);
+            const data = response.raw;
 
             if (data.success) {
                 const group = data.data;
@@ -1675,8 +1686,9 @@ function buildConsumerGroupDetailHtml(groupId, group) {
 // 查看消费者组统计
 async function viewGroupStats(groupId) {
     try {
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/stats`);
-        const data = await response.json();
+        const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/consumer-groups/${encodeURIComponent(groupId)}/stats`);
+        if (response.raw === null) throw new Error(response.error);
+        const data = response.raw;
 
         if (data.success) {
             const stats = data.data;
@@ -1828,8 +1840,9 @@ async function loadTopicSelects() {
     }
     try {
         await ensureClustersLoaded();
-        const response = await fetchWithTimeout(`${API_BASE}/${currentCluster}/topic-names`);
-        const data = await response.json();
+        const response = await window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/topic-names`);
+        if (response.raw === null) throw new Error(response.error);
+        const data = response.raw;
         if (data.success && data.data) {
             const names = data.data;
             [ 'consumeTopic', 'produceTopic' ].forEach(id => {
@@ -2214,8 +2227,11 @@ async function loadConnectBadgesForClusters() {
         var cellId = 'connect-cell-' + (cluster.clusterName || '').replace(/[^a-zA-Z0-9_-]/g, '_');
         var cell = document.getElementById(cellId);
         if (!cell) return Promise.resolve();
-        return fetchWithTimeout(API_BASE + '/' + encodeURIComponent(cluster.clusterName) + '/connect-clusters')
-            .then(function (res) { return res.json(); })
+        return window.kafkamonitor.httpGet(API_BASE + '/' + encodeURIComponent(cluster.clusterName) + '/connect-clusters')
+            .then(function (res) {
+                if (res.raw === null) throw new Error(res.error);
+                return res.raw;
+            })
             .then(function (data) {
                 var instances = (data.success && data.data) ? data.data : [];
                 var badges = instances.map(function (inst) {
@@ -2329,8 +2345,9 @@ async function loadPortalClusters() {
         if (!USER_AUTH.username) {
             await loadCurrentUser();
         }
-        var res = await fetchWithTimeout(can('cluster:manage') ? '/api/clusters' : '/api/clusters/enabled');
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(can('cluster:manage') ? '/api/clusters' : '/api/clusters/enabled');
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         hideLoading();
         if (!data.success) {
             container.innerHTML = '<div class="col-12"><div class="empty-state"><i class="bi bi-exclamation-circle"></i><h5>加载失败</h5><p>' + escapeHtml(data.error || '') + '</p></div></div>';
@@ -2620,12 +2637,10 @@ async function loadMonitorCharts() {
         showLoading();
         // 概览 / 消费者 Lag / 时序图并发请求，且各自捕获异常：
         // 避免某个较慢或失败的接口（如 consumer-lag）导致所有图表都不渲染。
-        const overviewP = fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/overview`)
-            .then(r => r.json())
-            .catch(e => ({ success: false, error: String(e) }));
-        const lagP = fetchWithTimeout(`${API_BASE}/${currentCluster}/monitor/consumer-lag`)
-            .then(r => r.json())
-            .catch(e => ({ success: false, error: String(e) }));
+        const overviewP = window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/monitor/overview`)
+            .then(r => r.raw || { success: false, error: String(r.error) });
+        const lagP = window.kafkamonitor.httpGet(`${API_BASE}/${currentCluster}/monitor/consumer-lag`)
+            .then(r => r.raw || { success: false, error: String(r.error) });
         const tsP = fetchTimeSeriesData().catch(e => { console.warn('加载时序图失败', e); return null; });
 
         const [overview, lagData, tsData] = await Promise.all([overviewP, lagP, tsP]);
@@ -2837,9 +2852,10 @@ var MONITOR_TS_TYPES = [
 async function fetchTimeSeriesData() {
     const typeNames = MONITOR_TS_TYPES.map(function (t) { return t.type; }).join(',');
     try {
-        const res = await fetchWithTimeout(
+        const res = await window.kafkamonitor.httpGet(
             `${API_BASE}/${currentCluster}/monitor/timeseries/multi?types=${typeNames}&hours=${monitorHours}`);
-        const data = await res.json();
+        if (res.raw === null) throw new Error(res.error);
+        const data = res.raw;
         if (data && data.success && data.data) {
             return {
                 axis: (Array.isArray(data.data.times) && data.data.times.length > 0) ? data.data.times : null,
@@ -3061,8 +3077,9 @@ async function loadPerformanceMetrics() {
             return;
         }
 
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/monitor/performance');
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/monitor/performance');
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (!data.success) {
             updateStatCard('statBytesIn', '--', 'text-muted');
             updateStatCard('statBytesOut', '--', 'text-muted');
@@ -3120,10 +3137,11 @@ function updateStatCard(id, value, cls) {
 async function loadPerfTrendCharts() {
     var trend = null;
     try {
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster
             + '/monitor/timeseries/multi?types=' + PERF_METRIC_TYPES.join(',')
             + '&hours=' + perfTimeRangeHours);
-        var data = await res.json();
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (data && data.success && data.data) {
             trend = { axis: data.data.times || [], series: data.data.series || {} };
         }
@@ -3210,9 +3228,10 @@ async function loadPerfLagChart() {
     var canvas = document.getElementById('perfLagChart');
     if (!canvas) return;
     try {
-        var res = await fetchWithTimeout(
+        var res = await window.kafkamonitor.httpGet(
             API_BASE + '/' + currentCluster + '/monitor/timeseries?type=consumer_lag&hours=' + perfTimeRangeHours);
-        var data = await res.json();
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (!data.success || !data.data) { renderEmptyChart('perfLagChart', '暂无 Lag 数据'); return; }
 
         var datasets = data.data.datasets || [];
@@ -3440,8 +3459,9 @@ async function loadTopology() {
             return;
         }
         showLoading();
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/topology');
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/topology');
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         hideLoading();
         if (!data.success) {
             showToast('加载拓扑图失败: ' + data.error, 'error');
@@ -3889,9 +3909,10 @@ async function loadProducers() {
         showLoading();
         // 概览（速率/总量）与趋势图并发请求
         var trendPromise = loadProducerTrendChart();
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster
             + '/producers?minutes=' + (producerTimeRangeHours * 60));
-        var data = await res.json();
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (!data.success) {
             hideLoading();
             showToast('加载生产者监控失败: ' + data.error, 'error');
@@ -4023,9 +4044,10 @@ async function loadProducerTrendChart() {
     var canvas = document.getElementById('producerRateChart');
     if (!canvas) return;
     try {
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster
             + '/monitor/timeseries/multi?types=topic_msg_rate&hours=' + producerTimeRangeHours);
-        var data = await res.json();
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (data && data.success && data.data) {
             var axis = (Array.isArray(data.data.times) && data.data.times.length > 0) ? data.data.times : null;
             var datasets = ((data.data.series || {}).topic_msg_rate) || [];
@@ -4044,9 +4066,10 @@ async function loadProducerTrendChart() {
 async function viewTopicProducers(topicName) {
     try {
         showLoading();
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster
             + '/producers/' + encodeURIComponent(topicName));
-        var data = await res.json();
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         hideLoading();
 
         if (!data.success) {
@@ -4148,8 +4171,9 @@ async function loadConnectInstances() {
             return;
         }
 
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/connect-clusters');
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/connect-clusters');
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         connectInstancesCache = (data.success && data.data) ? data.data : [];
 
         var sel = document.getElementById('connectInstanceSelect');
@@ -4218,8 +4242,9 @@ async function loadConnectors() {
             return;
         }
 
-        var res = await fetchWithTimeout(connectApi('/connectors'));
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(connectApi('/connectors'));
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (!data.success) {
             showToast('加载 Connector 失败: ' + (data.error || '未知错误'), 'error');
             renderConnectorsTable([]);
@@ -4325,8 +4350,9 @@ async function toggleConnectorDetail(btn, name) {
 
     // 懒加载详情
     try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name)));
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(connectApi('/connectors/' + encodeURIComponent(name)));
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (data.success) {
             contentDiv.innerHTML = renderConnectorDetail(data.data);
         } else {
@@ -4467,8 +4493,9 @@ async function openUpdateConfigModal(name) {
     var modal = new bootstrap.Modal(document.getElementById('updateConfigModal'));
     modal.show();
     try {
-        var res = await fetchWithTimeout(connectApi('/connectors/' + encodeURIComponent(name)));
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(connectApi('/connectors/' + encodeURIComponent(name)));
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         if (data.success && data.data && data.data.config) {
             document.getElementById('updateConfigJson').value = JSON.stringify(data.data.config, null, 2);
         } else {
@@ -4524,8 +4551,9 @@ async function renderConnectInstancesTable() {
 
     try {
         await ensureClustersLoaded();
-        var res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/connect-clusters');
-        var data = await res.json();
+        var res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/connect-clusters');
+        if (res.raw === null) throw new Error(res.error);
+        var data = res.raw;
         connectInstancesCache = (data.success && data.data) ? data.data : [];
 
         if (connectInstancesCache.length === 0) {

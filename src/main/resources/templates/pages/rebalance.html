@@ -53,8 +53,9 @@
 
       async function loadRebalance() {
         try {
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/consumer-groups/rebalance');
-          const data = await res.json();
+          const res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/consumer-groups/rebalance');
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success) { showToast('加载失败: ' + data.error, 'error'); return; }
           rebalanceGroups = data.data || [];
           const body = document.getElementById('rebalanceBody');
@@ -96,8 +97,9 @@
         const gid = sel ? sel.value : null;
         if (!gid) return;
         try {
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/monitor/timeseries?type=rebalance_count&hours=6');
-          const data = await res.json();
+          const res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/monitor/timeseries?type=rebalance_count&hours=6');
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success) { showToast('趋势加载失败: ' + data.error, 'error'); return; }
           const ds = (data.data && data.data.datasets) ? data.data.datasets : [];
           const target = ds.find(function (d) { return d.label === 'group-' + gid; });
@@ -115,8 +117,9 @@
         const empty = document.getElementById('memberEmpty');
         document.getElementById('memberGroup').textContent = gid;
         try {
-          const res = await fetchWithTimeout(API_BASE + '/' + currentCluster + '/consumer-groups/' + encodeURIComponent(gid));
-          const data = await res.json();
+          const res = await window.kafkamonitor.httpGet(API_BASE + '/' + currentCluster + '/consumer-groups/' + encodeURIComponent(gid));
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           const members = (data.success && data.data && data.data.members) ? data.data.members : [];
           if (members.length === 0) { body.innerHTML = ''; if (empty) empty.style.display = 'block'; return; }
           if (empty) empty.style.display = 'none';
@@ -128,7 +131,7 @@
               '</tr>';
           }).join('');
         } catch (e) {
-          body.innerHTML = '<tr><td colspan="3" class="text-danger">加载失败: ' + e.message + '</td></tr>';
+          window.kafkamonitor.renderTableState(body, 3, 'error', '加载失败: ' + e.message);
         }
       }
 

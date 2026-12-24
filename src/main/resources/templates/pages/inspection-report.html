@@ -34,7 +34,7 @@
                     <thead><tr>
                         <th>巡检时间</th><th>评分</th><th>评级</th><th>通过</th><th>警告</th><th>失败</th><th>方式</th><th style="width:190px;">操作</th>
                     </tr></thead>
-                    <tbody id="insHistoryBody"><tr><td colspan="8" class="text-muted">加载中...</td></tr></tbody>
+                    <tbody id="insHistoryBody"></tbody>
                 </table>
                 <div id="insHistoryState" class="empty-state" style="display:none;"></div>
             </div>
@@ -146,7 +146,7 @@
                                 <th style="white-space:nowrap;">超阈值判失败</th>
                                 <th style="min-width:180px;">阈值说明</th>
                             </tr></thead>
-                            <tbody id="insConfigBody"><tr><td colspan="9" class="text-muted">加载中...</td></tr></tbody>
+                            <tbody id="insConfigBody"></tbody>
                         </table>
                     </div>
                 </div>
@@ -162,11 +162,11 @@
 
     <script type="module">
       import { currentCluster } from '/js/shared/cluster-context.js';
-      import { fetchWithTimeout, mutate } from '/js/shared/http-request.js';
+      import { fetchWithTimeout, httpGet, mutate } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
       import { showToast, escapeHtml, fmtTime, actionAttrs } from '/js/shared/dom-utils.js';
       import { confirmAction, state } from '/js/shared/feedback.js';
-      import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
+      import { paginate, sortRows, renderState, renderTableState } from '/js/shared/table-utils.js';
       import { upsertChart } from '/js/shared/chart-utils.js';
 
       // Chart 按需加载：UMD 作为副作用模块导入后挂到 globalThis.Chart；
@@ -430,6 +430,7 @@
         if (label) label.textContent = '当前集群：' + (currentCluster() || '-');
         const dateEl = document.getElementById('insHistoryDate');
         if (dateEl && !dateEl.value) dateEl.value = insToday();
+        renderTableState(document.getElementById('insHistoryBody'), 8, 'muted', '加载中...');
         await loadInspectionHistory();
       }
 
@@ -452,8 +453,9 @@
           const url = date
             ? ('/api/inspection/reports/daily-summary?cluster=' + encodeURIComponent(currentCluster()) + '&date=' + date)
             : ('/api/inspection/reports?cluster=' + encodeURIComponent(currentCluster()) + '&page=0&size=100');
-          const resp = await fetchWithTimeout(url, {}, 20000);
-          const data = await resp.json();
+          const resp = await httpGet(url, {}, 20000);
+          if (resp.raw === null) throw new Error(resp.error);
+          const data = resp.raw;
           if (!data.success || !data.data) {
             showHistoryState('error', {
               message: '加载失败：' + (data.error || ''),
@@ -500,8 +502,9 @@
 
       async function viewInspectionReport(id) {
         try {
-          const resp = await fetchWithTimeout('/api/inspection/reports/' + id, {}, 20000);
-          const data = await resp.json();
+          const resp = await httpGet('/api/inspection/reports/' + id, {}, 20000);
+          if (resp.raw === null) throw new Error(resp.error);
+          const data = resp.raw;
           if (!data.success || !data.data) {
             showToast('读取报告失败：' + (data.error || ''), 'error');
             return;
@@ -535,13 +538,16 @@
       let insConfigCache = [];
 
       async function openInspectionConfig() {
+        renderTableState(document.getElementById('insConfigBody'), 9, 'muted', '加载中...');
         try {
           const results = await Promise.all([
-            fetchWithTimeout('/api/inspection/config', {}, 20000),
-            fetchWithTimeout('/api/inspection/schedule', {}, 20000)
+            httpGet('/api/inspection/config', {}, 20000),
+            httpGet('/api/inspection/schedule', {}, 20000)
           ]);
-          const cfgData = await results[0].json();
-          const schData = await results[1].json();
+          if (results[0].raw === null) throw new Error(results[0].error);
+          if (results[1].raw === null) throw new Error(results[1].error);
+          const cfgData = results[0].raw;
+          const schData = results[1].raw;
           if (!cfgData.success) {
             showToast('加载巡检项配置失败：' + (cfgData.error || ''), 'error');
             return;
@@ -572,7 +578,7 @@
         const body = document.getElementById('insConfigBody');
         if (!body) return;
         if (!list || !list.length) {
-          body.innerHTML = '<tr><td colspan="9" class="text-muted">暂无配置</td></tr>';
+          renderTableState(body, 9, 'muted', '暂无配置');
           return;
         }
         const dirOptions = [

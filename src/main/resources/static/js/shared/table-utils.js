@@ -5,8 +5,9 @@
  *   - paginate(rows, page, size)  分页切片与边界归一化
  *   - sortRows(rows, key, dir)    稳定排序（支持嵌套 key、缺失值）
  *   - renderState(container, kind, count, options)  空态 / 共 N 条提示（DOM API）
+ *   - renderTableState(tbody, colspan, kind, message) 表格空/加载/错误态单行（DOM API）
  *
- * 约定：仅 renderState 读取 globalThis.document（用 DOM API 渲染）；
+ * 约定：仅 renderState / renderTableState 读取 globalThis.document（用 DOM API 渲染）；
  * 不导入 app.js、不访问后端，便于 Node 测试通过 stub 直接注入。
  */
 
@@ -129,4 +130,33 @@ export function renderState(container, kind, count, options) {
     wrap.appendChild(text);
     container.appendChild(wrap);
     return container;
+}
+
+/** 表格状态行 class 映射：empty 为居中空态，muted 为普通提示，error 为错误提示。 */
+const TABLE_STATE_CLASSES = {
+    empty: 'text-center text-muted py-3',
+    muted: 'text-muted',
+    error: 'text-danger'
+};
+
+/**
+ * 用 DOM API 渲染表格空/加载/错误态单行（textContent 注入，不拼 HTML）。
+ *   - kind 'empty' | 'muted' | 'error'，或直接传自定义 class 字符串
+ *   - message 原样文本写入 td，防止 e.message 等内容注入
+ * 清空 tbody 后追加 <tr><td colspan="..." class="...">message</td></tr>；
+ * tbody 缺失或 document 不可用时优雅返回 tbody。
+ */
+export function renderTableState(tbody, colspan, kind, message) {
+    if (!tbody) return tbody;
+    const doc = globalThis.document;
+    if (!doc || typeof doc.createElement !== 'function') return tbody;
+    tbody.textContent = '';
+    const tr = doc.createElement('tr');
+    const td = doc.createElement('td');
+    td.setAttribute('colspan', colspan === null || colspan === undefined ? 1 : colspan);
+    td.className = TABLE_STATE_CLASSES[kind] || String(kind || 'text-muted');
+    td.textContent = message === null || message === undefined ? '' : String(message);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return tbody;
 }

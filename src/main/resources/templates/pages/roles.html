@@ -46,8 +46,8 @@
       async function loadRoles() {
         try {
           const [r, p] = await Promise.all([
-            fetchWithTimeout('/api/roles').then(x => x.json()),
-            fetchWithTimeout('/api/roles/permissions').then(x => x.json())
+            window.kafkamonitor.httpGet('/api/roles').then(x => { if (x.raw === null) throw new Error(x.error); return x.raw; }),
+            window.kafkamonitor.httpGet('/api/roles/permissions').then(x => { if (x.raw === null) throw new Error(x.error); return x.raw; })
           ]);
           if (p.success) allPermissionsCache = p.data || [];
           if (r.success) renderRoles(r.data || []);
@@ -58,7 +58,7 @@
       function renderRoles(roles) {
         const body = document.getElementById('rolesBody');
         if (!body) return;
-        if (!roles.length) { body.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">暂无角色</td></tr>'; return; }
+        if (!roles.length) { window.kafkamonitor.renderTableState(body, 7, 'empty', '暂无角色'); return; }
         body.innerHTML = roles.map(function (r) {
           const perms = (r.permissions || []);
           const permHtml = perms.length
@@ -116,7 +116,7 @@
           : (isEdit ? '<i class="bi bi-pencil me-2"></i>编辑角色' : '<i class="bi bi-shield-plus me-2"></i>新建角色');
 
         if (isEdit) {
-          fetchWithTimeout('/api/roles').then(x => x.json()).then(function (d) {
+          window.kafkamonitor.httpGet('/api/roles').then(x => { if (x.raw === null) throw new Error(x.error); return x.raw; }).then(function (d) {
             const r = (d.data || []).find(function (x) { return x.id === id; });
             if (!r) return;
             document.getElementById('roleCode').value = r.roleCode || '';

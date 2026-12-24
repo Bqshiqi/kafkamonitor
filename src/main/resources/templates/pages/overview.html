@@ -110,8 +110,9 @@
         // 确保集群配置已缓存（标签需要 Broker 地址 / 安全协议）
         if (typeof ensureClustersLoaded === 'function') await ensureClustersLoaded();
         try {
-          const res = await fetchWithTimeout('/api/overview/cluster/' + encodeURIComponent(currentCluster));
-          const data = await res.json();
+          const res = await window.kafkamonitor.httpGet('/api/overview/cluster/' + encodeURIComponent(currentCluster));
+          if (res.raw === null) throw new Error(res.error);
+          const data = res.raw;
           if (!data.success || !data.data) {
             showToast('加载集群总览失败: ' + (data.error || ''), 'error');
             return;
