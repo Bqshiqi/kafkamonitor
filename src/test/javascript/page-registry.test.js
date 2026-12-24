@@ -196,6 +196,7 @@ test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/oncha
                 .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
         'feedback.js': feedbackUrl,
         'table-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'table-utils.js'), 'utf8')),
+        'chart-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'chart-utils.js'), 'utf8')),
         'page-registry.js': registryUrl
     };
     const moduleSrc = scripts[0][2]
@@ -211,9 +212,12 @@ test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/oncha
     assert.equal(globalThis.window.initInspectionPage, undefined, '初始化入口不再依赖 window.initInspectionPage');
 
     const handlers = [...html.matchAll(/on(?:click|change|input)="([A-Za-z_$][\w$]*)\(/g)].map(m => m[1]);
-    assert.equal(handlers.length, 10);
-    assert.equal(new Set(handlers).size, 9);
-    for (const name of new Set(handlers)) {
+    assert.equal(handlers.length, 6, '动态 onclick/onchange 已收口，仅剩 6 处静态内联 handler');
+    // ADR 0066：4 个动作改走 data-action，window 桥仍需保留供委托懒解析
+    const bridged = new Set([...handlers, 'viewInspectionReport', 'exportInspectionReport',
+        'deleteInspectionReport', 'insToggleDir']);
+    assert.equal(bridged.size, 9);
+    for (const name of bridged) {
         assert.equal(typeof globalThis.window[name], 'function', 'window 桥缺失: ' + name);
     }
 });
@@ -241,6 +245,7 @@ test('契约：consumption-stat 单 module 顶层注册且 25 处内联 handler 
                 .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
         'feedback.js': feedbackUrl,
         'table-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'table-utils.js'), 'utf8')),
+        'chart-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'chart-utils.js'), 'utf8')),
         'page-registry.js': registryUrl
     };
     const moduleSrc = scripts[0][2]
@@ -257,18 +262,22 @@ test('契约：consumption-stat 单 module 顶层注册且 25 处内联 handler 
 
     // handler 正则须含 input，才能覆盖 :166 的 renderCsTopicPicker（否则只数到 24/16）
     const handlers = [...html.matchAll(/on(?:click|change|input)="([A-Za-z_$][\w$]*)\(/g)].map(m => m[1]);
-    assert.equal(handlers.length, 25);
-    assert.equal(new Set(handlers).size, 17);
-    for (const name of new Set(handlers)) {
+    assert.equal(handlers.length, 21, '4 处动态内联 handler 已收口到 data-action');
+    // ADR 0066：3 个动作改走 data-action，window 桥仍需保留供委托懒解析
+    const bridged = new Set([...handlers, 'csGroupSelectAll', 'csToggleGroup', 'toggleCsTopic']);
+    assert.equal(bridged.size, 17);
+    for (const name of bridged) {
         assert.equal(typeof globalThis.window[name], 'function', 'window 桥缺失: ' + name);
     }
 
     // 7 处 currentCluster 裸变量已改为函数调用（排除 import 行）
     const body = moduleSrc.split('\n').filter(l => !/^\s*import\b/.test(l)).join('\n');
     assert.ok(!/\bcurrentCluster\b(?!\s*\()/.test(body), 'currentCluster 必须以 currentCluster() 形式调用');
-    // 引号转义缺陷已修复：改用 JSON.stringify，不再用脆弱的单引号 replace
+    // 引号转义缺陷已修复：ADR 0066 改用 actionAttrs + data-*，不再自建 JS 字面量转义
     assert.ok(!/replace\(\/'\//.test(moduleSrc), '不应残留脆弱的单引号 replace 转义');
-    assert.ok(moduleSrc.includes('JSON.stringify'), 'onchange 字符串应改用 JSON.stringify 安全嵌入');
+    assert.ok(!/csJsArg/.test(moduleSrc), '不应残留自建 csJsArg');
+    assert.ok(moduleSrc.includes("actionAttrs('csToggleGroup'"), 'csToggleGroup 应声明式分派');
+    assert.ok(moduleSrc.includes("actionAttrs('toggleCsTopic'"), 'toggleCsTopic 应声明式分派');
 });
 
 test('契约：compat.js 挂载 dom-utils 且不覆盖 app.js 全局符号；app.js 旧工具函数仍保留', async () => {

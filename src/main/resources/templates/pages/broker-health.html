@@ -49,9 +49,10 @@
       import { API_BASE, httpGet } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
       import { poll } from '/js/shared/poller.js';
+      import { upsertChart } from '/js/shared/chart-utils.js';
 
       let bhTimer = null;
-      let leaderChart = null;
+      const bhChartInstances = {};
 
       async function loadBrokerHealth() {
         try {
@@ -78,18 +79,16 @@
       function renderLeaderChart(dist) {
         const canvas = document.getElementById('leaderChart');
         if (!canvas) return;
-        const ctx = canvas.getContext('2d');
         const labels = Object.keys(dist);
         const values = labels.map(k => dist[k]);
-        if (leaderChart) leaderChart.destroy();
-        leaderChart = new Chart(ctx, {
+        upsertChart(canvas, {
           type: 'bar',
           data: {
             labels: labels.length ? labels.map(k => 'Broker-' + k) : ['无数据'],
             datasets: [{ label: 'Leader 分区数', data: values.length ? values : [0], backgroundColor: 'rgba(102,126,234,0.7)', borderRadius: 6 }]
           },
           options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, precision: 0 } } }
-        });
+        }, bhChartInstances, 'leaderChart');
       }
 
       async function loadPartitionIssues() {

@@ -14,6 +14,7 @@
  *   'element'                 -> 最近带 data-action 的元素，等价内联 onclick 的 this
  *   末参恒为原生 event（供 preventDefault 等场景）
  * 键名与参数顺序由 ACTION_PARAMS 显式声明；未声明的动作按 DATASET_KEYS 中存在的键依次传参。
+ * ACTION_EVENTS 为原生 change 语义动作限定事件类型，避免 click/change 双分派（ADR 0066）。
  */
 
 const actions = new Map();
@@ -42,7 +43,38 @@ const ACTION_PARAMS = {
     restartConnector: ['name'],
     deleteConnector: ['name'],
     restartConnectorTask: ['name', 'count'],
-    testConnectInstance: ['name']
+    testConnectInstance: ['name'],
+    // ADR 0066：6 个模板剩余动态内联事件（数值 id / 布尔 flag / element+name / 纯 element）
+    cancelSilence: ['id'],
+    openSilenceModal: ['id'],
+    openRuleModal: ['id'],
+    deleteRule: ['id'],
+    testChannel: ['id'],
+    openChannelModal: ['id'],
+    deleteChannel: ['id'],
+    markEventRead: ['id'],
+    resolveEvent: ['id'],
+    openRoleModal: ['id', 'flag'],
+    deleteRole: ['id'],
+    unlockUser: ['id'],
+    openUserModal: ['id'],
+    openResetPwd: ['id'],
+    deleteUser: ['id'],
+    deleteAclRow: ['id'],
+    viewInspectionReport: ['id'],
+    exportInspectionReport: ['id'],
+    deleteInspectionReport: ['id'],
+    insToggleDir: ['element'],
+    csToggleGroup: ['element', 'name'],
+    toggleCsTopic: ['element', 'name'],
+    csGroupSelectAll: ['flag']
+};
+
+// 原内联 onchange 动作：委托同时监听 click，需限定为 change，避免一次点击分派两次。
+const ACTION_EVENTS = {
+    csToggleGroup: 'change',
+    toggleCsTopic: 'change',
+    insToggleDir: 'change'
 };
 
 /** 显式登记动作函数（后注册覆盖前者）；非法入参仅告警不抛错。 */
@@ -115,6 +147,8 @@ function dispatchAction(event) {
     if (!el || typeof el.getAttribute !== 'function') return;
     const actionName = el.getAttribute('data-action');
     if (!actionName) return;
+    const onlyEvent = ACTION_EVENTS[actionName];
+    if (onlyEvent && (!event || event.type !== onlyEvent)) return;
 
     const fn = resolveAction(actionName);
     if (!fn) {

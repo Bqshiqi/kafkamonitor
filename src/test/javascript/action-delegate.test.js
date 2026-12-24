@@ -274,6 +274,99 @@ test('ADR 0043：10 处新动作声明式分派，单引号/反斜杠完整透�
     assert.deepEqual(calls.restartConnectorTask, [tricky, 3]);
 });
 
+test('ADR 0066：模板剩余动作的数值 id / flag / element+name / 纯 element 参数签名', async () => {
+    freshGlobals();
+    const m = await loadModule();
+    m.installActionDelegate();
+    const calls = {};
+    const idActions = [
+        'cancelSilence', 'openSilenceModal', 'openRuleModal', 'deleteRule', 'testChannel',
+        'openChannelModal', 'deleteChannel', 'markEventRead', 'resolveEvent', 'deleteRole',
+        'unlockUser', 'openUserModal', 'openResetPwd', 'deleteUser', 'deleteAclRow',
+        'viewInspectionReport', 'exportInspectionReport', 'deleteInspectionReport'
+    ];
+    for (const action of idActions) {
+        globalThis.window[action] = (...a) => { calls[action] = a; };
+        globalThis.document.dispatch('click', { target: actionButton(action, { id: '42' }) });
+        assert.equal(calls[action][0], 42, action + ' 的 id 应为数值');
+        assert.equal(calls[action][1].type, 'click', action + ' 末参为原生 event');
+    }
+
+    globalThis.window.openRoleModal = (...a) => { calls.openRoleModal = a; };
+    globalThis.document.dispatch('click', {
+        target: actionButton('openRoleModal', { id: '7', flag: '1' })
+    });
+    assert.deepEqual(calls.openRoleModal.slice(0, 2), [7, true]);
+    globalThis.document.dispatch('click', { target: actionButton('openRoleModal', { id: '7' }) });
+    assert.deepEqual(calls.openRoleModal.slice(0, 2), [7, undefined], '未带 flag 与原 openRoleModal(id) 等价');
+
+    globalThis.window.csGroupSelectAll = (...a) => { calls.csGroupSelectAll = a; };
+    globalThis.document.dispatch('click', { target: actionButton('csGroupSelectAll', { flag: '1' }) });
+    assert.equal(calls.csGroupSelectAll[0], true);
+    globalThis.document.dispatch('click', { target: actionButton('csGroupSelectAll', { flag: '0' }) });
+    assert.equal(calls.csGroupSelectAll[0], false);
+
+    const tricky = `g'roup" & <tag>`;
+    const elementSpec = [
+        ['csToggleGroup', (el, name, event) => { calls.csToggleGroup = [el, name, event]; }],
+        ['toggleCsTopic', (el, name, event) => { calls.toggleCsTopic = [el, name, event]; }]
+    ];
+    for (const [action, fn] of elementSpec) {
+        globalThis.window[action] = fn;
+        const el = actionButton(action, { name: tricky });
+        el.checked = true;
+        globalThis.document.dispatch('change', { target: el });
+        assert.equal(calls[action][0], el, action + ' 首参等价内联 onchange 的 this');
+        assert.equal(calls[action][1], tricky, action + ' 的 data-name 特殊字符完整透传');
+        assert.equal(calls[action][2].type, 'change', action + ' 末参为原生 change event');
+    }
+
+    let received = null;
+    globalThis.window.insToggleDir = function (sel, event) { received = { sel, event, self: this }; };
+    const sel = actionButton('insToggleDir');
+    globalThis.document.dispatch('change', { target: sel });
+    assert.equal(received.sel, sel);
+    assert.equal(received.self, sel);
+    assert.equal(received.event.type, 'change');
+
+    // 原生 change 语义：click 不应重复分派这三个动作
+    const before = { csToggleGroup: calls.csToggleGroup, toggleCsTopic: calls.toggleCsTopic };
+    globalThis.window.insToggleDir = () => { throw new Error('insToggleDir 不应响应 click'); };
+    globalThis.document.dispatch('click', { target: actionButton('csToggleGroup', { name: tricky }) });
+    globalThis.document.dispatch('click', { target: actionButton('toggleCsTopic', { name: tricky }) });
+    globalThis.document.dispatch('click', { target: actionButton('insToggleDir') });
+    assert.equal(calls.csToggleGroup, before.csToggleGroup);
+    assert.equal(calls.toggleCsTopic, before.toggleCsTopic);
+});
+
+test('契约：6 个模板无动态内联事件拼接，新动作均在 ACTION_PARAMS 声明', () => {
+    const pages = [
+        'consumption-stat.html', 'alerts.html', 'roles.html', 'users.html',
+        'acl.html', 'inspection-report.html'
+    ].map(f => [f, fs.readFileSync(path.join(
+        __dirname, '../../main/resources/templates/pages', f), 'utf8')]);
+    const delegate = fs.readFileSync(MODULE_PATH, 'utf8');
+    const newActions = [
+        'cancelSilence', 'openSilenceModal', 'openRuleModal', 'deleteRule', 'testChannel',
+        'openChannelModal', 'deleteChannel', 'markEventRead', 'resolveEvent', 'openRoleModal',
+        'deleteRole', 'unlockUser', 'openUserModal', 'openResetPwd', 'deleteUser',
+        'deleteAclRow', 'viewInspectionReport', 'exportInspectionReport',
+        'deleteInspectionReport', 'insToggleDir', 'csToggleGroup', 'toggleCsTopic',
+        'csGroupSelectAll'
+    ];
+    for (const name of newActions) {
+        assert.ok(delegate.includes(name + ':'), 'ACTION_PARAMS 缺少动作: ' + name);
+    }
+    for (const [file, src] of pages) {
+        for (const line of src.split('\n')) {
+            assert.equal(/(onclick|onchange)=/.test(line) && /\+/.test(line), false,
+                file + ' 不应残留动态字符串内联事件: ' + line.trim());
+        }
+        assert.match(src, /actionAttrs\(/);
+    }
+    assert.equal(/csJsArg/.test(pages[0][1]), false, '自建 csJsArg 已移除');
+});
+
 test('契约：app.js 无 escapeHtml 动态 onclick 残留，10 处声明式 actionAttrs 就位', () => {
     const app = fs.readFileSync(APP_PATH, 'utf8');
     const delegate = fs.readFileSync(MODULE_PATH, 'utf8');

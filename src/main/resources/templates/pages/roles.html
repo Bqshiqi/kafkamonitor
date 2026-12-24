@@ -66,9 +66,9 @@
               (perms.length > 6 ? ' <span class="text-muted" style="font-size:11px;">等 ' + perms.length + ' 项</span>' : '')
             : '<span class="text-muted" style="font-size:12px;">无</span>';
           const editBtn = r.builtin
-            ? '<button class="btn-info-action" onclick="openRoleModal(' + r.id + ', true)" title="查看"><i class="bi bi-eye"></i></button>'
-            : '<button class="btn-info-action" onclick="openRoleModal(' + r.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
-              '<button class="btn-danger-action" onclick="deleteRole(' + r.id + ')" title="删除"><i class="bi bi-trash"></i></button>';
+            ? '<button class="btn-info-action"' + actionAttrs('openRoleModal', { id: r.id, flag: 1 }) + ' title="查看"><i class="bi bi-eye"></i></button>'
+            : '<button class="btn-info-action"' + actionAttrs('openRoleModal', { id: r.id }) + ' title="编辑"><i class="bi bi-pencil"></i></button>' +
+              '<button class="btn-danger-action"' + actionAttrs('deleteRole', { id: r.id }) + ' title="删除"><i class="bi bi-trash"></i></button>';
           return '<tr>' +
             '<td><strong>' + escapeHtml(r.roleName) + '</strong></td>' +
             '<td><code>' + escapeHtml(r.roleCode) + '</code></td>' +

@@ -198,7 +198,7 @@ function kmPoll(key, fn, intervalMs) {
     };
 }
 
-/** 经典脚本侧 Chart 工具入口：compat 未就绪时返回 null，调用方保留原 destroy+new 兜底。 */
+/** 经典脚本侧 Chart 工具入口：compat.js 为 deferred module，DOMContentLoaded 前已挂载。 */
 function kmChartUtils() {
     var km = window.kafkamonitor;
     return km && typeof km.upsertChart === 'function' ? km : null;
@@ -2742,10 +2742,10 @@ function updateMonitorFromSnapshot(payload) {
 }
 
 function renderBrokerStatusChart(online, offline) {
-    if (chartInstances.brokerStatus) chartInstances.brokerStatus.destroy();
-    const ctx = document.getElementById('brokerStatusChart')?.getContext('2d');
-    if (!ctx) return;
-    chartInstances.brokerStatus = new Chart(ctx, {
+    const canvas = document.getElementById('brokerStatusChart');
+    if (!canvas) return;
+    const cu = kmChartUtils();
+    if (cu) cu.upsertChart(canvas, {
         type: 'doughnut',
         data: {
             labels: ['在线', '离线'],
@@ -2760,15 +2760,15 @@ function renderBrokerStatusChart(online, offline) {
             responsive: true, maintainAspectRatio: false,
             plugins: { legend: { position: 'bottom' } }
         }
-    });
+    }, chartInstances, 'brokerStatus');
 }
 
 function renderTopicPartitionChart(topicPartitions) {
-    if (chartInstances.topicPartition) chartInstances.topicPartition.destroy();
-    const ctx = document.getElementById('topicPartitionChart')?.getContext('2d');
-    if (!ctx) return;
+    const canvas = document.getElementById('topicPartitionChart');
+    if (!canvas) return;
+    const cu = kmChartUtils();
     const labels = topicPartitions.map(t => t.name.length > 20 ? t.name.substring(0,18)+'..' : t.name);
-    chartInstances.topicPartition = new Chart(ctx, {
+    if (cu) cu.upsertChart(canvas, {
         type: 'bar',
         data: {
             labels: labels,
@@ -2783,16 +2783,16 @@ function renderTopicPartitionChart(topicPartitions) {
             plugins: { legend: { display: false } },
             scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
         }
-    });
+    }, chartInstances, 'topicPartition');
 }
 
 function renderConsumerLagChart(groups) {
-    if (chartInstances.consumerLag) chartInstances.consumerLag.destroy();
-    const ctx = document.getElementById('consumerLagChart')?.getContext('2d');
-    if (!ctx) return;
+    const canvas = document.getElementById('consumerLagChart');
+    if (!canvas) return;
+    const cu = kmChartUtils();
     const sorted = groups.slice().sort((a,b) => (b.totalLag||0)-(a.totalLag||0)).slice(0, 15);
     const labels = sorted.map(g => g.groupId.length > 25 ? g.groupId.substring(0,23)+'..' : g.groupId);
-    chartInstances.consumerLag = new Chart(ctx, {
+    if (cu) cu.upsertChart(canvas, {
         type: 'bar',
         data: {
             labels: labels,
@@ -2810,7 +2810,7 @@ function renderConsumerLagChart(groups) {
                 y: { beginAtZero: true, ticks: { callback: v => formatCompact(v) } }
             }
         }
-    });
+    }, chartInstances, 'consumerLag');
 }
 
 // 实时模式下追加时序点（轻量刷新折线图，避免全量重拉）
@@ -2920,10 +2920,6 @@ function renderLineChart(canvasId, data, title, errorMsg) {
     const key = 'line_' + canvasId;
     const canvas = document.getElementById(canvasId);
     if (!canvas) return;
-    if (chartInstances[key]) {
-        chartInstances[key].destroy();
-        delete chartInstances[key];
-    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -2969,6 +2965,11 @@ function renderLineChart(canvasId, data, title, errorMsg) {
                 ? '该时间范围内暂无消费速率采样数据（消费者组可能处于 Empty 状态，未提交 offset）'
                 : '该时间范围内暂无生产速率采样数据（指标每分钟采集一次，请稍后刷新）';
         }
+        // 占位图与原折线图 type 不同（bar vs line），不能原地 update，保留原 destroy + new
+        if (chartInstances[key]) {
+            chartInstances[key].destroy();
+            delete chartInstances[key];
+        }
         chartInstances[key] = new Chart(ctx, {
             type: 'bar',
             data: { labels: [''], datasets: [{ label: 'no-data', data: [0], backgroundColor: '#e5e7eb' }] },
@@ -2981,10 +2982,17 @@ function renderLineChart(canvasId, data, title, errorMsg) {
                 scales: { x: { display: false }, y: { display: false } }
             }
         });
+        chartInstances[key].__emptyStateChart = true;
         return;
     }
 
-    chartInstances[key] = new Chart(ctx, {
+    // 占位图 type=bar 与折线图 type=line 不同，不能原地 update，切回正常数据前先销毁
+    if (chartInstances[key] && chartInstances[key].__emptyStateChart) {
+        chartInstances[key].destroy();
+        delete chartInstances[key];
+    }
+    const cu = kmChartUtils();
+    if (cu) cu.upsertChart(canvas, {
         type: 'line',
         data: { labels, datasets },
         options: {
@@ -3002,7 +3010,7 @@ function renderLineChart(canvasId, data, title, errorMsg) {
                 x: { ticks: { autoSkip: true, maxTicksLimit: 12, maxRotation: 0, font: { size: 10 } } }
             }
         }
-    });
+    }, chartInstances, key);
 }
 
 // ==================== 性能监控 ====================
@@ -3284,13 +3292,7 @@ function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
             }
         }
     };
-    if (cu) {
-        cu.upsertChart(canvasId, config, perfChartInstances, key);
-        return;
-    }
-    // 兼容桥未就绪兜底：保持原 destroy+new 语义
-    if (perfChartInstances[key]) perfChartInstances[key].destroy();
-    perfChartInstances[key] = new Chart(canvas.getContext('2d'), config);
+    if (cu) cu.upsertChart(canvasId, config, perfChartInstances, key);
 }
 
 // 空 / 错误占位：改走 DOM 占位 + canvas aria-label，不再伪造一张空 Chart
@@ -3299,27 +3301,7 @@ function renderEmptyChart(canvasId, message) {
     if (cu) {
         var kind = /失败|错误/.test(message || '') ? 'error' : 'empty';
         cu.renderChartState(canvasId, kind, message);
-        return;
     }
-    // 兼容桥未就绪兜底：保持原逻辑
-    var key = 'perf_' + canvasId;
-    if (perfChartInstances[key]) perfChartInstances[key].destroy();
-    var ctx = document.getElementById(canvasId);
-    if (!ctx) return;
-    ctx = ctx.getContext('2d');
-    perfChartInstances[key] = new Chart(ctx, {
-        type: 'line',
-        data: { labels: [], datasets: [] },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { display: false },
-                title: { display: true, text: message, color: '#6b7280', font: { size: 12 } }
-            },
-            scales: { x: { display: false }, y: { display: false } }
-        }
-    });
 }
 
 // 性能趋势折线图（统一时间轴；20s 链路走原地更新，不再 destroy+new）
@@ -3370,26 +3352,13 @@ function renderTrendLineChart(canvasId, yLabel, labels, datasets) {
             }
         }
     };
-    if (cu) {
-        cu.upsertChart(canvasId, config, perfChartInstances, key);
-        return;
-    }
-    // 兼容桥未就绪兜底：保持原 destroy+new 语义
-    if (perfChartInstances[key]) {
-        perfChartInstances[key].destroy();
-        delete perfChartInstances[key];
-    }
-    perfChartInstances[key] = new Chart(ctx, config);
+    if (cu) cu.upsertChart(canvasId, config, perfChartInstances, key);
 }
 
 // 连接与 IO 效率趋势图（双 Y 轴：左=百分比，右=连接数/速率，避免不同量纲混画）
 function renderPerfEfficiencyChart(labels, ioRatioPct, ioWaitPct, connCount, connRate) {
     var canvasId = 'perfConnectionChart';
     var key = 'perf_' + canvasId;
-    if (perfChartInstances[key]) {
-        perfChartInstances[key].destroy();
-        delete perfChartInstances[key];
-    }
     var canvas = document.getElementById(canvasId);
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
@@ -3412,7 +3381,7 @@ function renderPerfEfficiencyChart(labels, ioRatioPct, ioWaitPct, connCount, con
         };
     }
 
-    perfChartInstances[key] = new Chart(ctx, {
+    var config = {
         type: 'line',
         data: {
             labels: labels,
@@ -3450,7 +3419,9 @@ function renderPerfEfficiencyChart(labels, ioRatioPct, ioWaitPct, connCount, con
                 }
             }
         }
-    });
+    };
+    var cu = kmChartUtils();
+    if (cu) cu.upsertChart(canvasId, config, perfChartInstances, key);
 }
 
 // 简单版的"无可用集群"提示
@@ -4035,10 +4006,6 @@ function renderProducersTable() {
 /** 生产速率排行（横向柱状图） */
 function renderProducerRankChart() {
     var canvasId = 'producerRankChart';
-    if (producerChartInstances[canvasId]) {
-        producerChartInstances[canvasId].destroy();
-        delete producerChartInstances[canvasId];
-    }
     var canvas = document.getElementById(canvasId);
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
@@ -4048,6 +4015,11 @@ function renderProducerRankChart() {
     var hasRate = topics.some(function (t) { return (t.latestRate || 0) > 0; });
 
     if (topics.length === 0 || !hasRate) {
+        // 空状态占位图保留原 destroy + new，不引入 renderChartState 行为变更
+        if (producerChartInstances[canvasId]) {
+            producerChartInstances[canvasId].destroy();
+            delete producerChartInstances[canvasId];
+        }
         producerChartInstances[canvasId] = new Chart(ctx, {
             type: 'bar',
             data: { labels: [''], datasets: [{ label: 'no-data', data: [0], backgroundColor: '#e5e7eb' }] },
@@ -4064,7 +4036,8 @@ function renderProducerRankChart() {
         return;
     }
 
-    producerChartInstances[canvasId] = new Chart(ctx, {
+    var cu = kmChartUtils();
+    if (cu) cu.upsertChart(canvas, {
         type: 'bar',
         data: {
             labels: topics.map(function (t) {
@@ -4088,7 +4061,7 @@ function renderProducerRankChart() {
                 y: { ticks: { font: { size: 9 } } }
             }
         }
-    });
+    }, producerChartInstances, canvasId);
 }
 
 /** 生产速率趋势（复用监控页折线图渲染，序列由后端按峰值取 Top 12 且共用统一时间轴） */

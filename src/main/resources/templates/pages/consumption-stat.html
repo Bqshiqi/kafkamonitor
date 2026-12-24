@@ -327,21 +327,16 @@
       import { currentCluster } from '/js/shared/cluster-context.js';
       import { fetchWithTimeout, mutate } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
-      import { escapeHtml, formatNumber } from '/js/shared/dom-utils.js';
+      import { escapeHtml, formatNumber, actionAttrs } from '/js/shared/dom-utils.js';
       import { showToast } from '/js/shared/feedback.js';
       import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
+      import { upsertChart } from '/js/shared/chart-utils.js';
 
       // Chart 按需加载：UMD 作为副作用模块导入后挂到 globalThis.Chart；
       // 本页保持单 module 契约，故不另加经典脚本标签；Node 契约测试无此资源，容错忽略。
       try { await import('/js/chart.umd.min.js'); } catch (e) { /* 测试环境忽略 */ }
 
-      // 把字符串安全嵌入双引号 HTML 属性内的 JS 字符串字面量：
-      // JSON.stringify 生成带完整转义的 JS 字符串，再将其双引号转成 &quot; 避免截断属性。
-      function csJsArg(s) {
-        return escapeHtml(JSON.stringify(s)).replace(/"/g, '&quot;');
-      }
-
-      let csChart = null;
+      const csChartInstances = {};
       let csStatTopics = [];
       let csCandidates = [];
       let csState = { type: 'CONSUME', granularity: 'HOUR', range: 24, topic: '' };
@@ -577,8 +572,7 @@
         // 双线图
         const canvas = document.getElementById('csChart');
         if (!canvas) return;
-        if (csChart) { csChart.destroy(); csChart = null; }
-        csChart = new Chart(canvas.getContext('2d'), {
+        upsertChart(canvas, {
           type: 'line',
           data: {
             labels: buckets,
@@ -602,7 +596,7 @@
             plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
             scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
           }
-        });
+        }, csChartInstances, 'csChart');
       }
 
       function renderConsumptionResult(r) {
@@ -644,14 +638,14 @@
         } else {
           menu.innerHTML = '<div class="d-flex justify-content-between align-items-center px-2 pb-1 mb-1 border-bottom">'
             + '<span class="text-muted" style="font-size:12px;">共 ' + list.length + ' 个</span>'
-            + '<span><a href="javascript:void(0)" onclick="csGroupSelectAll(true)" style="font-size:12px;">全选</a>'
-            + ' <a href="javascript:void(0)" onclick="csGroupSelectAll(false)" style="font-size:12px;">清空</a></span>'
+            + '<span><a href="javascript:void(0)"' + actionAttrs('csGroupSelectAll', { flag: 1 }) + ' style="font-size:12px;">全选</a>'
+            + ' <a href="javascript:void(0)"' + actionAttrs('csGroupSelectAll', { flag: 0 }) + ' style="font-size:12px;">清空</a></span>'
             + '</div>'
             + list.map(function (g) {
                 return '<label class="dropdown-item d-flex align-items-center gap-2" style="font-size:13px;">'
                   + '<input class="form-check-input mt-0 flex-shrink-0" type="checkbox"'
                   + (csGroupSet.has(g) ? ' checked' : '')
-                  + ' onchange="csToggleGroup(this, ' + csJsArg(g) + ')">'
+                  + actionAttrs('csToggleGroup', { name: g }) + '>'
                   + '<span class="text-truncate">' + escapeHtml(g) + '</span></label>';
               }).join('');
         }
@@ -697,7 +691,6 @@
       function renderCsChart(r) {
         const canvas = document.getElementById('csChart');
         if (!canvas) return;
-        if (csChart) { csChart.destroy(); csChart = null; }
         const series = r.series || [];
         if (!series.length) return;
 
@@ -715,7 +708,7 @@
             pointRadius: 2
           };
         });
-        csChart = new Chart(canvas.getContext('2d'), {
+        upsertChart(canvas, {
           type: 'line',
           data: { labels: r.buckets || [], datasets: datasets },
           options: {
@@ -725,7 +718,7 @@
             plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
             scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
           }
-        });
+        }, csChartInstances, 'csChart');
       }
 
       // ==================== 分区拆解 ====================
@@ -961,7 +954,7 @@
           const id = 'csTopicChk_' + Math.abs(hashCode(t));
           return '<div class="form-check">'
             + '<input class="form-check-input" type="checkbox" id="' + id + '"' + checked
-            + ' onchange="toggleCsTopic(this, ' + csJsArg(t) + ')">'
+            + actionAttrs('toggleCsTopic', { name: t }) + '>'
             + '<label class="form-check-label" for="' + id + '" style="font-size:13px;">' + escapeHtml(t) + '</label>'
             + '</div>';
         }).join('');

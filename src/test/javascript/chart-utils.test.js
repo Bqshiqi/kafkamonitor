@@ -6,6 +6,8 @@ const path = require('node:path');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/chart-utils.js');
+const APP_PATH = path.join(__dirname, '../../main/resources/static/js/app.js');
+const PAGES_DIR = path.join(__dirname, '../../main/resources/templates/pages');
 
 function toDataUrl(src) {
     return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
@@ -141,6 +143,49 @@ test('renderChartState 默认文案与 clearChartState 恢复', async () => {
         assert.equal(ctx.body.children.length, 1, '占位已移除');
         assert.equal(ctx.canvas.__chartStateHolder, null);
     } finally { ctx.restore(); }
+});
+
+test('缺省 key 按 canvasOrId 字符串 / canvas.id 匹配，显式 key 与之隔离', async () => {
+    const ctx = setup();
+    try {
+        const m = await loadModule();
+        const registry = {};
+        const first = m.upsertChart('c1', config('a'), registry);
+        assert.equal(registry['c1'], first, '字符串 id 即缺省 key');
+        const again = m.upsertChart(ctx.canvas, config('b'), registry);
+        assert.equal(again, first, 'canvas.id 与字符串 id 命中同一 key');
+        assert.equal(first.updateCount, 1);
+        assert.equal(first.destroyCount, 0);
+
+        const other = m.upsertChart('c1', config('c'), registry, 'line_c1');
+        assert.notEqual(other, first, '显式 key 不复用缺省 key 的实例');
+        assert.equal(registry['line_c1'], other);
+        assert.equal(FakeChart.instances.length, 2);
+        const third = m.upsertChart(ctx.canvas, config('d'), registry, 'line_c1');
+        assert.equal(third, other, '同一显式 key 复用');
+        assert.equal(other.updateCount, 1);
+        assert.equal(first.updateCount, 1, '互不干扰');
+    } finally { ctx.restore(); }
+});
+
+test('契约：app.js 与 4 个模板全量接入 upsertChart，仅保留两处空状态占位 Chart', () => {
+    const app = fs.readFileSync(APP_PATH, 'utf8');
+    const pages = ['broker-health.html', 'consumption-stat.html', 'inspection-report.html']
+        .map(f => fs.readFileSync(path.join(PAGES_DIR, f), 'utf8'));
+    const all = [app, ...pages].join('\n');
+
+    assert.equal((app.match(/cu\.upsertChart\(/g) || []).length, 8, 'app.js 8 处经典脚本接入');
+    for (const key of ['brokerStatus', 'topicPartition', 'consumerLag']) {
+        assert.ok(app.includes("chartInstances, '" + key + "')"), '缺少 registry key: ' + key);
+    }
+    for (const src of pages) {
+        assert.match(src, /import \{ upsertChart \} from '\/js\/shared\/chart-utils\.js'/);
+        assert.match(src, /upsertChart\(canvas, \{/);
+        assert.equal(/\.destroy\(\)/.test(src), false, '模板不应残留 destroy');
+    }
+    // 两处空状态伪造 Chart 按 ADR 0061 原样保留（bar/line type 不同，不能原地 update）
+    assert.equal((all.match(/new Chart\(/g) || []).length, 2);
+    assert.match(app, /__emptyStateChart/);
 });
 
 test('Chart 未定义时 upsertChart 返回 null，不抛错', async () => {

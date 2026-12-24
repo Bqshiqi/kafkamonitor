@@ -164,15 +164,16 @@
       import { currentCluster } from '/js/shared/cluster-context.js';
       import { fetchWithTimeout, mutate } from '/js/shared/http-request.js';
       import { registerPageInitializer } from '/js/shared/page-registry.js';
-      import { showToast, escapeHtml, fmtTime } from '/js/shared/dom-utils.js';
+      import { showToast, escapeHtml, fmtTime, actionAttrs } from '/js/shared/dom-utils.js';
       import { confirmAction, state } from '/js/shared/feedback.js';
       import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
+      import { upsertChart } from '/js/shared/chart-utils.js';
 
       // Chart 按需加载：UMD 作为副作用模块导入后挂到 globalThis.Chart；
       // 本页保持单 module 契约，故不另加经典脚本标签；Node 契约测试无此资源，容错忽略。
       try { await import('/js/chart.umd.min.js'); } catch (e) { /* 测试环境忽略 */ }
 
-      let insScoreChart = null;
+      const insChartInstances = {};
 
       const INS_SEV_RANK = { '严重': 0, '警告': 1, '提示': 2 };
 
@@ -288,8 +289,7 @@
         const canvas = document.getElementById('insScoreChart');
         if (!canvas) return;
         const color = insGradeColor(r.grade);
-        if (insScoreChart) insScoreChart.destroy();
-        insScoreChart = new Chart(canvas.getContext('2d'), {
+        upsertChart(canvas, {
           type: 'doughnut',
           data: {
             labels: ['得分', '失分'],
@@ -305,7 +305,7 @@
             cutout: '72%',
             plugins: { legend: { display: false }, tooltip: { enabled: false } }
           }
-        });
+        }, insChartInstances, 'insScoreChart');
       }
 
       function renderInsDimensions(r) {
@@ -487,9 +487,9 @@
               '<td>' + (r.failedCount > 0 ? '<span class="text-danger">' + r.failedCount + '</span>' : r.failedCount) + '</td>' +
               '<td>' + insTriggerText(r.triggerType) + '</td>' +
               '<td style="white-space:nowrap;">' +
-                '<button class="btn btn-sm btn-outline-primary me-1" onclick="viewInspectionReport(' + r.id + ')"><i class="bi bi-eye"></i> 查看</button>' +
-                '<button class="btn btn-sm btn-outline-secondary me-1" title="导出PDF" onclick="exportInspectionReport(' + r.id + ')"><i class="bi bi-download"></i></button>' +
-                '<button class="btn btn-sm btn-outline-danger" title="删除" onclick="deleteInspectionReport(' + r.id + ')"><i class="bi bi-trash"></i></button>' +
+                '<button class="btn btn-sm btn-outline-primary me-1"' + actionAttrs('viewInspectionReport', { id: r.id }) + '><i class="bi bi-eye"></i> 查看</button>' +
+                '<button class="btn btn-sm btn-outline-secondary me-1" title="导出PDF"' + actionAttrs('exportInspectionReport', { id: r.id }) + '><i class="bi bi-download"></i></button>' +
+                '<button class="btn btn-sm btn-outline-danger" title="删除"' + actionAttrs('deleteInspectionReport', { id: r.id }) + '><i class="bi bi-trash"></i></button>' +
               '</td>' +
             '</tr>';
           }).join('');
@@ -596,7 +596,7 @@
               '<div class="text-muted" style="font-size:11px;">' + escapeHtml(c.itemCode || '') + '</div></td>' +
             '<td><input type="checkbox" class="form-check-input ins-cfg-enabled"' + (c.enabled ? ' checked' : '') + '></td>' +
             '<td><select class="form-select form-select-sm ins-cfg-severity" style="min-width:88px;">' + sevOpts + '</select></td>' +
-            '<td><select class="form-select form-select-sm ins-cfg-dir" style="min-width:112px;" onchange="insToggleDir(this)">' + dirOpts + '</select></td>' +
+            '<td><select class="form-select form-select-sm ins-cfg-dir" style="min-width:112px;"' + actionAttrs('insToggleDir') + '>' + dirOpts + '</select></td>' +
             '<td><input type="number" step="any" class="form-control form-control-sm ins-cfg-pass" value="' + num(t.pass) + '"' + (none ? ' disabled' : '') + '></td>' +
             '<td><input type="number" step="any" class="form-control form-control-sm ins-cfg-warn" value="' + num(t.warn) + '"' + (none ? ' disabled' : '') + '></td>' +
             '<td class="text-center"><input type="checkbox" class="form-check-input ins-cfg-fail"' + (t.failEnabled ? ' checked' : '') + (none ? ' disabled' : '') + '></td>' +

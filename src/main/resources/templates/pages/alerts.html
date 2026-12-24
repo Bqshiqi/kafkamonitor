@@ -229,8 +229,8 @@
               ? ' <span class="badge badge-warning" title="' + escapeHtml(ru.silenceReason || '') + '">静默至 ' + fmtTime(ru.silenceUntil) + '</span>'
               : '');
           const silenceBtn = silenced
-            ? '<button class="btn-success-action" onclick="cancelSilence(' + ru.id + ')" title="取消静默"><i class="bi bi-bell"></i></button>'
-            : '<button class="btn-warning-action" onclick="openSilenceModal(' + ru.id + ')" title="静默（维护窗口）"><i class="bi bi-bell-slash"></i></button>';
+            ? '<button class="btn-success-action"' + actionAttrs('cancelSilence', { id: ru.id }) + ' title="取消静默"><i class="bi bi-bell"></i></button>'
+            : '<button class="btn-warning-action"' + actionAttrs('openSilenceModal', { id: ru.id }) + ' title="静默（维护窗口）"><i class="bi bi-bell-slash"></i></button>';
           const suppressIcon = ru.suppressRelated
             ? ' <i class="bi bi-shield-slash text-warning" title="触发时抑制同集群其它告警通知"></i>'
             : '';
@@ -244,9 +244,9 @@
             '<td>' + (ru.forMinutes || 0) + ' 分</td>' +
             '<td>' + statusCell + '</td>' +
             '<td><div class="action-buttons">' +
-              '<button class="btn-info-action" onclick="openRuleModal(' + ru.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
+              '<button class="btn-info-action"' + actionAttrs('openRuleModal', { id: ru.id }) + ' title="编辑"><i class="bi bi-pencil"></i></button>' +
               silenceBtn +
-              '<button class="btn-danger-action" onclick="deleteRule(' + ru.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+              '<button class="btn-danger-action"' + actionAttrs('deleteRule', { id: ru.id }) + ' title="删除"><i class="bi bi-trash"></i></button>' +
             '</div></td>' +
             '</tr>';
         }).join('');
@@ -305,9 +305,9 @@
             '<td><code style="font-size:11px;">' + escapeHtml(cfgText) + '</code></td>' +
             '<td>' + (ch.enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-secondary">停用</span>') + '</td>' +
             '<td><div class="action-buttons">' +
-              '<button class="btn-info-action" onclick="testChannel(' + ch.id + ')" title="测试"><i class="bi bi-send"></i></button>' +
-              '<button class="btn-warning-action" onclick="openChannelModal(' + ch.id + ')" title="编辑"><i class="bi bi-pencil"></i></button>' +
-              '<button class="btn-danger-action" onclick="deleteChannel(' + ch.id + ')" title="删除"><i class="bi bi-trash"></i></button>' +
+              '<button class="btn-info-action"' + actionAttrs('testChannel', { id: ch.id }) + ' title="测试"><i class="bi bi-send"></i></button>' +
+              '<button class="btn-warning-action"' + actionAttrs('openChannelModal', { id: ch.id }) + ' title="编辑"><i class="bi bi-pencil"></i></button>' +
+              '<button class="btn-danger-action"' + actionAttrs('deleteChannel', { id: ch.id }) + ' title="删除"><i class="bi bi-trash"></i></button>' +
             '</div></td>' +
             '</tr>';
         }).join('');
@@ -353,8 +353,8 @@
             '<td>' + (ev.readFlag ? '<span class="text-muted" style="font-size:12px;">已读</span>'
                                   : '<span class="text-danger" style="font-size:12px;font-weight:600;">未读</span>') + '</td>' +
             '<td><div class="action-buttons">' +
-              (unread ? '<button class="btn-info-action" onclick="markEventRead(' + ev.id + ')" title="标记已读"><i class="bi bi-check2"></i></button>' : '') +
-              (ev.status === 'FIRING' ? '<button class="btn-success-action" onclick="resolveEvent(' + ev.id + ')" title="恢复"><i class="bi bi-check-lg"></i> 恢复</button>' : '') +
+              (unread ? '<button class="btn-info-action"' + actionAttrs('markEventRead', { id: ev.id }) + ' title="标记已读"><i class="bi bi-check2"></i></button>' : '') +
+              (ev.status === 'FIRING' ? '<button class="btn-success-action"' + actionAttrs('resolveEvent', { id: ev.id }) + ' title="恢复"><i class="bi bi-check-lg"></i> 恢复</button>' : '') +
             '</div></td>' +
             '</tr>';
         }).join('');
