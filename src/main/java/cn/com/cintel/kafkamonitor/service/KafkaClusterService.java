@@ -58,31 +58,10 @@ public class KafkaClusterService {
         if (clusterRepository.existsByClusterName(cluster.getClusterName())) {
             throw new RuntimeException("集群名称已存在: " + cluster.getClusterName());
         }
-        cluster.setSaslJaasConfig(normalizeJaasConfig(cluster.getSaslJaasConfig()));
+        cluster.setSaslJaasConfig(ClusterUpdateCodec.normalizeJaasConfig(cluster.getSaslJaasConfig()));
         KafkaCluster saved = clusterRepository.save(cluster);
         eventPublisher.publishEvent(new ClusterConfigChangedEvent(saved.getClusterName()));
         return saved;
-    }
-
-    /**
-     * 规范化 JAAS 配置：去除空白、剥离误粘贴的 sasl.jaas.config= 前缀
-     */
-    private static String normalizeJaasConfig(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String value = raw.trim();
-        if (value.isEmpty()) {
-            return null;
-        }
-        String lower = value.toLowerCase();
-        if (lower.startsWith("sasl.jaas.config")) {
-            int eq = value.indexOf('=');
-            if (eq >= 0) {
-                value = value.substring(eq + 1).trim();
-            }
-        }
-        return value.isEmpty() ? null : value;
     }
     
     /**
@@ -94,58 +73,55 @@ public class KafkaClusterService {
                 .orElseThrow(() -> new RuntimeException("集群不存在: " + id));
         String oldClusterName = cluster.getClusterName();
 
-        if (updates.containsKey("clusterName")) {
-            String newName = (String) updates.get("clusterName");
+        ClusterUpdateCodec.ClusterUpdate patch = ClusterUpdateCodec.decode(updates);
+
+        if (patch.clusterName().present()) {
+            String newName = patch.clusterName().value();
             // 检查新名称是否已被其他集群使用
             if (!newName.equals(cluster.getClusterName()) && clusterRepository.existsByClusterName(newName)) {
                 throw new RuntimeException("集群名称已存在: " + newName);
             }
             cluster.setClusterName(newName);
         }
-        if (updates.containsKey("bootstrapServers")) {
-            cluster.setBootstrapServers((String) updates.get("bootstrapServers"));
+        if (patch.bootstrapServers().present()) {
+            cluster.setBootstrapServers(patch.bootstrapServers().value());
         }
-        if (updates.containsKey("securityProtocol")) {
-            cluster.setSecurityProtocol((String) updates.get("securityProtocol"));
+        if (patch.securityProtocol().present()) {
+            cluster.setSecurityProtocol(patch.securityProtocol().value());
         }
-        if (updates.containsKey("saslMechanism")) {
-            String mechanism = (String) updates.get("saslMechanism");
-            cluster.setSaslMechanism(mechanism != null ? mechanism.trim() : null);
+        if (patch.saslMechanism().present()) {
+            cluster.setSaslMechanism(patch.saslMechanism().value());
         }
-        if (updates.containsKey("clearSaslJaasConfig") && Boolean.TRUE.equals(updates.get("clearSaslJaasConfig"))) {
+        if (patch.clearSaslJaasConfig()) {
             cluster.setSaslJaasConfig(null);
-        } else if (updates.containsKey("saslJaasConfig")) {
-            Object rawJaas = updates.get("saslJaasConfig");
-            String normalized = normalizeJaasConfig(rawJaas != null ? rawJaas.toString() : null);
-            if (normalized != null) {
-                cluster.setSaslJaasConfig(normalized);
-            }
+        } else if (patch.saslJaasConfig().present()) {
+            cluster.setSaslJaasConfig(patch.saslJaasConfig().value());
         }
-        if (updates.containsKey("sslTruststoreLocation")) {
-            cluster.setSslTruststoreLocation((String) updates.get("sslTruststoreLocation"));
+        if (patch.sslTruststoreLocation().present()) {
+            cluster.setSslTruststoreLocation(patch.sslTruststoreLocation().value());
         }
-        if (updates.containsKey("sslTruststorePassword")) {
-            cluster.setSslTruststorePassword((String) updates.get("sslTruststorePassword"));
+        if (patch.sslTruststorePassword().present()) {
+            cluster.setSslTruststorePassword(patch.sslTruststorePassword().value());
         }
-        if (updates.containsKey("sslKeystoreLocation")) {
-            cluster.setSslKeystoreLocation((String) updates.get("sslKeystoreLocation"));
+        if (patch.sslKeystoreLocation().present()) {
+            cluster.setSslKeystoreLocation(patch.sslKeystoreLocation().value());
         }
-        if (updates.containsKey("sslKeystorePassword")) {
-            cluster.setSslKeystorePassword((String) updates.get("sslKeystorePassword"));
+        if (patch.sslKeystorePassword().present()) {
+            cluster.setSslKeystorePassword(patch.sslKeystorePassword().value());
         }
-        if (updates.containsKey("sslKeyPassword")) {
-            cluster.setSslKeyPassword((String) updates.get("sslKeyPassword"));
+        if (patch.sslKeyPassword().present()) {
+            cluster.setSslKeyPassword(patch.sslKeyPassword().value());
         }
-        if (updates.containsKey("enabled")) {
-            cluster.setEnabled((Boolean) updates.get("enabled"));
+        if (patch.enabled().present()) {
+            cluster.setEnabled(patch.enabled().value());
         }
-        if (updates.containsKey("connectUrl")) {
-            cluster.setConnectUrl((String) updates.get("connectUrl"));
+        if (patch.connectUrl().present()) {
+            cluster.setConnectUrl(patch.connectUrl().value());
         }
-        if (updates.containsKey("remark")) {
-            cluster.setRemark((String) updates.get("remark"));
+        if (patch.remark().present()) {
+            cluster.setRemark(patch.remark().value());
         }
-        
+
         KafkaCluster saved = clusterRepository.save(cluster);
         eventPublisher.publishEvent(new ClusterConfigChangedEvent(saved.getClusterName(), oldClusterName));
         return saved;

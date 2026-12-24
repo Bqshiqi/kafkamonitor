@@ -4,14 +4,16 @@ import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.entity.User;
 import cn.com.cintel.kafkamonitor.repository.UserRepository;
 import cn.com.cintel.kafkamonitor.security.AuditService;
+import cn.com.cintel.kafkamonitor.security.LoginPolicy;
 import cn.com.cintel.kafkamonitor.security.PermissionService;
 import cn.com.cintel.kafkamonitor.security.SessionUser;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.Duration;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -19,22 +21,28 @@ import java.util.*;
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    /** 连续失败达到该次数即锁定 */
-    private static final int MAX_FAILED_ATTEMPTS = 5;
-    /** 锁定时长（分钟） */
-    private static final int LOCK_MINUTES = 15;
-
     private final UserRepository userRepository;
     private final PermissionService permissionService;
     private final AuditService auditService;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    private final Clock clock;
 
+    @Autowired
     public AuthController(UserRepository userRepository,
                           PermissionService permissionService,
                           AuditService auditService) {
+        this(userRepository, permissionService, auditService, Clock.systemDefaultZone());
+    }
+
+    /** 测试构造器：注入可控时钟，避免 login 同轮多次读取系统时间。 */
+    public AuthController(UserRepository userRepository,
+                          PermissionService permissionService,
+                          AuditService auditService,
+                          Clock clock) {
         this.userRepository = userRepository;
         this.permissionService = permissionService;
         this.auditService = auditService;
+        this.clock = clock;
     }
 
     /**
@@ -58,40 +66,42 @@ public class AuthController {
         }
 
         User user = userOpt.get();
+        LocalDateTime now = LocalDateTime.now(clock);
+        LoginPolicy.Outcome outcome = LoginPolicy.evaluate(
+                new LoginPolicy.State(user.getFailedAttempts(), user.getLockedUntil(), user.getEnabled()),
+                () -> passwordEncoder.matches(password, user.getPassword()), now);
 
-        // 锁定校验
-        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now())) {
-            long mins = Math.max(1, Duration.between(LocalDateTime.now(), user.getLockedUntil()).toMinutes() + 1);
+        if (outcome instanceof LoginPolicy.Outcome.Locked locked) {
             auditService.logAs(user.getId(), username, "LOGIN_LOCKED", "USER", username, null, "账户锁定中", "FAIL", "账户已锁定");
-            return ApiResult.fail("账户已锁定，请 " + mins + " 分钟后重试");
+            return ApiResult.fail("账户已锁定，请 " + locked.remainingMinutes() + " 分钟后重试");
         }
 
-        if (!Boolean.TRUE.equals(user.getEnabled())) {
+        if (outcome instanceof LoginPolicy.Outcome.Disabled) {
             auditService.logAs(user.getId(), username, "LOGIN_FAIL", "USER", username, null, "账户已禁用", "FAIL", "账户已被禁用");
             return ApiResult.fail("账户已被禁用");
         }
 
-        if (!passwordEncoder.matches(password, user.getPassword())) {
-            int failed = (user.getFailedAttempts() == null ? 0 : user.getFailedAttempts()) + 1;
-            if (failed >= MAX_FAILED_ATTEMPTS) {
-                user.setFailedAttempts(0);
-                user.setLockedUntil(LocalDateTime.now().plusMinutes(LOCK_MINUTES));
-                userRepository.save(user);
-                auditService.logAs(user.getId(), username, "LOGIN_LOCKED", "USER", username, null,
-                        "连续失败 " + failed + " 次，锁定 " + LOCK_MINUTES + " 分钟", "FAIL", "账户被锁定");
-                return ApiResult.fail("连续失败 " + failed + " 次，账户已锁定 " + LOCK_MINUTES + " 分钟");
-            }
-            user.setFailedAttempts(failed);
+        if (outcome instanceof LoginPolicy.Outcome.NewlyLocked newlyLocked) {
+            user.setFailedAttempts(0);
+            user.setLockedUntil(newlyLocked.lockUntil());
+            userRepository.save(user);
+            auditService.logAs(user.getId(), username, "LOGIN_LOCKED", "USER", username, null,
+                    "连续失败 " + newlyLocked.failedAttempts() + " 次，锁定 " + newlyLocked.lockMinutes() + " 分钟", "FAIL", "账户被锁定");
+            return ApiResult.fail("连续失败 " + newlyLocked.failedAttempts() + " 次，账户已锁定 " + newlyLocked.lockMinutes() + " 分钟");
+        }
+
+        if (outcome instanceof LoginPolicy.Outcome.Failed failed) {
+            user.setFailedAttempts(failed.failedAttempts());
             userRepository.save(user);
             auditService.logAs(user.getId(), username, "LOGIN_FAIL", "USER", username, null,
-                    "密码错误(" + failed + "/" + MAX_FAILED_ATTEMPTS + ")", "FAIL", "用户名或密码错误");
-            return ApiResult.fail("用户名或密码错误，还可尝试 " + (MAX_FAILED_ATTEMPTS - failed) + " 次");
+                    "密码错误(" + failed.failedAttempts() + "/" + LoginPolicy.MAX_FAILED_ATTEMPTS + ")", "FAIL", "用户名或密码错误");
+            return ApiResult.fail("用户名或密码错误，还可尝试 " + failed.remainingAttempts() + " 次");
         }
 
         // 登录成功
         user.setFailedAttempts(0);
         user.setLockedUntil(null);
-        user.setLastLoginTime(LocalDateTime.now());
+        user.setLastLoginTime(now);
         user.setLastLoginIp(clientIp(httpRequest));
         userRepository.save(user);
 

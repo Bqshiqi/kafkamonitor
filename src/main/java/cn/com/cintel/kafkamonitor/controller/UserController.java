@@ -7,6 +7,7 @@ import cn.com.cintel.kafkamonitor.repository.RoleRepository;
 import cn.com.cintel.kafkamonitor.repository.UserRepository;
 import cn.com.cintel.kafkamonitor.repository.UserRoleRepository;
 import cn.com.cintel.kafkamonitor.security.Audit;
+import cn.com.cintel.kafkamonitor.security.LoginPolicy;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.PermissionService;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
@@ -163,7 +164,7 @@ public class UserController {
         m.put("mustChangePassword", u.getMustChangePassword());
         m.put("lastLoginTime", u.getLastLoginTime());
         m.put("lastLoginIp", u.getLastLoginIp());
-        m.put("locked", u.getLockedUntil() != null && u.getLockedUntil().isAfter(LocalDateTime.now()));
+        m.put("locked", LoginPolicy.isLocked(u.getLockedUntil(), LocalDateTime.now()));
         m.put("lockedUntil", u.getLockedUntil());
         m.put("createTime", u.getCreateTime());
 

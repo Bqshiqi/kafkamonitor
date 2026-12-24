@@ -9,6 +9,7 @@ import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterManager;
 import cn.com.cintel.kafkamonitor.service.KafkaMessageService;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner;
+import cn.com.cintel.kafkamonitor.service.admin.BatchWriteExecutor;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.BatchPlan;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.DeletePlan;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner.DeleteRow;
@@ -18,7 +19,6 @@ import org.apache.kafka.clients.producer.RecordMetadata;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -205,35 +205,14 @@ public class KafkaController {
 
         // 取数 → 调 planner → 写：纯计算（参数归一化 / 内部 Topic / 行表）下沉到 BatchPlanner
         DeletePlan plan = BatchPlanner.planDeleteTopics(topics, BatchPlanner::isInternalTopic);
-        List<Map<String, Object>> results = new ArrayList<>();
-        int successCount = 0;
-        int failCount = 0;
-        for (DeleteRow row : plan.rows()) {
-            if (!row.write()) {
-                results.add(row.toMap(false, null)); // 内部 Topic：失败计数
-                failCount++;
-                continue;
-            }
-            boolean success;
-            String message;
-            try {
-                clusterManager.deleteTopic(clusterName, row.topic());
-                success = true;
-                message = "已删除";
-                successCount++;
-            } catch (Exception e) {
-                success = false;
-                message = e.getMessage() == null ? "删除失败" : e.getMessage();
-                failCount++;
-            }
-            results.add(row.toMap(success, message));
-        }
-
-        Map<String, Object> data = new HashMap<>();
-        data.put("results", results);
-        data.put("successCount", successCount);
-        data.put("failCount", failCount);
-        return ApiResult.ok(data, "批量删除完成：成功 " + successCount + " 个，失败 " + failCount + " 个");
+        List<DeleteWriteRow> rows = plan.rows().stream().map(DeleteWriteRow::new).toList();
+        BatchWriteExecutor.Summary summary = BatchWriteExecutor.execute(rows,
+                row -> {
+                    clusterManager.deleteTopic(clusterName, row.delegate().topic());
+                    return "已删除";
+                }, "删除失败");
+        return ApiResult.ok(summary.data(), "批量删除完成：成功 " + summary.successCount()
+                + " 个，失败 " + summary.failCount() + " 个");
     }
 
     /**
@@ -269,38 +248,15 @@ public class KafkaController {
         BatchPlan plan = BatchPlanner.planIncreasePartitions(
                 topics, mode, increaseBy, targetCount, snapshot, BatchPlanner::isInternalTopic);
 
-        List<Map<String, Object>> results = new ArrayList<>();
-        int successCount = 0;
-        int failCount = 0;
-        int skippedCount = 0;
-        for (IncreaseRow row : plan.rows()) {
-            if (!row.write()) {
-                results.add(row.toMap(null, null));
-                // skipped=true：内部 Topic / 缩容跳过；否则：Topic 不存在
-                if (row.skipped()) skippedCount++; else failCount++;
-                continue;
-            }
-            boolean success;
-            String message;
-            try {
-                clusterManager.increasePartitions(clusterName, row.topic(), row.newCount());
-                success = true;
-                message = row.fromPartitions() + " → " + row.newCount();
-                successCount++;
-            } catch (Exception e) {
-                success = false;
-                message = e.getMessage() == null ? "扩分区失败" : e.getMessage();
-                failCount++;
-            }
-            results.add(row.toMap(success, message));
-        }
-
-        Map<String, Object> data = new HashMap<>();
-        data.put("results", results);
-        data.put("successCount", successCount);
-        data.put("failCount", failCount);
-        data.put("skippedCount", skippedCount);
-        return ApiResult.ok(data, "批量扩分区完成：成功 " + successCount + " 个，失败 " + failCount + " 个，跳过 " + skippedCount + " 个");
+        List<IncreaseWriteRow> rows = plan.rows().stream().map(IncreaseWriteRow::new).toList();
+        BatchWriteExecutor.Summary summary = BatchWriteExecutor.execute(rows,
+                row -> {
+                    clusterManager.increasePartitions(clusterName,
+                            row.delegate().topic(), row.delegate().newCount());
+                    return row.delegate().fromPartitions() + " → " + row.delegate().newCount();
+                }, "扩分区失败", true);
+        return ApiResult.ok(summary.data(), "批量扩分区完成：成功 " + summary.successCount()
+                + " 个，失败 " + summary.failCount() + " 个，跳过 " + summary.skippedCount() + " 个");
     }
 
     // ==================== 消费者组管理 ====================
@@ -639,5 +595,41 @@ public class KafkaController {
         Map<String, Object> data = clusterManager.electLeaders(clusterName, decoded);
         return ApiResult.ok(data, "已发起 " + data.get("electionType")
                 + " 选举（" + data.get("scope") + "）");
+    }
+
+    /** 删除计划行适配器：内部 Topic 计入失败（skipped=false），行投影委托 DeleteRow。 */
+    private record DeleteWriteRow(DeleteRow delegate) implements BatchWriteExecutor.Row {
+        @Override
+        public boolean write() {
+            return delegate.write();
+        }
+
+        @Override
+        public boolean skipped() {
+            return false;
+        }
+
+        @Override
+        public Map<String, Object> toMap(Boolean success, String message) {
+            return delegate.toMap(Boolean.TRUE.equals(success), message);
+        }
+    }
+
+    /** 扩分区计划行适配器：skipped 与行投影均委托 IncreaseRow。 */
+    private record IncreaseWriteRow(IncreaseRow delegate) implements BatchWriteExecutor.Row {
+        @Override
+        public boolean write() {
+            return delegate.write();
+        }
+
+        @Override
+        public boolean skipped() {
+            return delegate.skipped();
+        }
+
+        @Override
+        public Map<String, Object> toMap(Boolean success, String message) {
+            return delegate.toMap(success, message);
+        }
     }
 }
