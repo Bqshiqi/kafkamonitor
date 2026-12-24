@@ -6,6 +6,8 @@ import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.GroupLagSnapshot
 import cn.com.cintel.kafkamonitor.dto.ClusterInspectionSnapshot.TopicSnapshot;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemConfigView;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemResult;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.Code;
+import cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.DefaultItem;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,10 +25,6 @@ import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.PERF_IO_WAIT_RAT
 import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.PERF_LATENCY_AVG;
 import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.PERF_LATENCY_MAX;
 import static cn.com.cintel.kafkamonitor.metrics.MetricsCatalog.PRODUCE_RATE_TOTAL;
-import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_CLUSTER;
-import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_GROUP;
-import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_PERF;
-import static cn.com.cintel.kafkamonitor.service.inspection.InspectionCatalog.CAT_TOPIC;
 import static cn.com.cintel.kafkamonitor.service.inspection.InspectionMetricWindow.RATE_WINDOW_HOURS;
 import static cn.com.cintel.kafkamonitor.service.inspection.InspectionMetricWindow.REBALANCE_WINDOW_HOURS;
 import static cn.com.cintel.kafkamonitor.service.inspection.InspectionMetricWindow.TRAFFIC_WINDOW_MINUTES;
@@ -71,6 +69,13 @@ public final class InspectionCheckPlanner {
     // 巡检项收集器（按配置判定状态、级别与阈值描述）
     // ==================================================================
 
+    /** 巡检项编码单向绑定 Catalog：unit / category / name 均由 defaultOf(code) 唯一派生。 */
+    private static DefaultItem catalogDef(String code) {
+        DefaultItem def = InspectionCatalog.defaultOf(code);
+        if (def == null) throw new IllegalArgumentException("Unknown inspection code: " + code);
+        return def;
+    }
+
     private static final class ItemCtx {
 
         private final Map<String, InspectionItemConfigView> cfgs;
@@ -81,29 +86,31 @@ public final class InspectionCheckPlanner {
         }
 
         /** 数值型巡检项：metric 为已格式化的实测值展示串，value 为参与阈值判定的数值（null 视为采集失败） */
-        void add(String category, String code, String metric, Double value,
+        void add(String code, String metric, Double value,
                  String passMsg, String warnMsg, String failMsg, String cfMsg) {
-            InspectionItemConfigView cfg = cfgs == null ? null : cfgs.get(code);
+            DefaultItem def = catalogDef(code);
+            InspectionItemConfigView cfg = cfgs == null ? null : cfgs.get(def.code());
             if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
             String status = cfg.getThreshold().evaluate(value);
-            out.add(build(category, cfg, status, metric == null ? InspectionStatus.EMPTY_TEXT : metric,
+            out.add(build(def, cfg, status, metric == null ? InspectionStatus.EMPTY_TEXT : metric,
                     InspectionStatus.messageFor(status, passMsg, warnMsg, failMsg, cfMsg)));
         }
 
-        /** 数值型巡检项（自动格式化 metric = 值 + 单位） */
-        void addNum(String category, String code, String unit, Double value,
+        /** 数值型巡检项（自动格式化 metric = 值 + Catalog 派生单位） */
+        void addNum(String code, Double value,
                     String passMsg, String warnMsg, String failMsg, String cfMsg) {
-            String metric = value == null ? InspectionStatus.EMPTY_TEXT : fmt1(value) + (unit == null ? "" : unit);
-            add(category, code, metric, value, passMsg, warnMsg, failMsg, cfMsg);
+            String metric = value == null ? InspectionStatus.EMPTY_TEXT : fmt1(value) + catalogDef(code).unit();
+            add(code, metric, value, passMsg, warnMsg, failMsg, cfMsg);
         }
 
         /** 非数值型巡检项：状态由系统直接给出 */
-        void addDirect(String category, String code, String metric, String status,
+        void addDirect(String code, String metric, String status,
                        String passMsg, String warnMsg, String failMsg, String cfMsg) {
-            InspectionItemConfigView cfg = cfgs == null ? null : cfgs.get(code);
+            DefaultItem def = catalogDef(code);
+            InspectionItemConfigView cfg = cfgs == null ? null : cfgs.get(def.code());
             if (cfg == null || !Boolean.TRUE.equals(cfg.getEnabled())) return;
             String st = status == null ? COLLECT_FAILED : status;
-            out.add(build(category, cfg, st, metric == null ? InspectionStatus.EMPTY_TEXT : metric,
+            out.add(build(def, cfg, st, metric == null ? InspectionStatus.EMPTY_TEXT : metric,
                     InspectionStatus.messageFor(st, passMsg, warnMsg, failMsg, cfMsg)));
         }
 
@@ -112,13 +119,14 @@ public final class InspectionCheckPlanner {
         }
     }
 
-    private static InspectionItemResult build(String category, InspectionItemConfigView cfg, String status,
+    private static InspectionItemResult build(DefaultItem def, InspectionItemConfigView cfg, String status,
                                               String metricValue, String message) {
+        String category = def.category();
         return InspectionItemResult.builder()
                 .category(category)
                 .categoryName(cfg.getCategoryName() != null ? cfg.getCategoryName() : InspectionScorer.dimName(category))
                 .itemCode(cfg.getItemCode())
-                .itemName(cfg.getItemName())
+                .itemName(cfg.getItemName() != null ? cfg.getItemName() : def.name())
                 .severity(cfg.getSeverity())
                 .threshold(cfg.getThresholdText())
                 .metricValue(metricValue)
@@ -133,52 +141,51 @@ public final class InspectionCheckPlanner {
     // ==================================================================
 
     private static void inspectCluster(InspectionObservation obs, ItemCtx ictx) {
-        String cat = CAT_CLUSTER;
         List<String> nodes = obs.brokerStatuses();
 
         // 1. Broker 在线率
         if (nodes == null || nodes.isEmpty()) {
-            ictx.add(cat, "CLUSTER_BROKER_ONLINE", "-", null, null, null, null, "未获取到 Broker 节点数据");
+            ictx.add(Code.CLUSTER_BROKER_ONLINE, "-", null, null, null, null, "未获取到 Broker 节点数据");
         } else {
             long online = nodes.stream().filter("online"::equals).count();
             long total = nodes.size();
             double ratio = online * 100.0 / total;
             String msg = online == total ? "全部 Broker 在线" : ("存在 " + (total - online) + " 个离线 Broker");
-            ictx.add(cat, "CLUSTER_BROKER_ONLINE",
+            ictx.add(Code.CLUSTER_BROKER_ONLINE,
                     online + "/" + total + "（" + fmt1(ratio) + "%）", ratio,
                     msg, msg, msg, null);
         }
 
         ClusterHealthSnapshot h = snapshot(obs).getHealth();
         if (h == null || !h.isSuccess()) {
-            ictx.addDirect(cat, "CLUSTER_CONTROLLER", "-", COLLECT_FAILED, null, null, null, "未获取到集群健康信息");
-            ictx.addDirect(cat, "CLUSTER_ID", "-", COLLECT_FAILED, null, null, null, "未获取到集群健康信息");
-            ictx.add(cat, "CLUSTER_UNDER_REPLICATED", "-", null, null, null, null, "未获取到集群健康信息");
-            ictx.add(cat, "CLUSTER_OFFLINE_PARTITION", "-", null, null, null, null, "未获取到集群健康信息");
-            ictx.add(cat, "CLUSTER_ISR_RATIO", "-", null, null, null, null, "未获取到集群健康信息");
+            ictx.addDirect(Code.CLUSTER_CONTROLLER, "-", COLLECT_FAILED, null, null, null, "未获取到集群健康信息");
+            ictx.addDirect(Code.CLUSTER_ID, "-", COLLECT_FAILED, null, null, null, "未获取到集群健康信息");
+            ictx.add(Code.CLUSTER_UNDER_REPLICATED, "-", null, null, null, null, "未获取到集群健康信息");
+            ictx.add(Code.CLUSTER_OFFLINE_PARTITION, "-", null, null, null, null, "未获取到集群健康信息");
+            ictx.add(Code.CLUSTER_ISR_RATIO, "-", null, null, null, null, "未获取到集群健康信息");
         } else {
             // Controller
             int cid = h.getControllerId() == null ? -1 : h.getControllerId();
             String host = h.getControllerHost();
             String cidMetric = cid >= 0 ? ("Broker-" + cid + (host != null ? " (" + host + ")" : "")) : "无";
-            ictx.addDirect(cat, "CLUSTER_CONTROLLER", cidMetric, cid >= 0 ? PASS : FAIL,
+            ictx.addDirect(Code.CLUSTER_CONTROLLER, cidMetric, cid >= 0 ? PASS : FAIL,
                     "Controller 选举正常", null, "当前集群无可用 Controller", null);
 
             // 集群 ID
             String clusterId = h.getClusterId();
             boolean idOk = clusterId != null && !clusterId.isBlank();
-            ictx.addDirect(cat, "CLUSTER_ID", idOk ? clusterId : "-", idOk ? PASS : FAIL,
+            ictx.addDirect(Code.CLUSTER_ID, idOk ? clusterId : "-", idOk ? PASS : FAIL,
                     "集群标识正常", null, "未获取到集群 ID", null);
 
             // 副本不足分区
             int ur = h.getUnderReplicatedPartitions();
-            ictx.addNum(cat, "CLUSTER_UNDER_REPLICATED", " 个", ur < 0 ? null : (double) ur,
+            ictx.addNum(Code.CLUSTER_UNDER_REPLICATED, ur < 0 ? null : (double) ur,
                     "无副本不足分区", "存在 " + ur + " 个副本不足分区", "存在 " + ur + " 个副本不足分区",
                     "未获取到集群健康信息");
 
             // 离线分区
             int offline = h.getOfflinePartitions();
-            ictx.addNum(cat, "CLUSTER_OFFLINE_PARTITION", " 个", offline < 0 ? null : (double) offline,
+            ictx.addNum(Code.CLUSTER_OFFLINE_PARTITION, offline < 0 ? null : (double) offline,
                     "无离线分区", null, "存在 " + offline + " 个离线分区，业务可能不可用",
                     "未获取到集群健康信息");
 
@@ -186,38 +193,38 @@ public final class InspectionCheckPlanner {
             int totalRep = h.getTotalReplicas();
             int isr = h.getInSyncReplicas();
             if (totalRep <= 0) {
-                ictx.add(cat, "CLUSTER_ISR_RATIO", "-", null, null, null, null, "未获取到副本数据");
+                ictx.add(Code.CLUSTER_ISR_RATIO, "-", null, null, null, null, "未获取到副本数据");
             } else {
                 double isrRatio = isr * 100.0 / totalRep;
-                ictx.add(cat, "CLUSTER_ISR_RATIO",
+                ictx.add(Code.CLUSTER_ISR_RATIO,
                         fmt1(isrRatio) + "%（" + isr + "/" + totalRep + "）", isrRatio,
                         "副本同步状态良好", "存在副本未同步的情况", "存在副本未同步的情况", null);
             }
         }
 
         // 磁盘使用率（指标 disk_usage，由 MetricsCollectorService 采集）
-        ictx.addNum(cat, "CLUSTER_DISK_USAGE", "%", metric(obs, DISK_USAGE),
+        ictx.addNum(Code.CLUSTER_DISK_USAGE, metric(obs, DISK_USAGE),
                 "存储使用率正常", "存储使用率偏高", "存储使用率偏高", "未采集到磁盘使用率指标");
 
         // 活跃告警（可用性参考项）
         int activeAlerts = obs.activeAlerts();
         if (activeAlerts < 0) {
-            ictx.add(cat, "CLUSTER_ACTIVE_ALERTS", "-", null, null, null, null, "未获取到告警数据");
+            ictx.add(Code.CLUSTER_ACTIVE_ALERTS, "-", null, null, null, null, "未获取到告警数据");
         } else {
-            ictx.addNum(cat, "CLUSTER_ACTIVE_ALERTS", " 条", (double) activeAlerts,
+            ictx.addNum(Code.CLUSTER_ACTIVE_ALERTS, (double) activeAlerts,
                     "当前无活跃告警",
                     "当前存在 " + activeAlerts + " 条未恢复告警",
                     "当前存在 " + activeAlerts + " 条未恢复告警", null);
         }
 
         // 客户端连接数（指标 perf_conn_count，由 MetricsCollectorService 采集）
-        ictx.addNum(cat, "CLUSTER_CONN_COUNT", " 个", metric(obs, PERF_CONN_COUNT),
+        ictx.addNum(Code.CLUSTER_CONN_COUNT, metric(obs, PERF_CONN_COUNT),
                 "连接数正常", "客户端连接数偏高，关注连接泄漏",
                 "客户端连接数偏高，关注连接泄漏", "未采集到连接数指标");
 
         // 分区重分配进行中（失败在 port 内降级为 0）
         int reassigning = snapshot(obs).getReassignments();
-        ictx.addNum(cat, "CLUSTER_REASSIGNMENT_ACTIVE", " 个", (double) reassigning,
+        ictx.addNum(Code.CLUSTER_REASSIGNMENT_ACTIVE, (double) reassigning,
                 "无进行中的分区重分配",
                 "有 " + reassigning + " 个分区正在重分配",
                 "有 " + reassigning + " 个分区正在重分配", null);
@@ -228,17 +235,16 @@ public final class InspectionCheckPlanner {
     // ==================================================================
 
     private static void inspectTopic(InspectionObservation obs, ItemCtx ictx) {
-        String cat = CAT_TOPIC;
         List<TopicSnapshot> allTopics = snapshot(obs).getTopics();
         List<TopicSnapshot> topics = allTopics == null ? null : allTopics.stream()
                 .filter(t -> !t.isInternal()).collect(Collectors.toList());
 
         // 1. 单副本 Topic
         if (topics == null) {
-            ictx.add(cat, "TOPIC_SINGLE_REPLICA", "-", null, null, null, null, "未获取到 Topic 列表");
+            ictx.add(Code.TOPIC_SINGLE_REPLICA, "-", null, null, null, null, "未获取到 Topic 列表");
         } else {
             long single = topics.stream().filter(t -> t.getReplicationFactor() <= 1).count();
-            ictx.addNum(cat, "TOPIC_SINGLE_REPLICA", " 个", (double) single,
+            ictx.addNum(Code.TOPIC_SINGLE_REPLICA, (double) single,
                     "无单副本 Topic",
                     "存在 " + single + " 个单副本 Topic，存在单点故障风险",
                     "存在 " + single + " 个单副本 Topic，存在单点故障风险", null);
@@ -249,24 +255,24 @@ public final class InspectionCheckPlanner {
 
         // 3. 内部 Topic 健康
         if (snapshot(obs).getPartitionIssues() == null) {
-            ictx.add(cat, "TOPIC_INTERNAL_HEALTH", "-", null, null, null, null, "未获取到分区信息");
+            ictx.add(Code.TOPIC_INTERNAL_HEALTH, "-", null, null, null, null, "未获取到分区信息");
         } else {
             long internalBad = snapshot(obs).getPartitionIssues().stream()
                     .filter(p -> {
                         String t = p.getTopic();
                         return t != null && t.startsWith("__");
                     }).count();
-            ictx.addNum(cat, "TOPIC_INTERNAL_HEALTH", " 个", (double) internalBad,
+            ictx.addNum(Code.TOPIC_INTERNAL_HEALTH, (double) internalBad,
                     "内部 Topic 正常", null, "内部 Topic 存在 " + internalBad + " 个异常分区", null);
         }
 
         // 4. 无流量 Topic
         if (topics == null) {
-            ictx.add(cat, "TOPIC_NO_TRAFFIC", "-", null, null, null, null, "未获取到 Topic 列表");
+            ictx.add(Code.TOPIC_NO_TRAFFIC, "-", null, null, null, null, "未获取到 Topic 列表");
         } else {
             Map<String, Double> rateMap = obs.metricWindow() == null ? null : obs.metricWindow().topicPeakRates();
             if (rateMap == null) {
-                ictx.add(cat, "TOPIC_NO_TRAFFIC", "-", null, null, null, null,
+                ictx.add(Code.TOPIC_NO_TRAFFIC, "-", null, null, null, null,
                         "近 " + TRAFFIC_WINDOW_MINUTES + " 分钟无速率采集数据");
             } else {
                 long idle = topics.stream().filter(t -> {
@@ -274,7 +280,7 @@ public final class InspectionCheckPlanner {
                     // 窗口内无采样点的 Topic 视为「数据未知」，不计入无流量，避免新建 Topic 与刚重启采集时误报
                     return r != null && r <= 0.0;
                 }).count();
-                ictx.addNum(cat, "TOPIC_NO_TRAFFIC", " 个", (double) idle,
+                ictx.addNum(Code.TOPIC_NO_TRAFFIC, (double) idle,
                         "所有业务 Topic 均有流量", null,
                         "存在 " + idle + " 个近 " + TRAFFIC_WINDOW_MINUTES + " 分钟无流量的 Topic", null);
             }
@@ -284,9 +290,9 @@ public final class InspectionCheckPlanner {
         ClusterHealthSnapshot h = snapshot(obs).getHealth();
         Map<Integer, Integer> dist = h == null || !h.isSuccess() ? null : h.getLeaderDistribution();
         if (dist == null || dist.isEmpty()) {
-            ictx.add(cat, "TOPIC_PARTITION_BALANCE", "-", null, null, null, null, "未获取到 Leader 分布");
+            ictx.add(Code.TOPIC_PARTITION_BALANCE, "-", null, null, null, null, "未获取到 Leader 分布");
         } else if (dist.size() < 2) {
-            ictx.addDirect(cat, "TOPIC_PARTITION_BALANCE", "单 Broker", PASS,
+            ictx.addDirect(Code.TOPIC_PARTITION_BALANCE, "单 Broker", PASS,
                     "仅 1 个 Broker，无需均衡", null, null, null);
         } else {
             int max = Integer.MIN_VALUE, min = Integer.MAX_VALUE;
@@ -298,7 +304,7 @@ public final class InspectionCheckPlanner {
             }
             double avg = sum * 1.0 / dist.size();
             double dev = avg > 0 ? (max - min) * 100.0 / avg : 0;
-            ictx.add(cat, "TOPIC_PARTITION_BALANCE",
+            ictx.add(Code.TOPIC_PARTITION_BALANCE,
                     "偏差 " + fmt1(dev) + "%（最多 " + max + " / 最少 " + min + "）", dev,
                     "Leader 分布较均衡", "Leader 分布存在倾斜", "Leader 分布存在倾斜", null);
         }
@@ -311,25 +317,24 @@ public final class InspectionCheckPlanner {
      * {@link #MAX_RF_CONFIG_CHECK} 上限保护，避免巡检耗时失控。
      */
     private static void checkTopicConfigRisks(InspectionObservation obs, ItemCtx ictx, List<TopicSnapshot> topics) {
-        String cat = CAT_TOPIC;
-        String code = "TOPIC_RF_LT_MIN_ISR";
-        String uncleanCode = "TOPIC_UNCLEAN_LEADER";
+        String code = Code.TOPIC_RF_LT_MIN_ISR;
+        String uncleanCode = Code.TOPIC_UNCLEAN_LEADER;
 
         if (topics == null) {
-            ictx.add(cat, code, "-", null, null, null, null, "未获取到 Topic 列表");
-            ictx.add(cat, uncleanCode, "-", null, null, null, null, "未获取到 Topic 列表");
+            ictx.add(code, "-", null, null, null, null, "未获取到 Topic 列表");
+            ictx.add(uncleanCode, "-", null, null, null, null, "未获取到 Topic 列表");
             return;
         }
         if (topics.isEmpty()) {
-            ictx.addDirect(cat, code, "无业务 Topic", PASS, "无业务 Topic", null, null, null);
-            ictx.addDirect(cat, uncleanCode, "无业务 Topic", PASS, "无业务 Topic", null, null, null);
+            ictx.addDirect(code, "无业务 Topic", PASS, "无业务 Topic", null, null, null);
+            ictx.addDirect(uncleanCode, "无业务 Topic", PASS, "无业务 Topic", null, null, null);
             return;
         }
         if (topics.size() > MAX_RF_CONFIG_CHECK) {
             String skipped = "共 " + topics.size() + " 个 Topic（超过检查上限 " + MAX_RF_CONFIG_CHECK + "）";
-            ictx.addDirect(cat, code, skipped, COLLECT_FAILED,
+            ictx.addDirect(code, skipped, COLLECT_FAILED,
                     null, null, null, "Topic 数量过多，为控制巡检耗时暂跳过配置级副本检查");
-            ictx.addDirect(cat, uncleanCode, skipped, COLLECT_FAILED,
+            ictx.addDirect(uncleanCode, skipped, COLLECT_FAILED,
                     null, null, null, "Topic 数量过多，为控制巡检耗时暂跳过配置级选举检查");
             return;
         }
@@ -368,20 +373,20 @@ public final class InspectionCheckPlanner {
         int checked = topicNames.size() - failed;
 
         if (checked == 0) {
-            ictx.addDirect(cat, code, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");
-            ictx.addDirect(cat, uncleanCode, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");
+            ictx.addDirect(code, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");
+            ictx.addDirect(uncleanCode, "-", COLLECT_FAILED, null, null, null, "读取 Topic 配置失败");
             return;
         }
         String suffix = failed > 0 ? ("（" + failed + " 个读取失败）") : "";
         String riskyMsg = "存在 " + risky.size() + " 个 Topic 的副本因子低于 min.insync.replicas，可能导致写入不可用："
                 + head(risky, 3);
-        ictx.add(cat, code, risky.size() + " 个" + suffix, (double) risky.size(),
+        ictx.add(code, risky.size() + catalogDef(code).unit() + suffix, (double) risky.size(),
                 "所有 Topic 的副本因子均不小于 min.insync.replicas", riskyMsg, riskyMsg, null);
 
         String uncleanMsg = "存在 " + unclean.size()
                 + " 个 Topic 开启了 unclean.leader.election.enable，ISR 不足时会选出落后副本并丢失消息："
                 + head(unclean, 3);
-        ictx.add(cat, uncleanCode, unclean.size() + " 个" + suffix, (double) unclean.size(),
+        ictx.add(uncleanCode, unclean.size() + catalogDef(uncleanCode).unit() + suffix, (double) unclean.size(),
                 "所有 Topic 均已关闭 unclean 选举", uncleanMsg, uncleanMsg, null);
     }
 
@@ -390,57 +395,58 @@ public final class InspectionCheckPlanner {
     // ==================================================================
 
     private static void inspectGroup(InspectionObservation obs, ItemCtx ictx) {
-        String cat = CAT_GROUP;
         List<GroupLagSnapshot> groups = snapshot(obs).getGroupLag();
 
         // 1. 总积压
         Double totalLag = metric(obs, CONSUMER_LAG_TOTAL);
         if (totalLag == null) {
-            ictx.add(cat, "GROUP_TOTAL_LAG", "-", null, null, null, null, "未采集到总积压指标");
+            ictx.add(Code.GROUP_TOTAL_LAG, "-", null, null, null, null, "未采集到总积压指标");
         } else {
             long lag = totalLag.longValue();
-            ictx.add(cat, "GROUP_TOTAL_LAG", formatLong(lag) + " 条", totalLag,
+            ictx.add(Code.GROUP_TOTAL_LAG, formatLong(lag) + catalogDef(Code.GROUP_TOTAL_LAG).unit(), totalLag,
                     "无消息积压", "存在消息积压共 " + formatLong(lag) + " 条",
                     "存在消息积压共 " + formatLong(lag) + " 条", null);
         }
 
         // 2. 单组最大积压
         if (groups == null) {
-            ictx.add(cat, "GROUP_TOP_LAG", "-", null, null, null, null, "未获取到消费组数据");
+            ictx.add(Code.GROUP_TOP_LAG, "-", null, null, null, null, "未获取到消费组数据");
         } else if (groups.isEmpty()) {
-            ictx.addDirect(cat, "GROUP_TOP_LAG", "无消费组", PASS, "当前集群无消费组", null, null, null);
+            ictx.addDirect(Code.GROUP_TOP_LAG, "无消费组", PASS, "当前集群无消费组", null, null, null);
         } else {
             GroupLagSnapshot top = groups.stream()
                     .max((a, b) -> Long.compare(a.getTotalLag(), b.getTotalLag()))
                     .orElse(null);
             long maxLag = top == null ? 0 : top.getTotalLag();
             String groupId = top == null ? "-" : top.getGroupId();
-            ictx.add(cat, "GROUP_TOP_LAG", formatLong(maxLag) + " 条（" + groupId + "）", (double) maxLag,
+            ictx.add(Code.GROUP_TOP_LAG,
+                    formatLong(maxLag) + catalogDef(Code.GROUP_TOP_LAG).unit() + "（" + groupId + "）",
+                    (double) maxLag,
                     "各消费组积压正常", "消费组 " + groupId + " 积压较高", "消费组 " + groupId + " 积压较高", null);
         }
 
         // 3. 非 Stable 消费组
         if (groups == null) {
-            ictx.add(cat, "GROUP_REBALANCE_ACTIVE", "-", null, null, null, null, "未获取到消费组数据");
+            ictx.add(Code.GROUP_REBALANCE_ACTIVE, "-", null, null, null, null, "未获取到消费组数据");
         } else {
             long unstable = groups.stream()
                     .filter(g -> {
                         String s = g.getState();
                         return s != null && !"Stable".equalsIgnoreCase(s);
                     }).count();
-            ictx.addNum(cat, "GROUP_REBALANCE_ACTIVE", " 个", (double) unstable,
+            ictx.addNum(Code.GROUP_REBALANCE_ACTIVE, (double) unstable,
                     "所有消费组状态稳定", null,
                     "存在 " + unstable + " 个消费组处于非 Stable 状态", null);
         }
 
         // 4. 无消费者但有积压
         if (groups == null) {
-            ictx.add(cat, "GROUP_NO_CONSUMER_LAG", "-", null, null, null, null, "未获取到消费组数据");
+            ictx.add(Code.GROUP_NO_CONSUMER_LAG, "-", null, null, null, null, "未获取到消费组数据");
         } else {
             long noConsumer = groups.stream()
                     .filter(g -> g.getTotalLag() > 0 && g.getMemberCount() == 0)
                     .count();
-            ictx.addNum(cat, "GROUP_NO_CONSUMER_LAG", " 个", (double) noConsumer,
+            ictx.addNum(Code.GROUP_NO_CONSUMER_LAG, (double) noConsumer,
                     "无该情况", null, "存在 " + noConsumer + " 个消费组无在线消费者但仍有积压", null);
         }
 
@@ -448,12 +454,12 @@ public final class InspectionCheckPlanner {
         Double produceRate = metric(obs, PRODUCE_RATE_TOTAL);
         Double consumeRate = metric(obs, CONSUME_RATE_TOTAL);
         if (produceRate == null || consumeRate == null) {
-            ictx.add(cat, "GROUP_CONSUME_SLOW", "-", null, null, null, null, "未采集到速率指标");
+            ictx.add(Code.GROUP_CONSUME_SLOW, "-", null, null, null, null, "未采集到速率指标");
         } else if (produceRate <= 0) {
-            ictx.addDirect(cat, "GROUP_CONSUME_SLOW", "无生产流量", PASS, "当前无生产流量，无需比对", null, null, null);
+            ictx.addDirect(Code.GROUP_CONSUME_SLOW, "无生产流量", PASS, "当前无生产流量，无需比对", null, null, null);
         } else {
             double ratio = consumeRate * 100.0 / produceRate;
-            ictx.add(cat, "GROUP_CONSUME_SLOW",
+            ictx.add(Code.GROUP_CONSUME_SLOW,
                     fmt1(ratio) + "%（生产 " + fmt1(produceRate) + " / 消费 " + fmt1(consumeRate) + " 条/分）",
                     ratio,
                     "消费能力充足", "消费速率明显落后于生产速率", "消费速率明显落后于生产速率", null);
@@ -461,7 +467,7 @@ public final class InspectionCheckPlanner {
 
         // 6. 近期是否发生过重平衡（稀疏事件统计，弥补「瞬时 state 抓不到重平衡」的盲区）
         int recentRebalance = obs.metricWindow() == null ? 0 : obs.metricWindow().distinctActiveRebalanceKeys();
-        ictx.addNum(cat, "GROUP_REBALANCE_RECENT", " 个", (double) recentRebalance,
+        ictx.addNum(Code.GROUP_REBALANCE_RECENT, (double) recentRebalance,
                 "近 " + REBALANCE_WINDOW_HOURS + " 小时未发生重平衡",
                 "近 " + REBALANCE_WINDOW_HOURS + " 小时有 " + recentRebalance + " 个消费组发生重平衡",
                 "近 " + REBALANCE_WINDOW_HOURS + " 小时有 " + recentRebalance + " 个消费组发生重平衡", null);
@@ -472,47 +478,45 @@ public final class InspectionCheckPlanner {
     // ==================================================================
 
     private static void inspectPerformance(InspectionObservation obs, ItemCtx ictx) {
-        String cat = CAT_PERF;
-
-        ictx.addNum(cat, "PERF_REQUEST_LATENCY_AVG", "ms", metric(obs, PERF_LATENCY_AVG),
+        ictx.addNum(Code.PERF_REQUEST_LATENCY_AVG, metric(obs, PERF_LATENCY_AVG),
                 "请求延迟正常", "请求平均延迟偏高，关注 Broker 负载", "请求平均延迟偏高，关注 Broker 负载",
                 "确认指标采集任务是否运行");
 
-        ictx.addNum(cat, "PERF_REQUEST_LATENCY_MAX", "ms", metric(obs, PERF_LATENCY_MAX),
+        ictx.addNum(Code.PERF_REQUEST_LATENCY_MAX, metric(obs, PERF_LATENCY_MAX),
                 "请求最大延迟正常", "出现较高的请求延迟峰值", "出现较高的请求延迟峰值",
                 "确认指标采集任务是否运行");
 
         Double ioRatio = metric(obs, PERF_IO_RATIO);
         Double ioPct = ioRatio == null ? null : ioRatio * 100;
-        ictx.addNum(cat, "PERF_NETWORK_IO", "%", ioPct,
+        ictx.addNum(Code.PERF_NETWORK_IO, ioPct,
                 "网络 IO 比例正常", "网络 IO 比例偏高，关注网络带宽", "网络 IO 比例偏高，关注网络带宽",
                 "确认指标采集任务是否运行");
 
         Double produceDrop = obs.metricWindow() == null ? null : obs.metricWindow().produceRateDrop();
         Double consumeDrop = obs.metricWindow() == null ? null : obs.metricWindow().consumeRateDrop();
-        addRateDrop(ictx, cat, "PERF_PRODUCE_RATE", produceDrop);
-        addRateDrop(ictx, cat, "PERF_CONSUME_RATE", consumeDrop);
+        addRateDrop(ictx, Code.PERF_PRODUCE_RATE, produceDrop);
+        addRateDrop(ictx, Code.PERF_CONSUME_RATE, consumeDrop);
 
         // IO 等待比例（指标 perf_io_wait_ratio 为 0~1 比例值）
         Double ioWait = metric(obs, PERF_IO_WAIT_RATIO);
         Double ioWaitPct = ioWait == null ? null : ioWait * 100;
-        ictx.addNum(cat, "PERF_IO_WAIT", "%", ioWaitPct,
+        ictx.addNum(Code.PERF_IO_WAIT, ioWaitPct,
                 "IO 等待比例正常", "IO 等待比例偏高，关注磁盘 IO 瓶颈", "IO 等待比例偏高，关注磁盘 IO 瓶颈",
                 "确认指标采集任务是否运行");
 
         // 连接创建速率（频繁建连多为客户端未复用连接或 Broker 侧超时断开）
-        ictx.addNum(cat, "PERF_CONN_RATE", " 次/分", metric(obs, PERF_CONN_RATE),
+        ictx.addNum(Code.PERF_CONN_RATE, metric(obs, PERF_CONN_RATE),
                 "连接创建速率正常", "连接创建速率偏高，可能存在客户端频繁重连",
                 "连接创建速率偏高，可能存在客户端频繁重连", "确认指标采集任务是否运行");
     }
 
     /** 速率突降项：与历史窗口内峰值比较的下降幅度 */
-    private static void addRateDrop(ItemCtx ictx, String cat, String code, Double drop) {
+    private static void addRateDrop(ItemCtx ictx, String code, Double drop) {
         if (drop == null) {
-            ictx.add(cat, code, "-", null, null, null, null, "历史数据不足，无法判断速率突降");
+            ictx.add(code, "-", null, null, null, null, "历史数据不足，无法判断速率突降");
             return;
         }
-        ictx.add(cat, code, "下降 " + fmt1(drop) + "%", drop,
+        ictx.add(code, "下降 " + fmt1(drop) + catalogDef(code).unit(), drop,
                 "速率平稳", "速率较近期峰值明显下降", "速率较近期峰值明显下降", null);
     }
 

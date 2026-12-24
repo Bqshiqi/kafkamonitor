@@ -122,7 +122,7 @@ public class InspectionPdfService {
 
         // 维度得分
         doc.add(sectionTitle("二、维度得分", sectionFont));
-        doc.add(buildDimensionTable(report, font, bodyFont, boldFont));
+        doc.add(buildDimensionTable(report, bodyFont, boldFont));
 
         // 风险与建议
         doc.add(sectionTitle("三、风险与建议", sectionFont));
@@ -135,7 +135,7 @@ public class InspectionPdfService {
 
         // 巡检明细
         doc.add(sectionTitle("四、巡检明细", sectionFont));
-        for (Element e : buildDetailSection(report, font, bodyFont, boldFont, smallFont)) {
+        for (Element e : buildDetailSection(report, bodyFont, boldFont, smallFont)) {
             doc.add(e);
         }
 
@@ -146,29 +146,27 @@ public class InspectionPdfService {
     // ==================== 表格构建 ====================
 
     private PdfPTable buildOverviewTable(InspectionReportResult r, BaseFont font, Font bodyFont, Font boldFont) throws Exception {
-        PdfPTable table = new PdfPTable(new float[]{1.2f, 1f, 1.2f, 1f});
-        table.setWidthPercentage(100);
-        table.setSpacingAfter(14f);
+        PdfPTable table = table(new float[]{1.2f, 1f, 1.2f, 1f}, 14f);
 
-        table.addCell(labelCell("健康总分", font));
-        table.addCell(valueCell(r.getScore() + " 分", font, boldFont));
-        table.addCell(labelCell("健康评级", font));
-        table.addCell(valueCell(safe(r.getGradeName()), font, boldFont));
+        table.addCell(labelCell("健康总分", boldFont));
+        table.addCell(valueCell(r.getScore() + " 分", boldFont));
+        table.addCell(labelCell("健康评级", boldFont));
+        table.addCell(valueCell(safe(r.getGradeName()), boldFont));
 
-        table.addCell(labelCell("通过项", font));
-        table.addCell(valueCell(String.valueOf(r.getPassedCount()), font, bodyFont));
-        table.addCell(labelCell("警告项", font));
-        table.addCell(valueCell(String.valueOf(r.getWarnCount()), font, bodyFont));
+        table.addCell(labelCell("通过项", boldFont));
+        table.addCell(valueCell(String.valueOf(r.getPassedCount()), bodyFont));
+        table.addCell(labelCell("警告项", boldFont));
+        table.addCell(valueCell(String.valueOf(r.getWarnCount()), bodyFont));
 
-        table.addCell(labelCell("失败项", font));
-        table.addCell(valueCell(String.valueOf(r.getFailedCount()), font, bodyFont));
-        table.addCell(labelCell("采集失败项", font));
-        table.addCell(valueCell(String.valueOf(r.getCollectFailedCount()) + "（不计入总分）", font, bodyFont));
+        table.addCell(labelCell("失败项", boldFont));
+        table.addCell(valueCell(String.valueOf(r.getFailedCount()), bodyFont));
+        table.addCell(labelCell("采集失败项", boldFont));
+        table.addCell(valueCell(String.valueOf(r.getCollectFailedCount()) + "（不计入总分）", bodyFont));
 
-        table.addCell(labelCell("巡检项总数", font));
-        table.addCell(valueCell(String.valueOf(r.getTotalItems()), font, bodyFont));
-        table.addCell(labelCell("耗时", font));
-        table.addCell(valueCell(r.getDurationMs() + " ms", font, bodyFont));
+        table.addCell(labelCell("巡检项总数", boldFont));
+        table.addCell(valueCell(String.valueOf(r.getTotalItems()), bodyFont));
+        table.addCell(labelCell("耗时", boldFont));
+        table.addCell(valueCell(r.getDurationMs() + " ms", bodyFont));
 
         if (r.isCapped()) {
             PdfPCell note = new PdfPCell(new Phrase("提示：本次巡检存在「严重」级失败项，健康总分已按规则封顶。", new Font(font, 9f, Font.BOLD, new Color(200, 40, 40))));
@@ -181,19 +179,12 @@ public class InspectionPdfService {
         return table;
     }
 
-    private PdfPTable buildDimensionTable(InspectionReportResult r, BaseFont font, Font bodyFont, Font boldFont) throws Exception {
-        PdfPTable table = new PdfPTable(new float[]{2f, 1f, 1f, 1f, 1f, 1f});
-        table.setWidthPercentage(100);
-        table.setSpacingAfter(14f);
+    private PdfPTable buildDimensionTable(InspectionReportResult r, Font bodyFont, Font boldFont) throws Exception {
+        PdfPTable table = table(new float[]{2f, 1f, 1f, 1f, 1f, 1f}, 14f);
 
         String[] headers = {"维度", "权重", "得分", "通过", "警告", "失败"};
         for (String h : headers) {
-            PdfPCell c = new PdfPCell(new Phrase(h, boldFont));
-            c.setPadding(6f);
-            c.setBackgroundColor(HEADER_BG);
-            c.setBorderColor(BORDER);
-            c.setHorizontalAlignment(Element.ALIGN_CENTER);
-            table.addCell(c);
+            table.addCell(headerCell(h, boldFont, 6f));
         }
         if (r.getDimensions() != null) {
             for (InspectionDimensionResult d : r.getDimensions()) {
@@ -223,7 +214,7 @@ public class InspectionPdfService {
         return elements;
     }
 
-    private List<Element> buildDetailSection(InspectionReportResult r, BaseFont font, Font bodyFont, Font boldFont, Font smallFont) throws Exception {
+    private List<Element> buildDetailSection(InspectionReportResult r, Font bodyFont, Font boldFont, Font smallFont) throws Exception {
         List<Element> elements = new ArrayList<>();
         if (r.getDimensions() == null || r.getDimensions().isEmpty()) {
             elements.add(new Paragraph("无明细数据。", bodyFont));
@@ -235,18 +226,11 @@ public class InspectionPdfService {
             h.setSpacingAfter(4f);
             elements.add(h);
 
-            PdfPTable table = new PdfPTable(new float[]{0.9f, 2.2f, 2.1f, 0.9f, 4.2f});
-            table.setWidthPercentage(100);
-            table.setSpacingAfter(10f);
+            PdfPTable table = table(new float[]{0.9f, 2.2f, 2.1f, 0.9f, 4.2f}, 10f);
             table.setSplitLate(false); // 允许跨页拆分，避免整表溢出被裁掉
             String[] headers = {"状态", "巡检项", "实测值", "级别", "结论与建议"};
             for (String hd : headers) {
-                PdfPCell c = new PdfPCell(new Phrase(hd, boldFont));
-                c.setPadding(5f);
-                c.setBackgroundColor(HEADER_BG);
-                c.setBorderColor(BORDER);
-                c.setHorizontalAlignment(Element.ALIGN_CENTER);
-                table.addCell(c);
+                table.addCell(headerCell(hd, boldFont, 5f));
             }
             if (d.getItems() != null) {
                 for (InspectionItemResult i : d.getItems()) {
@@ -267,32 +251,45 @@ public class InspectionPdfService {
         return elements;
     }
 
-    // ==================== 单元格工具 ====================
+    // ==================== 表格与单元格原语 ====================
 
-    private PdfPCell labelCell(String text, BaseFont font) {
-        PdfPCell c = new PdfPCell(new Phrase(text, new Font(font, 9.5f, Font.BOLD)));
-        c.setPadding(7f);
+    private PdfPTable table(float[] widths, float spacingAfter) throws Exception {
+        PdfPTable table = new PdfPTable(widths);
+        table.setWidthPercentage(100);
+        table.setSpacingAfter(spacingAfter);
+        return table;
+    }
+
+    private PdfPCell headerCell(String text, Font boldFont, float padding) {
+        PdfPCell c = new PdfPCell(new Phrase(text, boldFont));
+        c.setPadding(padding);
         c.setBackgroundColor(HEADER_BG);
         c.setBorderColor(BORDER);
-        c.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        c.setHorizontalAlignment(Element.ALIGN_CENTER);
         return c;
     }
 
-    private PdfPCell valueCell(String text, BaseFont font, Font valueFont) {
-        PdfPCell c = new PdfPCell(new Phrase(text, valueFont));
-        c.setPadding(7f);
-        c.setBorderColor(BORDER);
-        c.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        return c;
-    }
-
-    private PdfPCell bodyCell(String text, Font font, int align) {
+    private PdfPCell cell(String text, Font font, float padding, int align) {
         PdfPCell c = new PdfPCell(new Phrase(text, font));
-        c.setPadding(5f);
+        c.setPadding(padding);
         c.setBorderColor(BORDER);
         c.setHorizontalAlignment(align);
         c.setVerticalAlignment(Element.ALIGN_MIDDLE);
         return c;
+    }
+
+    private PdfPCell labelCell(String text, Font boldFont) {
+        PdfPCell c = cell(text, boldFont, 7f, Element.ALIGN_LEFT);
+        c.setBackgroundColor(HEADER_BG);
+        return c;
+    }
+
+    private PdfPCell valueCell(String text, Font valueFont) {
+        return cell(text, valueFont, 7f, Element.ALIGN_LEFT);
+    }
+
+    private PdfPCell bodyCell(String text, Font font, int align) {
+        return cell(text, font, 5f, align);
     }
 
     private Paragraph sectionTitle(String text, Font font) {

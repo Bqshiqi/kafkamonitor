@@ -234,4 +234,86 @@ class InspectionCheckPlannerTest {
         assertTrue(item(risky, TOPIC_RF_LT_MIN_ISR).getMessage().endsWith(" 等"));
         assertEquals("4 个", item(risky, TOPIC_UNCLEAN_LEADER).getMetricValue());
     }
+
+    @Test
+    void catalogCodeConstantsCoverAll29DefaultsWithConsistentCategoriesAndUnits() throws Exception {
+        List<DefaultItem> defaults = InspectionCatalog.defaults();
+        assertEquals(29, defaults.size());
+
+        Map<String, String> expectedCategory = Map.of(
+                "CLUSTER_", InspectionCatalog.CAT_CLUSTER,
+                "TOPIC_", InspectionCatalog.CAT_TOPIC,
+                "GROUP_", InspectionCatalog.CAT_GROUP,
+                "PERF_", InspectionCatalog.CAT_PERF);
+        for (DefaultItem d : defaults) {
+            assertSame(d, InspectionCatalog.defaultOf(d.code()), "defaultOf 应命中同一目录项: " + d.code());
+            String cat = expectedCategory.entrySet().stream()
+                    .filter(e -> d.code().startsWith(e.getKey())).findFirst().orElseThrow().getValue();
+            assertEquals(cat, d.category(), "目录分类与编码前缀应一致: " + d.code());
+            assertNotNull(d.name());
+            assertNotNull(d.unit());
+        }
+        java.util.Set<String> catalogCodes = new java.util.HashSet<>();
+        for (java.lang.reflect.Field f : InspectionCatalog.Code.class.getDeclaredFields()) {
+            if (f.getType() == String.class) {
+                String code = (String) f.get(null);
+                catalogCodes.add(code);
+                assertNotNull(InspectionCatalog.defaultOf(code), "Code 常量必须在目录中有定义: " + f.getName());
+            }
+        }
+        assertEquals(defaults.stream().map(DefaultItem::code).collect(Collectors.toSet()), catalogCodes);
+    }
+
+    @Test
+    void planKeepsAll29OutputsEquivalentToCatalogMetadataAndUnits() {
+        List<InspectionItemResult> items = plan(observation());
+        assertEquals(29, items.size());
+
+        Map<String, String> expectedMetrics = Map.ofEntries(
+                Map.entry(CLUSTER_BROKER_ONLINE, "2/2（100.0%）"),
+                Map.entry(CLUSTER_CONTROLLER, "Broker-0 (broker-0)"),
+                Map.entry(CLUSTER_ID, "cid-1"),
+                Map.entry(CLUSTER_UNDER_REPLICATED, "0.0 个"),
+                Map.entry(CLUSTER_OFFLINE_PARTITION, "0.0 个"),
+                Map.entry(CLUSTER_ISR_RATIO, "100.0%（4/4）"),
+                Map.entry(CLUSTER_DISK_USAGE, "50.0%"),
+                Map.entry(CLUSTER_ACTIVE_ALERTS, "0.0 条"),
+                Map.entry(CLUSTER_CONN_COUNT, "10.0 个"),
+                Map.entry(CLUSTER_REASSIGNMENT_ACTIVE, "0.0 个"),
+                Map.entry(TOPIC_SINGLE_REPLICA, "0.0 个"),
+                Map.entry(TOPIC_RF_LT_MIN_ISR, "0 个"),
+                Map.entry(TOPIC_INTERNAL_HEALTH, "0.0 个"),
+                Map.entry(TOPIC_NO_TRAFFIC, "0.0 个"),
+                Map.entry(TOPIC_PARTITION_BALANCE, "偏差 0.0%（最多 2 / 最少 2）"),
+                Map.entry(TOPIC_UNCLEAN_LEADER, "0 个"),
+                Map.entry(GROUP_TOTAL_LAG, "0 条"),
+                Map.entry(GROUP_TOP_LAG, "100 条（g1）"),
+                Map.entry(GROUP_REBALANCE_ACTIVE, "0.0 个"),
+                Map.entry(GROUP_NO_CONSUMER_LAG, "0.0 个"),
+                Map.entry(GROUP_CONSUME_SLOW, "100.0%（生产 100.0 / 消费 100.0 条/分）"),
+                Map.entry(GROUP_REBALANCE_RECENT, "0.0 个"),
+                Map.entry(PERF_REQUEST_LATENCY_AVG, "10.0ms"),
+                Map.entry(PERF_REQUEST_LATENCY_MAX, "20.0ms"),
+                Map.entry(PERF_NETWORK_IO, "20.0%"),
+                Map.entry(PERF_PRODUCE_RATE, "下降 0.0%"),
+                Map.entry(PERF_CONSUME_RATE, "下降 0.0%"),
+                Map.entry(PERF_IO_WAIT, "10.0%"),
+                Map.entry(InspectionCatalog.Code.PERF_CONN_RATE, "5.0 次/分"));
+        assertEquals(expectedMetrics.keySet(), items.stream()
+                .map(InspectionItemResult::getItemCode).collect(Collectors.toSet()));
+
+        Map<String, InspectionItemConfigView> cfg = defaults();
+        for (InspectionItemResult r : items) {
+            DefaultItem d = InspectionCatalog.defaultOf(r.getItemCode());
+            assertEquals(d.code(), r.getItemCode());
+            assertEquals(d.category(), r.getCategory());
+            assertEquals(d.categoryName(), r.getCategoryName());
+            assertEquals(cfg.get(d.code()).getItemName(), r.getItemName());
+            assertEquals(d.severity(), r.getSeverity());
+            assertEquals(d.describe(d.unit()), r.getThreshold());
+            assertEquals(InspectionStatus.PASS, r.getStatus());
+            assertEquals(InspectionStatus.EMPTY_TEXT, r.getSuggestion());
+            assertEquals(expectedMetrics.get(d.code()), r.getMetricValue(), "实测值/单位与目录应一致: " + d.code());
+        }
+    }
 }
