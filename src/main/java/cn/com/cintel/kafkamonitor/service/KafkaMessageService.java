@@ -2,13 +2,14 @@ package cn.com.cintel.kafkamonitor.service;
 
 import cn.com.cintel.kafkamonitor.config.ClusterConnectionConfig;
 import cn.com.cintel.kafkamonitor.dto.MessageInfo;
+import cn.com.cintel.kafkamonitor.service.consumption.MessageProjection;
+import cn.com.cintel.kafkamonitor.service.consumption.PollBudget;
 import org.apache.kafka.clients.consumer.*;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.header.Header;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -40,7 +41,7 @@ public class KafkaMessageService {
             long startTime = System.currentTimeMillis();
             
             while (messages.size() < maxMessages) {
-                Duration remainingTime = Duration.ofMillis(timeoutMs - (System.currentTimeMillis() - startTime));
+                Duration remainingTime = PollBudget.remaining(startTime, timeoutMs);
                 if (remainingTime.isNegative() || remainingTime.isZero()) {
                     break;
                 }
@@ -51,24 +52,7 @@ public class KafkaMessageService {
                     if (messages.size() >= maxMessages) {
                         break;
                     }
-                    
-                    Map<String, String> headers = new HashMap<>();
-                    for (Header header : record.headers()) {
-                        headers.put(header.key(), new String(header.value()));
-                    }
-                    
-                    MessageInfo message = MessageInfo.builder()
-                            .topic(record.topic())
-                            .partition(record.partition())
-                            .offset(record.offset())
-                            .key(record.key())
-                            .value(record.value())
-                            .headers(headers)
-                            .timestamp(new Date(record.timestamp()).toString())
-                            .compressionType("none") // Kafka自动处理压缩
-                            .build();
-                    
-                    messages.add(message);
+                    messages.add(MessageProjection.from(record));
                 }
             }
             
@@ -92,7 +76,7 @@ public class KafkaMessageService {
             long startTime = System.currentTimeMillis();
             
             while (messages.size() < maxMessages) {
-                Duration remainingTime = Duration.ofMillis(timeoutMs - (System.currentTimeMillis() - startTime));
+                Duration remainingTime = PollBudget.remaining(startTime, timeoutMs);
                 if (remainingTime.isNegative() || remainingTime.isZero()) {
                     break;
                 }
@@ -103,24 +87,7 @@ public class KafkaMessageService {
                     if (messages.size() >= maxMessages) {
                         break;
                     }
-                    
-                    Map<String, String> headers = new HashMap<>();
-                    for (Header header : record.headers()) {
-                        headers.put(header.key(), new String(header.value()));
-                    }
-                    
-                    MessageInfo message = MessageInfo.builder()
-                            .topic(record.topic())
-                            .partition(record.partition())
-                            .offset(record.offset())
-                            .key(record.key())
-                            .value(record.value())
-                            .headers(headers)
-                            .timestamp(new Date(record.timestamp()).toString())
-                            .compressionType("none")
-                            .build();
-                    
-                    messages.add(message);
+                    messages.add(MessageProjection.from(record));
                 }
             }
             
