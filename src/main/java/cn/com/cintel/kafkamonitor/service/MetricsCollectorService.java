@@ -18,6 +18,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -90,11 +91,11 @@ public class MetricsCollectorService {
         // 清理超过 24 小时的旧数据：按小时执行一次
         // 说明：原实现每 30 秒调用一次派生 delete，且无事务、异常被空 catch 吞掉，
         // 实际清理从未生效，metrics_snapshot 会无限增长，故此处改为批量 DELETE + 显式告警
-        long nowMs = clock.millis();
-        if (nowMs - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
-            lastCleanupAt = nowMs;
+        if (RetentionCutoff.isDue(clock, lastCleanupAt, CLEANUP_INTERVAL_MS)) {
+            lastCleanupAt = clock.millis();
             try {
-                int deleted = repository.deleteByRecordedAtBefore(now.minusHours(24));
+                int deleted = repository.deleteByRecordedAtBefore(
+                        RetentionCutoff.rollingCutoff(now, Duration.ofHours(24)));
                 if (deleted > 0) {
                     log.info("清理过期指标 {} 条（保留 24 小时）", deleted);
                 }

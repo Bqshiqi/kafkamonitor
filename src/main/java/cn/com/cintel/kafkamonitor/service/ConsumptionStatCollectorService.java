@@ -25,7 +25,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -255,8 +254,8 @@ public class ConsumptionStatCollectorService {
     /** 每日清理：统计数据保留 7 天；基线移除已不在统计范围内的 Topic */
     @Scheduled(cron = "0 45 3 * * ?")
     public void cleanupExpired() {
-        int days = Math.max(retentionDays, 1);
-        LocalDateTime before = LocalDate.now(clock).minusDays(days).atStartOfDay();
+        int days = RetentionCutoff.normalizeDays(retentionDays);
+        LocalDateTime before = RetentionCutoff.dayStartCutoff(clock, days);
         try {
             transactionTemplate.executeWithoutResult(status -> {
                 consumerStatRepository.deleteByStatHourBefore(before);

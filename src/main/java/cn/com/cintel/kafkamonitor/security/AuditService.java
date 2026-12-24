@@ -2,10 +2,12 @@ package cn.com.cintel.kafkamonitor.security;
 
 import cn.com.cintel.kafkamonitor.entity.AuditLog;
 import cn.com.cintel.kafkamonitor.repository.AuditLogRepository;
+import cn.com.cintel.kafkamonitor.service.RetentionCutoff;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -13,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 /**
@@ -24,13 +27,21 @@ public class AuditService {
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
 
     private final AuditLogRepository auditLogRepository;
+    private final Clock clock;
 
     /** 审计日志保留天数 */
     @Value("${security.audit.retention-days:180}")
     private int retentionDays = 180;
 
+    @Autowired
     public AuditService(AuditLogRepository auditLogRepository) {
+        this(auditLogRepository, Clock.systemDefaultZone());
+    }
+
+    /** 测试入口：注入固定 Clock 使保留期清理水位可测。 */
+    public AuditService(AuditLogRepository auditLogRepository, Clock clock) {
         this.auditLogRepository = auditLogRepository;
+        this.clock = clock;
     }
 
     /** 从当前会话自动解析用户后写入 */
@@ -83,7 +94,8 @@ public class AuditService {
     @Transactional
     public void cleanupExpired() {
         try {
-            auditLogRepository.deleteByCreatedAtBefore(LocalDateTime.now().minusDays(Math.max(1, retentionDays)));
+            auditLogRepository.deleteByCreatedAtBefore(
+                    RetentionCutoff.rollingCutoff(LocalDateTime.now(clock), retentionDays));
         } catch (Exception e) {
             log.warn("清理审计日志失败: {}", e.getMessage());
         }

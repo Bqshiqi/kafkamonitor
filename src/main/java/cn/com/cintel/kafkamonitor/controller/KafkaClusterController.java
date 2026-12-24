@@ -4,6 +4,7 @@ import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
 import cn.com.cintel.kafkamonitor.entity.KafkaCluster;
 import cn.com.cintel.kafkamonitor.security.Audit;
+import cn.com.cintel.kafkamonitor.security.ClusterCredentialProjection;
 import cn.com.cintel.kafkamonitor.security.PermCodes;
 import cn.com.cintel.kafkamonitor.security.RequirePermission;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterService;
@@ -39,7 +40,7 @@ public class KafkaClusterController {
                 ? Collections.emptyList()
                 : clusters.stream()
                         .filter(Objects::nonNull)
-                        .map(KafkaClusterController::copyWithoutCredentials)
+                        .map(ClusterCredentialProjection::publicView)
                         .collect(Collectors.toList());
         return ResponseEntity.ok(ApiResultAdapter.ok(masked).withCount(masked.size()).build());
     }
@@ -118,21 +119,5 @@ public class KafkaClusterController {
 
         KafkaCluster cluster = clusterService.toggleClusterStatus(id, enabled);
         return ResponseEntity.ok(ApiResult.ok(cluster, enabled ? "集群已启用" : "集群已禁用"));
-    }
-
-    /** 构造非托管的脱敏副本，仅保留可用于展示与选择的非敏感字段，不携带 SASL / SSL 凭据 */
-    private static KafkaCluster copyWithoutCredentials(KafkaCluster src) {
-        return KafkaCluster.builder()
-                .id(src.getId())
-                .clusterName(src.getClusterName())
-                .bootstrapServers(src.getBootstrapServers())
-                .securityProtocol(src.getSecurityProtocol())
-                .saslMechanism(src.getSaslMechanism())
-                .enabled(src.getEnabled())
-                .connectUrl(src.getConnectUrl())
-                .remark(src.getRemark())
-                .createTime(src.getCreateTime())
-                .updateTime(src.getUpdateTime())
-                .build();
     }
 }

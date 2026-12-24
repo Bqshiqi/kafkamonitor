@@ -17,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -142,9 +141,9 @@ public class InspectionScheduleService {
     @Scheduled(cron = "0 30 3 * * ?")
     @Transactional
     public void cleanupExpiredReports() {
-        int days = Math.max(retentionDays, 1);
+        int days = RetentionCutoff.normalizeDays(retentionDays);
         try {
-            LocalDateTime before = LocalDate.now().minusDays(days).atStartOfDay();
+            LocalDateTime before = RetentionCutoff.dayStartCutoff(clock, days);
             List<InspectionReport> expired = reportRepository.findByCreatedAtBefore(before);
             if (expired.isEmpty()) return;
             List<Long> ids = expired.stream().map(InspectionReport::getId).toList();
@@ -158,6 +157,6 @@ public class InspectionScheduleService {
 
     /** 保留天数（供接口展示） */
     public int getRetentionDays() {
-        return Math.max(retentionDays, 1);
+        return RetentionCutoff.normalizeDays(retentionDays);
     }
 }
