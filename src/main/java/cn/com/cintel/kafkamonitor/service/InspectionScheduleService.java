@@ -124,14 +124,10 @@ public class InspectionScheduleService {
             log.warn("定时巡检读取集群失败: {}", e.getMessage());
             return;
         }
-        for (KafkaCluster cluster : clusters) {
-            try {
-                inspectionService.runInspection(cluster.getClusterName(), "SCHEDULE", "REALTIME", "SYSTEM");
-                log.info("定时巡检完成: {}", cluster.getClusterName());
-            } catch (Exception e) {
-                log.warn("定时巡检失败 {}: {}", cluster.getClusterName(), e.getMessage());
-            }
-        }
+        ScheduledClusterScan.run(clusters, clusterName -> {
+            inspectionService.runInspection(clusterName, "SCHEDULE", "REALTIME", "SYSTEM");
+            log.info("定时巡检完成: {}", clusterName);
+        }, (clusterName, e) -> log.warn("定时巡检失败 {}: {}", clusterName, e.getMessage()));
     }
 
     // ==================================================================

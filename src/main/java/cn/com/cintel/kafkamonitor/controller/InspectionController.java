@@ -1,6 +1,7 @@
 package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
+import cn.com.cintel.kafkamonitor.common.DownloadResponse;
 import cn.com.cintel.kafkamonitor.dto.InspectionItemConfigView;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportResult;
 import cn.com.cintel.kafkamonitor.dto.InspectionReportSummary;
@@ -13,10 +14,7 @@ import cn.com.cintel.kafkamonitor.service.InspectionScheduleService;
 import cn.com.cintel.kafkamonitor.service.InspectionService;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.data.domain.Page;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,7 +28,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -148,11 +145,7 @@ public class InspectionController {
                 : LocalDate.now().toString().replace("-", "");
         String filename = "巡检报告_" + report.getClusterName() + "_" + time + ".pdf";
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_PDF);
-        headers.setContentDisposition(ContentDisposition.attachment()
-                .filename(filename, StandardCharsets.UTF_8).build());
-        return new ResponseEntity<>(pdf, headers, HttpStatus.OK);
+        return DownloadResponse.inspectionPdf(filename, pdf);
     }
 
     /** 删除报告 */

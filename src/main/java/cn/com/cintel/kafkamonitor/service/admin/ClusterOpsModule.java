@@ -255,11 +255,7 @@ public class ClusterOpsModule {
         if (!preview) {
             ConsumerGroupDescription desc = adminClient.describeConsumerGroups(Collections.singletonList(groupId))
                     .describedGroups().get(groupId).get();
-            int memberCount = desc.members() != null ? desc.members().size() : 0;
-            if (memberCount > 0) {
-                throw new IllegalArgumentException("消费组仍有 " + memberCount
-                        + " 个活跃成员，请先停止所有消费者实例后再重置位点");
-            }
+            requireNoActiveMembers(desc, "重置位点");
             writeGateway.alterConsumerGroupOffsets(clusterName, groupId, newOffsets);
             consumerGroupModule.invalidateCache(clusterName);
             log.info("已重置消费组 {} 位点: mode={}, 分区数={}", groupId, mode, newOffsets.size());
@@ -281,11 +277,7 @@ public class ClusterOpsModule {
         Admin adminClient = adminService.getAdminClient(clusterName);
         ConsumerGroupDescription desc = adminClient.describeConsumerGroups(Collections.singletonList(groupId))
                 .describedGroups().get(groupId).get();
-        int memberCount = desc.members() != null ? desc.members().size() : 0;
-        if (memberCount > 0) {
-            throw new IllegalArgumentException("消费组仍有 " + memberCount
-                    + " 个活跃成员，请先停止所有消费者实例后再删除");
-        }
+        requireNoActiveMembers(desc, "删除");
         writeGateway.deleteConsumerGroups(clusterName, Collections.singletonList(groupId));
         consumerGroupModule.invalidateCache(clusterName);
         log.info("已删除消费组: {}/{}", clusterName, groupId);
@@ -507,6 +499,15 @@ public class ClusterOpsModule {
         data.put("scope", partitions.isEmpty() ? "全集群" : partitions.size() + " 个分区");
         data.put("partitionCount", partitions.size());
         return data;
+    }
+
+    /** 执行前校验组内无活跃成员；仅参数化错误文案尾段（ADR-0080）。 */
+    private static void requireNoActiveMembers(ConsumerGroupDescription desc, String action) {
+        int memberCount = desc.members() != null ? desc.members().size() : 0;
+        if (memberCount > 0) {
+            throw new IllegalArgumentException("消费组仍有 " + memberCount
+                    + " 个活跃成员，请先停止所有消费者实例后再" + action);
+        }
     }
 
     /** 取最底层异常信息 */

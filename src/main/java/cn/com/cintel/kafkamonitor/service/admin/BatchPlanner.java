@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.service.admin;
 
+import cn.com.cintel.kafkamonitor.common.CsvWriter;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupSummary;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
@@ -198,29 +199,12 @@ public final class BatchPlanner {
         return row;
     }
 
-    /** CSV 扁平化：表头取首行 keySet，逐行转义；空列表返回原占位文案。 */
+    /** CSV 扁平化：委托 {@link CsvWriter.Policy#EXPORT}（无 BOM、\r\n、引号包裹）。 */
     public static String toCsv(List<Map<String, Object>> data) {
-        if (data.isEmpty()) {
-            return "无数据\r\n";
-        }
-        StringBuilder sb = new StringBuilder();
-        List<String> headers = new ArrayList<>(data.get(0).keySet());
-        sb.append(String.join(",", headers)).append("\r\n");
-        for (Map<String, Object> row : data) {
-            List<String> cells = new ArrayList<>();
-            for (String h : headers) {
-                Object v = row.get(h);
-                cells.add(escapeCsv(v == null ? "" : v.toString()));
-            }
-            sb.append(String.join(",", cells)).append("\r\n");
-        }
-        return sb.toString();
+        return CsvWriter.tabularCsv(data);
     }
 
     public static String escapeCsv(String value) {
-        if (value.contains(",") || value.contains("\"") || value.contains("\r") || value.contains("\n")) {
-            return "\"" + value.replace("\"", "\"\"") + "\"";
-        }
-        return value;
+        return CsvWriter.escape(CsvWriter.Policy.EXPORT, value);
     }
 }

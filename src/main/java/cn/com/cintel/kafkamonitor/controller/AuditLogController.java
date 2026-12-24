@@ -2,6 +2,8 @@ package cn.com.cintel.kafkamonitor.controller;
 
 import cn.com.cintel.kafkamonitor.common.ApiResult;
 import cn.com.cintel.kafkamonitor.common.ApiResultAdapter;
+import cn.com.cintel.kafkamonitor.common.CsvWriter;
+import cn.com.cintel.kafkamonitor.common.DownloadResponse;
 import cn.com.cintel.kafkamonitor.entity.AuditLog;
 import cn.com.cintel.kafkamonitor.repository.AuditLogRepository;
 import cn.com.cintel.kafkamonitor.security.AuditLogQuerySpec;
@@ -73,17 +75,11 @@ public class AuditLogController {
                 AuditLogQuerySpec.buildSpec(username, action, cluster, result, from, to),
                 PageRequest.of(0, max, Sort.by(Sort.Direction.DESC, "id"))).getContent();
 
-        StringBuilder sb = new StringBuilder();
-        sb.append('\ufeff'); // UTF-8 BOM，便于 Excel 正确识别中文
-        sb.append("时间,用户,动作,资源类型,资源标识,集群,结果,详情,IP,User-Agent\n");
+        List<String[]> rows = new ArrayList<>();
         for (AuditLog a : list) {
-            sb.append(AuditLogQuerySpec.csvRow(a)).append('\n');
+            rows.add(AuditLogQuerySpec.csvFields(a));
         }
-
-        return ResponseEntity.ok()
-                .header("Content-Type", "text/csv; charset=UTF-8")
-                .header("Content-Disposition", "attachment; filename=audit-logs.csv")
-                .body(sb.toString());
+        return DownloadResponse.auditLogCsv(CsvWriter.auditLogCsv(rows));
     }
 
 }

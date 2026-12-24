@@ -122,14 +122,9 @@ public class ConsumptionStatCollectorService {
             log.warn("消费量采集读取集群失败: {}", e.getMessage());
             return;
         }
-        for (KafkaCluster cluster : clusters) {
-            String name = cluster.getClusterName();
-            try {
-                collectCluster(name);
-            } catch (Exception e) {
-                log.warn("消费量采集失败 {}: {}", name, e.getMessage());
-            }
-        }
+        ScheduledClusterScan.run(clusters,
+                this::collectCluster,
+                (name, e) -> log.warn("消费量采集失败 {}: {}", name, e.getMessage()));
     }
 
     private void collectCluster(String cluster) {
@@ -274,13 +269,9 @@ public class ConsumptionStatCollectorService {
             log.warn("基线清理读取集群失败: {}", e.getMessage());
             return;
         }
-        for (KafkaCluster cluster : clusters) {
-            try {
-                cleanupStaleBaselines(cluster.getClusterName());
-            } catch (Exception e) {
-                log.warn("基线清理失败 {}: {}", cluster.getClusterName(), e.getMessage());
-            }
-        }
+        ScheduledClusterScan.run(clusters,
+                this::cleanupStaleBaselines,
+                (clusterName, e) -> log.warn("基线清理失败 {}: {}", clusterName, e.getMessage()));
     }
 
     private void cleanupStaleBaselines(String cluster) {

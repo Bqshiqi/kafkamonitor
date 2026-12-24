@@ -1,5 +1,6 @@
 package cn.com.cintel.kafkamonitor.security;
 
+import cn.com.cintel.kafkamonitor.common.CsvWriter;
 import cn.com.cintel.kafkamonitor.entity.AuditLog;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
@@ -75,28 +76,23 @@ public final class AuditLogQuerySpec {
         };
     }
 
-    /** CSV 单元格转义：换行替换为空格，逗号/引号按 RFC 规则加引号 */
+    /** CSV 单元格转义：委托 {@link CsvWriter.Policy#AUDIT_LOG}（换行替换为空格） */
     public static String csv(String s) {
-        if (s == null) return "";
-        String v = s.replace("\r", " ").replace("\n", " ");
-        if (v.contains(",") || v.contains("\"")) {
-            v = "\"" + v.replace("\"", "\"\"") + "\"";
-        }
-        return v;
+        return CsvWriter.escape(CsvWriter.Policy.AUDIT_LOG, s);
+    }
+
+    /** 按导出列顺序返回 10 个原始单元格（不转义、不含 BOM 与行尾） */
+    public static String[] csvFields(AuditLog a) {
+        return new String[]{
+                a.getCreatedAt() != null ? a.getCreatedAt().format(TS) : "",
+                a.getUsername(), a.getAction(), a.getResourceType(), a.getResourceKey(),
+                a.getClusterName(), a.getResult(), a.getDetail(), a.getClientIp(), a.getUserAgent()
+        };
     }
 
     /** 按导出列顺序拼装一行 CSV（不含 BOM 与行尾换行） */
     public static String csvRow(AuditLog a) {
-        return csv(a.getCreatedAt() != null ? a.getCreatedAt().format(TS) : "")
-                + ',' + csv(a.getUsername())
-                + ',' + csv(a.getAction())
-                + ',' + csv(a.getResourceType())
-                + ',' + csv(a.getResourceKey())
-                + ',' + csv(a.getClusterName())
-                + ',' + csv(a.getResult())
-                + ',' + csv(a.getDetail())
-                + ',' + csv(a.getClientIp())
-                + ',' + csv(a.getUserAgent());
+        return CsvWriter.row(CsvWriter.Policy.AUDIT_LOG, csvFields(a));
     }
 
     private static boolean notBlank(String s) {

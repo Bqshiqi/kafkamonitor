@@ -81,13 +81,9 @@ public class MetricsCollectorService {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
         LocalDateTime now = LocalDateTime.now(clock);
 
-        for (KafkaCluster cluster : clusters) {
-            try {
-                collectClusterMetrics(cluster.getClusterName(), now);
-            } catch (Exception e) {
-                log.debug("采集集群 {} 指标失败: {}", cluster.getClusterName(), e.getMessage());
-            }
-        }
+        ScheduledClusterScan.run(clusters,
+                clusterName -> collectClusterMetrics(clusterName, now),
+                (clusterName, e) -> log.debug("采集集群 {} 指标失败: {}", clusterName, e.getMessage()));
         // 清理超过 24 小时的旧数据：按小时执行一次
         // 说明：原实现每 30 秒调用一次派生 delete，且无事务、异常被空 catch 吞掉，
         // 实际清理从未生效，metrics_snapshot 会无限增长，故此处改为批量 DELETE + 显式告警
@@ -212,19 +208,12 @@ public class MetricsCollectorService {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
         LocalDateTime now = LocalDateTime.now(clock);
 
-        for (KafkaCluster cluster : clusters) {
-            String clusterName = cluster.getClusterName();
-            try {
-                collectTopicProduceRate(clusterName, now);
-            } catch (Exception e) {
-                log.debug("采集集群 {} Topic 生产速率失败: {}", clusterName, e.getMessage());
-            }
-            try {
-                collectGroupConsumeRate(clusterName, now);
-            } catch (Exception e) {
-                log.debug("采集集群 {} 消费者组消费速率失败: {}", clusterName, e.getMessage());
-            }
-        }
+        ScheduledClusterScan.run(clusters,
+                clusterName -> collectTopicProduceRate(clusterName, now),
+                (clusterName, e) -> log.debug("采集集群 {} Topic 生产速率失败: {}", clusterName, e.getMessage()));
+        ScheduledClusterScan.run(clusters,
+                clusterName -> collectGroupConsumeRate(clusterName, now),
+                (clusterName, e) -> log.debug("采集集群 {} 消费者组消费速率失败: {}", clusterName, e.getMessage()));
     }
 
     /** 计算每个 Topic 每分钟生产条数，并汇总集群总生产速率 */
@@ -259,28 +248,23 @@ public class MetricsCollectorService {
     public void collectClusterHealthMetrics() {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
         LocalDateTime now = LocalDateTime.now(clock);
-        for (KafkaCluster cluster : clusters) {
-            String clusterName = cluster.getClusterName();
-            try {
-                HealthSample health = telemetrySamplePort.readHealthSample(clusterName);
-                if (health == null || health.isEmpty()) continue;
-                saveMetric(clusterName, UNDER_REPLICATED_PARTITIONS, clusterKey(),
-                        health.getUnderReplicatedPartitions(), now);
-                saveMetric(clusterName, OFFLINE_PARTITIONS, clusterKey(),
-                        health.getOfflinePartitions(), now);
-                saveMetric(clusterName, TOTAL_PARTITIONS, clusterKey(),
-                        health.getTotalPartitions(), now);
-                double isr = health.getInSyncReplicas();
-                double total = health.getTotalReplicas();
-                double isrRatio = total > 0 ? Math.round(isr / total * 1000.0) / 10.0 : 100.0;
-                saveMetric(clusterName, ISR_RATIO, clusterKey(), isrRatio, now);
-                saveMetric(clusterName, CONTROLLER_ID, clusterKey(), health.getControllerId(), now);
-                saveMetric(clusterName, TOTAL_REPLICAS, clusterKey(), health.getTotalReplicas(), now);
-                saveMetric(clusterName, IN_SYNC_REPLICAS, clusterKey(), health.getInSyncReplicas(), now);
-            } catch (Exception e) {
-                log.debug("采集集群 {} 分区健康指标失败: {}", clusterName, e.getMessage());
-            }
-        }
+        ScheduledClusterScan.run(clusters, clusterName -> {
+            HealthSample health = telemetrySamplePort.readHealthSample(clusterName);
+            if (health == null || health.isEmpty()) return;
+            saveMetric(clusterName, UNDER_REPLICATED_PARTITIONS, clusterKey(),
+                    health.getUnderReplicatedPartitions(), now);
+            saveMetric(clusterName, OFFLINE_PARTITIONS, clusterKey(),
+                    health.getOfflinePartitions(), now);
+            saveMetric(clusterName, TOTAL_PARTITIONS, clusterKey(),
+                    health.getTotalPartitions(), now);
+            double isr = health.getInSyncReplicas();
+            double total = health.getTotalReplicas();
+            double isrRatio = total > 0 ? Math.round(isr / total * 1000.0) / 10.0 : 100.0;
+            saveMetric(clusterName, ISR_RATIO, clusterKey(), isrRatio, now);
+            saveMetric(clusterName, CONTROLLER_ID, clusterKey(), health.getControllerId(), now);
+            saveMetric(clusterName, TOTAL_REPLICAS, clusterKey(), health.getTotalReplicas(), now);
+            saveMetric(clusterName, IN_SYNC_REPLICAS, clusterKey(), health.getInSyncReplicas(), now);
+        }, (clusterName, e) -> log.debug("采集集群 {} 分区健康指标失败: {}", clusterName, e.getMessage()));
     }
 
     private void saveMetric(String clusterName, String type, String key, double value, LocalDateTime time) {

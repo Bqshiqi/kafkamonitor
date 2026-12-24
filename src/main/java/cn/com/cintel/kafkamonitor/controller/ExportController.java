@@ -1,13 +1,12 @@
 package cn.com.cintel.kafkamonitor.controller;
 
+import cn.com.cintel.kafkamonitor.common.DownloadResponse;
 import cn.com.cintel.kafkamonitor.dto.ConsumerGroupInfo;
 import cn.com.cintel.kafkamonitor.dto.TopicInfo;
 import cn.com.cintel.kafkamonitor.service.KafkaClusterManager;
 import cn.com.cintel.kafkamonitor.service.admin.BatchPlanner;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -110,13 +109,7 @@ public class ExportController {
                         name, clusterName,
                         LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
             }
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.parseMediaType("text/csv;charset=UTF-8"));
-            if ("json".equalsIgnoreCase(format)) {
-                headers.setContentType(MediaType.APPLICATION_JSON);
-            }
-            headers.setContentDispositionFormData("attachment", filename);
-            return new ResponseEntity<>(body, headers, HttpStatus.OK);
+            return DownloadResponse.export(filename, "json".equalsIgnoreCase(format), body);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(("导出失败: " + e.getMessage()).getBytes(StandardCharsets.UTF_8));

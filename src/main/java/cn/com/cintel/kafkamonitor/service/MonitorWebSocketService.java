@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.HashMap;
@@ -62,29 +63,30 @@ public class MonitorWebSocketService {
     @Scheduled(fixedDelay = PUSH_INTERVAL_MS, initialDelay = 5000)
     public void pushMonitorData() {
         List<KafkaCluster> clusters = clusterRepository.findByEnabledTrue();
-        for (KafkaCluster cluster : clusters) {
-            String clusterName = cluster.getClusterName();
-            try {
-                // 无人订阅该集群频道时跳过：概览与 Lag 都会触发多次 AdminClient 往返
-                if (!hasSubscribers(clusterName)) {
-                    continue;
-                }
-                Map<String, Object> overview = clusterManager.getMonitorOverview(clusterName);
-                List<Map<String, Object>> lag = clusterManager.getConsumerLagForChart(clusterName);
-
-                Map<String, Object> payload = new HashMap<>();
-                payload.put("type", "monitor-snapshot");
-                payload.put("timestamp", System.currentTimeMillis());
-                payload.put("overview", overview);
-                payload.put("consumerLag", lag);
-
-                // 序列化为 JSON 字符串发送，避免 convertAndSend 重载歧义
-                String json = OBJECT_MAPPER.writeValueAsString(payload);
-                messagingTemplate.convertAndSend(DESTINATION_PREFIX + clusterName, json);
-            } catch (Exception e) {
-                log.debug("WebSocket 推送集群 {} 监控数据失败: {}", clusterName, e.getMessage());
+        ScheduledClusterScan.run(clusters, clusterName -> {
+            // 无人订阅该集群频道时跳过：概览与 Lag 都会触发多次 AdminClient 往返
+            if (!hasSubscribers(clusterName)) {
+                return;
             }
-        }
+            Map<String, Object> overview = clusterManager.getMonitorOverview(clusterName);
+            List<Map<String, Object>> lag = clusterManager.getConsumerLagForChart(clusterName);
+
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("type", "monitor-snapshot");
+            payload.put("timestamp", System.currentTimeMillis());
+            payload.put("overview", overview);
+            payload.put("consumerLag", lag);
+
+            // 序列化为 JSON 字符串发送，避免 convertAndSend 重载歧义
+            // Consumer 签名不允许 checked exception，保留原异常 message 交给失败回调逐字记录
+            String json;
+            try {
+                json = OBJECT_MAPPER.writeValueAsString(payload);
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException(e.getMessage(), e);
+            }
+            messagingTemplate.convertAndSend(DESTINATION_PREFIX + clusterName, json);
+        }, (clusterName, e) -> log.debug("WebSocket 推送集群 {} 监控数据失败: {}", clusterName, e.getMessage()));
     }
 
     /** 是否存在订阅了该集群监控频道的会话 */
