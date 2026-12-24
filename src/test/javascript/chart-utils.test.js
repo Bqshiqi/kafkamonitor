@@ -3,17 +3,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { loadSharedModule } = require('./helpers/esm-loader');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/chart-utils.js');
 const APP_PATH = path.join(__dirname, '../../main/resources/static/js/app.js');
 const PAGES_DIR = path.join(__dirname, '../../main/resources/templates/pages');
 
-function toDataUrl(src) {
-    return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-}
 function loadModule() {
-    return import(toDataUrl(fs.readFileSync(MODULE_PATH, 'utf8')));
+    return loadSharedModule(MODULE_PATH);
 }
 
 function makeEl(tag) {
@@ -195,4 +193,109 @@ test('Chart 未定义时 upsertChart 返回 null，不抛错', async () => {
         const m = await loadModule();
         assert.equal(m.upsertChart('c1', config('a'), {}), null);
     } finally { ctx.restore(); }
+});
+
+test('lineDataset 默认值与 overrides 浅合并保真', async () => {
+    const m = await loadModule();
+    assert.deepStrictEqual(m.lineDataset('系列A', [1, null, 3], '#6366f1'), {
+        label: '系列A',
+        data: [1, null, 3],
+        borderColor: '#6366f1',
+        backgroundColor: '#6366f120',
+        tension: 0.3,
+        borderWidth: 2,
+        pointRadius: 1
+    });
+    const overridden = m.lineDataset('系列B', [4], '#10b981', {
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        yAxisID: 'y1',
+        borderDash: [5, 3],
+        fill: false,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        spanGaps: true
+    });
+    assert.deepStrictEqual(overridden, {
+        label: '系列B',
+        data: [4],
+        borderColor: '#10b981',
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        tension: 0.3,
+        borderWidth: 2,
+        pointRadius: 0,
+        yAxisID: 'y1',
+        borderDash: [5, 3],
+        fill: false,
+        pointHoverRadius: 4,
+        spanGaps: true
+    });
+});
+
+test('lineChartConfig 默认值与 overrides 深合并保真（双 Y 轴/字号/legend 位置）', async () => {
+    const m = await loadModule();
+    const labels = ['t1', 't2'];
+    const ds = [m.lineDataset('IO使用率 (%)', [1, 2], '#6366f1')];
+    const base = m.lineChartConfig(labels, ds);
+    assert.deepStrictEqual(base, {
+        type: 'line',
+        data: { labels, datasets: ds },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } } },
+            scales: { y: { beginAtZero: true } }
+        }
+    });
+
+    const callback = v => v + '%';
+    const overrides = {
+        options: {
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 9 } } } },
+            scales: {
+                y: { position: 'left', title: { display: true, text: '百分比 (%)', font: { size: 9 } }, ticks: { font: { size: 9 }, callback } },
+                y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: '连接数 / 速率', font: { size: 9 } }, ticks: { font: { size: 9 } } },
+                x: { ticks: { font: { size: 9 }, maxRotation: 0, maxTicksLimit: 10, autoSkip: true } }
+            }
+        }
+    };
+    const dual = m.lineChartConfig(labels, ds, overrides);
+    assert.deepStrictEqual(dual, {
+        type: 'line',
+        data: { labels, datasets: ds },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 9 } } } },
+            scales: {
+                y: { position: 'left', beginAtZero: true, title: { display: true, text: '百分比 (%)', font: { size: 9 } }, ticks: { font: { size: 9 }, callback } },
+                y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: '连接数 / 速率', font: { size: 9 } }, ticks: { font: { size: 9 } } },
+                x: { ticks: { font: { size: 9 }, maxRotation: 0, maxTicksLimit: 10, autoSkip: true } }
+            }
+        }
+    });
+    assert.strictEqual(dual.options.scales.y.ticks.callback, callback, '函数型 override 不被克隆');
+    assert.deepStrictEqual(base.options, {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } } },
+        scales: { y: { beginAtZero: true } }
+    }, 'overrides 不污染默认配置');
+    assert.equal(overrides.options.scales.y.position, 'left');
+});
+
+test('契约：6 处折线图调用点与 compat 桥均接入工厂', () => {
+    const app = fs.readFileSync(APP_PATH, 'utf8');
+    const cs = fs.readFileSync(path.join(PAGES_DIR, 'consumption-stat.html'), 'utf8');
+    const compat = fs.readFileSync(path.join(path.dirname(MODULE_PATH), 'compat.js'), 'utf8');
+    assert.equal((app.match(/cu\.lineChartConfig\(/g) || []).length, 4, 'app.js 4 处 config 工厂');
+    assert.equal((cs.match(/lineChartConfig\(/g) || []).length, 2, 'consumption-stat.html 2 处 config 工厂');
+    assert.equal((app.match(/cu\.lineDataset\(/g) || []).length, 4, 'app.js 4 处 dataset 工厂');
+    assert.equal((cs.match(/lineDataset\(/g) || []).length, 3, 'consumption-stat.html 3 处 dataset 工厂');
+    assert.match(compat, /window\.kafkamonitor\.lineChartConfig = chartUtils\.lineChartConfig/);
+    assert.match(compat, /window\.kafkamonitor\.lineDataset = chartUtils\.lineDataset/);
 });

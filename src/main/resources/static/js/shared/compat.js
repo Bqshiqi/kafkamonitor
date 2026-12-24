@@ -30,6 +30,8 @@ window.kafkamonitor.pageRegistry = pageRegistry;
 // 轮询调度与 Chart 原地更新：经典脚本通过命名空间调用，module 页直接 import 源模块。
 window.kafkamonitor.poller = poller;
 window.kafkamonitor.upsertChart = chartUtils.upsertChart;
+window.kafkamonitor.lineChartConfig = chartUtils.lineChartConfig;
+window.kafkamonitor.lineDataset = chartUtils.lineDataset;
 window.kafkamonitor.renderChartState = chartUtils.renderChartState;
 window.kafkamonitor.clearChartState = chartUtils.clearChartState;
 window.showToast = feedback.showToast;

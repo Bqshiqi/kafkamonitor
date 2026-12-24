@@ -3,19 +3,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { toDataUrl, loadSharedModule } = require('./helpers/esm-loader');
 
 const FEEDBACK_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/feedback.js');
 const DOM_UTILS_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/dom-utils.js');
 
-function toDataUrl(src) {
-    return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-}
-
 function loadModule(filePath) {
-    const src = fs.readFileSync(filePath, 'utf8');
-    return import(toDataUrl(src));
+    return loadSharedModule(filePath);
 }
 
 function createElement(tag) {

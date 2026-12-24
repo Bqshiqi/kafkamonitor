@@ -398,18 +398,18 @@ async function loadTopics() {
                     <td>${replicationFactor}</td>
                     <td>
                         <div class="action-buttons">
-                            <button class="btn-info-action" data-action="viewTopicDetail" data-name="${escapeHtml(topic.name)}">
+                            <button class="btn-info-action" data-action="viewTopicDetail" data-name="${escapeAttr(topic.name)}">
                                 <i class="bi bi-eye"></i> 详情
                             </button>
                             ${!topic.internal ? `
                             ${can('topic:alter') ? `
-                            <button class="btn-success-action" data-action="openTopicConfigModal" data-name="${escapeHtml(topic.name)}">
+                            <button class="btn-success-action" data-action="openTopicConfigModal" data-name="${escapeAttr(topic.name)}">
                                 <i class="bi bi-sliders"></i> 配置
                             </button>` : ''}
-                            <button class="btn-warning-action" data-action="openPartitionModal" data-name="${escapeHtml(topic.name)}" data-count="${partitionCount}">
+                            <button class="btn-warning-action" data-action="openPartitionModal" data-name="${escapeAttr(topic.name)}" data-count="${partitionCount}">
                                 <i class="bi bi-distribute-vertical"></i> 分区运维
                             </button>
-                            <button class="btn-danger-action" data-action="deleteTopic" data-name="${escapeHtml(topic.name)}">
+                            <button class="btn-danger-action" data-action="deleteTopic" data-name="${escapeAttr(topic.name)}">
                                 <i class="bi bi-trash"></i> 删除
                             </button>` : ''}
                         </div>
@@ -632,7 +632,7 @@ async function viewTopicDetail(topicName) {
                 detailHtml += '<div class="d-flex justify-content-between align-items-center mt-4 mb-3">'
                     + '<h5 class="mb-0"><i class="bi bi-gear me-1"></i>配置信息</h5>'
                     + (can('topic:alter')
-                        ? `<button class="btn btn-sm btn-outline-primary" data-action="editConfigFromDetail" data-name="${escapeHtml(topic.name)}"><i class="bi bi-sliders me-1"></i>编辑配置</button>`
+                        ? `<button class="btn btn-sm btn-outline-primary" data-action="editConfigFromDetail" data-name="${escapeAttr(topic.name)}"><i class="bi bi-sliders me-1"></i>编辑配置</button>`
                         : '')
                     + '</div>';
                 detailHtml += '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>配置项</th><th>值</th></tr></thead><tbody>';
@@ -776,7 +776,7 @@ function topicConfigRowHtml(e, batch) {
     const current = e.isSensitive ? '******' : (e.value === null || e.value === undefined || e.value === '' ? '-' : e.value);
     const overridden = (e.isDefault === false) ? '1' : '0';
     const inputValue = batch ? '' : (e.value === null || e.value === undefined ? '' : e.value);
-    return `<tr data-name="${escapeHtml(e.name)}" data-original="${escapeHtml(e.value === null || e.value === undefined ? '' : String(e.value))}" data-overridden="${overridden}">
+    return `<tr data-name="${escapeAttr(e.name)}" data-original="${escapeAttr(e.value === null || e.value === undefined ? '' : String(e.value))}" data-overridden="${overridden}">
         <td><code>${escapeHtml(e.name)}</code></td>
         <td><small class="text-muted">${escapeHtml(String(current))}</small></td>
         <td><input type="text" class="form-control form-control-sm cfg-input" value="${escapeHtml(String(inputValue))}"
@@ -1381,23 +1381,23 @@ async function loadConsumerGroups() {
                 const memberCount = (group.memberCount != null) ? group.memberCount : 0;
 
                 const row = tbody.insertRow();
-                row.setAttribute('data-group-id', escapeHtml(group.groupId));
+                row.setAttribute('data-group-id', escapeAttr(group.groupId));
                 row.innerHTML = `
                     <td><span class="group-id">${escapeHtml(group.groupId)}</span></td>
                     <td><span class="badge badge-${getStateColor(group.state)}">${group.state}</span></td>
                     <td>${memberCount}</td>
                     <td>
                         <div class="action-buttons">
-                            <button class="btn-warning-action" data-action="viewGroupStats" data-group-id="${escapeHtml(group.groupId)}">
+                            <button class="btn-warning-action" data-action="viewGroupStats" data-group-id="${escapeAttr(group.groupId)}">
                                 <i class="bi bi-bar-chart"></i> 统计
                             </button>
-                            <button class="btn-toggle-detail" data-action="toggleConsumerGroupDetail" data-group-id="${escapeHtml(group.groupId)}">
+                            <button class="btn-toggle-detail" data-action="toggleConsumerGroupDetail" data-group-id="${escapeAttr(group.groupId)}">
                                 <span class="toggle-icon">▶</span> 详情
                             </button>
-                            <button class="btn-info-action" data-action="openResetOffsetModal" data-group-id="${escapeHtml(group.groupId)}">
+                            <button class="btn-info-action" data-action="openResetOffsetModal" data-group-id="${escapeAttr(group.groupId)}">
                                 <i class="bi bi-arrow-counterclockwise"></i> 重置位点
                             </button>
-                            <button class="btn-danger-action" data-action="deleteConsumerGroup" data-group-id="${escapeHtml(group.groupId)}">
+                            <button class="btn-danger-action" data-action="deleteConsumerGroup" data-group-id="${escapeAttr(group.groupId)}">
                                 <i class="bi bi-trash"></i> 删除
                             </button>
                         </div>
@@ -2927,13 +2927,13 @@ function renderLineChart(canvasId, data, title, errorMsg) {
     const rawDatasets = Array.isArray(data.datasets) ? data.datasets : [];
     const axis = (Array.isArray(data.times) && data.times.length > 0) ? data.times : null;
 
-    const datasets = rawDatasets.map((ds, i) => ({
-        label: stripMetricKeyPrefix(ds.label),
-        data: axis ? alignSeriesToAxis(axis, ds.times, ds.values) : (ds.values || []),
-        borderColor: LINE_COLORS[i % LINE_COLORS.length],
-        backgroundColor: LINE_COLORS[i % LINE_COLORS.length] + '20',
-        tension: 0.3, fill: false, pointRadius: 1, borderWidth: 2, spanGaps: true
-    }));
+    const cu = kmChartUtils();
+    const datasets = rawDatasets.map((ds, i) => cu.lineDataset(
+        stripMetricKeyPrefix(ds.label),
+        axis ? alignSeriesToAxis(axis, ds.times, ds.values) : (ds.values || []),
+        LINE_COLORS[i % LINE_COLORS.length],
+        { fill: false, spanGaps: true }
+    ));
     const labels = axis || (rawDatasets.length > 0 ? (rawDatasets[0].times || []) : []);
 
     // 统计数据有效性：区分「无采样点」与「有采样但全为 0」
@@ -2991,26 +2991,19 @@ function renderLineChart(canvasId, data, title, errorMsg) {
         chartInstances[key].destroy();
         delete chartInstances[key];
     }
-    const cu = kmChartUtils();
-    if (cu) cu.upsertChart(canvas, {
-        type: 'line',
-        data: { labels, datasets },
+    // 关闭动画并去掉数据点，显著降低大数据量下的渲染开销
+    cu.upsertChart(canvas, cu.lineChartConfig(labels, datasets, {
         options: {
-            responsive: true, maintainAspectRatio: false,
-            // 关闭动画并去掉数据点，显著降低大数据量下的渲染开销
-            animation: false,
             interaction: { mode: 'index', intersect: false },
             elements: {
                 point: { radius: 0, hoverRadius: 4, hitRadius: 6 },
                 line: { borderWidth: 2 }
             },
-            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } } },
             scales: {
-                y: { beginAtZero: true },
                 x: { ticks: { autoSkip: true, maxTicksLimit: 12, maxRotation: 0, font: { size: 10 } } }
             }
         }
-    }, chartInstances, key);
+    }), chartInstances, key);
 }
 
 // ==================== 性能监控 ====================
@@ -3258,31 +3251,19 @@ function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
     if (cu) cu.clearChartState(canvasId); // 上次若为占位，先恢复 canvas
 
     var ds = datasets.map(function(d) {
-        return {
-            label: d.label,
-            data: d.data,
-            borderColor: d.borderColor,
+        return cu.lineDataset(d.label, d.data, d.borderColor, {
             backgroundColor: d.backgroundColor + '20',
-            tension: 0.3,
-            fill: false,
-            pointRadius: 1,
-            borderWidth: 2
-        };
+            fill: false
+        });
     });
 
-    var config = {
-        type: 'line',
-        data: { labels: labels, datasets: ds },
+    var config = cu.lineChartConfig(labels, ds, {
         options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
             plugins: {
                 legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 9 } } }
             },
             scales: {
                 y: {
-                    beginAtZero: true,
                     title: { display: true, text: yLabel, font: { size: 10 } },
                     ticks: { font: { size: 9 } }
                 },
@@ -3291,7 +3272,7 @@ function renderPerfTimeseriesChart(canvasId, yLabel, labels, datasets) {
                 }
             }
         }
-    };
+    });
     if (cu) cu.upsertChart(canvasId, config, perfChartInstances, key);
 }
 
@@ -3315,34 +3296,22 @@ function renderTrendLineChart(canvasId, yLabel, labels, datasets) {
     if (cu) cu.clearChartState(canvasId);
 
     var ds = datasets.map(function(d) {
-        return {
-            label: d.label,
-            data: d.data,
-            borderColor: d.color,
-            backgroundColor: d.color + '20',
-            tension: 0.3,
+        return cu.lineDataset(d.label, d.data, d.color, {
             fill: false,
-            borderWidth: 2,
             pointRadius: 0,
             pointHoverRadius: 4,
             spanGaps: true
-        };
+        });
     });
 
-    var config = {
-        type: 'line',
-        data: { labels: labels, datasets: ds },
+    var config = cu.lineChartConfig(labels, ds, {
         options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
             interaction: { mode: 'index', intersect: false },
             plugins: {
                 legend: { position: 'top', labels: { boxWidth: 12, font: { size: 10 } } }
             },
             scales: {
                 y: {
-                    beginAtZero: true,
                     title: { display: true, text: yLabel, font: { size: 10 } },
                     ticks: { font: { size: 9 } }
                 },
@@ -3351,7 +3320,7 @@ function renderTrendLineChart(canvasId, yLabel, labels, datasets) {
                 }
             }
         }
-    };
+    });
     if (cu) cu.upsertChart(canvasId, config, perfChartInstances, key);
 }
 
@@ -3364,38 +3333,25 @@ function renderPerfEfficiencyChart(labels, ioRatioPct, ioWaitPct, connCount, con
     var ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    var cu = kmChartUtils();
     function dataset(label, data, color, axisId, dashed) {
-        return {
-            label: label,
-            data: data,
-            borderColor: color,
-            backgroundColor: color + '20',
+        return cu.lineDataset(label, data, color, {
             yAxisID: axisId,
-            tension: 0.3,
             fill: false,
-            borderWidth: 2,
             borderDash: dashed ? [5, 3] : [],
             pointRadius: 0,
             pointHoverRadius: 4,
             spanGaps: true
-        };
+        });
     }
 
-    var config = {
-        type: 'line',
-        data: {
-            labels: labels,
-            datasets: [
-                dataset('IO使用率 (%)', ioRatioPct, '#6366f1', 'y', false),
-                dataset('IO等待率 (%)', ioWaitPct, '#ef4444', 'y', false),
-                dataset('连接数', connCount, '#10b981', 'y1', true),
-                dataset('连接创建速率 (/s)', connRate, '#f59e0b', 'y1', true)
-            ]
-        },
+    var config = cu.lineChartConfig(labels, [
+        dataset('IO使用率 (%)', ioRatioPct, '#6366f1', 'y', false),
+        dataset('IO等待率 (%)', ioWaitPct, '#ef4444', 'y', false),
+        dataset('连接数', connCount, '#10b981', 'y1', true),
+        dataset('连接创建速率 (/s)', connRate, '#f59e0b', 'y1', true)
+    ], {
         options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
             interaction: { mode: 'index', intersect: false },
             plugins: {
                 legend: { position: 'top', labels: { boxWidth: 12, font: { size: 9 } } }
@@ -3403,7 +3359,6 @@ function renderPerfEfficiencyChart(labels, ioRatioPct, ioWaitPct, connCount, con
             scales: {
                 y: {
                     position: 'left',
-                    beginAtZero: true,
                     title: { display: true, text: '百分比 (%)', font: { size: 9 } },
                     ticks: { font: { size: 9 }, callback: function (v) { return v + '%'; } }
                 },
@@ -3419,8 +3374,7 @@ function renderPerfEfficiencyChart(labels, ioRatioPct, ioWaitPct, connCount, con
                 }
             }
         }
-    };
-    var cu = kmChartUtils();
+    });
     if (cu) cu.upsertChart(canvasId, config, perfChartInstances, key);
 }
 

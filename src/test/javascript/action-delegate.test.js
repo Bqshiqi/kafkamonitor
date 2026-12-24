@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { toDataUrl, loadSharedModule } = require('./helpers/esm-loader');
 
 const SHARED_DIR = path.join(__dirname, '../../main/resources/static/js/shared');
 const MODULE_PATH = path.join(SHARED_DIR, 'action-delegate.js');
@@ -11,10 +12,8 @@ const REBALANCE_PATH = path.join(__dirname, '../../main/resources/templates/page
 const COMPAT_PATH = path.join(SHARED_DIR, 'compat.js');
 const realConsole = console;
 
-let nonce = 0;
 function loadModule() {
-    const src = fs.readFileSync(MODULE_PATH, 'utf8') + '\n// nonce=' + (++nonce);
-    return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+    return loadSharedModule(MODULE_PATH, { nonce: true });
 }
 
 function freshGlobals() {
@@ -385,4 +384,46 @@ test('契约：app.js 无 escapeHtml 动态 onclick 残留，10 处声明式 act
     assert.match(utils, /export function actionAttrs/);
     assert.match(app, /function escapeAttr\(/);
     assert.match(app, /function actionAttrs\(/);
+});
+
+test('契约：data-* 属性位不再用 escapeHtml，收口到 escapeAttr/actionAttrs', async () => {
+    const app = fs.readFileSync(APP_PATH, 'utf8');
+    const rebalance = fs.readFileSync(REBALANCE_PATH, 'utf8');
+    const delegate = fs.readFileSync(MODULE_PATH, 'utf8');
+    const attrPattern = /data-[a-z-]*\s*=\s*["'][^"']*escapeHtml\(/;
+    assert.equal(attrPattern.test(app), false, 'app.js 不应残留 data-* 属性位 escapeHtml');
+    assert.equal(attrPattern.test(rebalance), false, 'rebalance.html 不应残留 data-* 属性位 escapeHtml');
+    assert.equal(/setAttribute\(\s*['"]data-[^'"]+['"]\s*,\s*escapeHtml\(/.test(app), false,
+        'setAttribute 属性位也不应残留 escapeHtml');
+
+    const actions = [
+        ['viewTopicDetail', 'data-name'], ['openTopicConfigModal', 'data-name'],
+        ['openPartitionModal', 'data-name'], ['deleteTopic', 'data-name'],
+        ['editConfigFromDetail', 'data-name'], ['viewGroupStats', 'data-group-id'],
+        ['toggleConsumerGroupDetail', 'data-group-id'], ['openResetOffsetModal', 'data-group-id'],
+        ['deleteConsumerGroup', 'data-group-id'], ['selectGroup', 'data-group-id']
+    ];
+    for (const [action, attr] of actions) {
+        assert.ok(delegate.includes(action + ':'), 'ACTION_PARAMS 缺少动作: ' + action);
+        const line = [app, rebalance]
+            .flatMap(src => src.split('\n'))
+            .find(l => l.includes('data-action="' + action + '"') && l.includes(attr + '="'));
+        assert.ok(line, '缺少 data-action 按钮: ' + action);
+        const escapedAttr = line.includes(attr + '="${escapeAttr(')
+            || line.includes(attr + '="\' + escapeAttr(')
+            || line.includes('actionAttrs(' + JSON.stringify(action));
+        assert.ok(escapedAttr, action + ' 属性位应走 escapeAttr/actionAttrs: ' + line.trim());
+    }
+    // 文本节点仍用 escapeHtml，DOM 结构与传参不变
+    assert.match(app, /<span class="topic-name">\$\{escapeHtml\(topic\.name\)\}<\/span>/);
+    assert.match(app, /<span class="group-id">\$\{escapeHtml\(group\.groupId\)\}<\/span>/);
+    assert.match(rebalance, /<td class="group-id">' \+ escapeHtml\(g\.groupId\) \+ '<\/td>/);
+
+    const domUtilsSrc = fs.readFileSync(path.join(SHARED_DIR, 'dom-utils.js'), 'utf8');
+    const domUtils = await import(toDataUrl(
+        domUtilsSrc.replace("'./feedback.js'", "'data:text/javascript,export function showToast(){}'")));
+    const raw = `a"b'c<d>&`;
+    const escaped = domUtils.escapeAttr(raw);
+    assert.equal(escaped, 'a&quot;b&#39;c&lt;d&gt;&amp;');
+    assert.equal(escaped.includes('"'), false, '属性值不会截断双引号包裹的属性');
 });

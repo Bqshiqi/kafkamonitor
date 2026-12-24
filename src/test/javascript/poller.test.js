@@ -3,15 +3,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { loadSharedModule } = require('./helpers/esm-loader');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/poller.js');
 
-function toDataUrl(src) {
-    return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-}
 function loadModule() {
-    return import(toDataUrl(fs.readFileSync(MODULE_PATH, 'utf8')));
+    return loadSharedModule(MODULE_PATH);
 }
 
 function installDoc() {

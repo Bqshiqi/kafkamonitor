@@ -3,21 +3,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { toDataUrl, loadSharedModule } = require('./helpers/esm-loader');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/dom-utils.js');
 const FEEDBACK_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/feedback.js');
 
-function toDataUrl(src) {
-    return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-}
-
 function loadModule() {
     // data: URL 无法解析相对 import，把 re-export 目标替换为 feedback.js 的 data: URL
-    const src = fs.readFileSync(MODULE_PATH, 'utf8')
-        .replace("'./feedback.js'", JSON.stringify(toDataUrl(fs.readFileSync(FEEDBACK_PATH, 'utf8'))));
-    return import(toDataUrl(src));
+    return loadSharedModule(MODULE_PATH, {
+        transform: src => src.replace(
+            "'./feedback.js'", JSON.stringify(toDataUrl(fs.readFileSync(FEEDBACK_PATH, 'utf8'))))
+    });
 }
 
 // 最小 DOM stub：仅模拟 createElement('div') 的 textContent -> innerHTML 转义语义。

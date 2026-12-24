@@ -12,6 +12,55 @@ const STATE_META = {
     error: { label: '加载失败' }
 };
 
+function isPlainObject(value) {
+    return value !== null && typeof value === 'object'
+        && Object.prototype.toString.call(value) === '[object Object]';
+}
+
+function mergeOverrides(base, overrides) {
+    const merged = { ...base };
+    if (!isPlainObject(overrides)) return merged;
+    Object.entries(overrides).forEach(([key, value]) => {
+        merged[key] = isPlainObject(value) && isPlainObject(merged[key])
+            ? mergeOverrides(merged[key], value)
+            : value;
+    });
+    return merged;
+}
+
+/** 折线图 dataset 工厂：统一默认样式，差异通过 overrides 显式覆写（ADR 0071）。 */
+export function lineDataset(label, data, color, overrides) {
+    return {
+        label,
+        data,
+        borderColor: color,
+        backgroundColor: color + '20',
+        tension: 0.3,
+        borderWidth: 2,
+        pointRadius: 1,
+        ...(overrides || {})
+    };
+}
+
+/** 折线图 config 工厂：默认 type/data/options，差异通过 overrides 深合并保真（ADR 0071）。 */
+export function lineChartConfig(labels, datasets, overrides) {
+    return mergeOverrides({
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } }
+            },
+            scales: {
+                y: { beginAtZero: true }
+            }
+        }
+    }, overrides);
+}
+
 function resolveCanvas(canvasOrId) {
     const doc = globalThis.document;
     if (typeof canvasOrId === 'string') {

@@ -3,6 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {
+    toDataUrl, loadWithNonce, buildSharedUrls, rewriteSharedImports
+} = require('./helpers/esm-loader');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/page-registry.js');
@@ -10,10 +13,8 @@ const APP_PATH = path.join(__dirname, '../../main/resources/static/js/app.js');
 const realConsole = console;
 
 // 每次加载注入唯一 nonce，确保拿到全新的模块实例（独立的注册 Map）。
-let nonce = 0;
 function loadModule() {
-    const src = fs.readFileSync(MODULE_PATH, 'utf8') + '\n// nonce=' + (++nonce);
-    return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+    return loadWithNonce(fs.readFileSync(MODULE_PATH, 'utf8'));
 }
 
 // stub 浏览器全局：window 与 console.warn/error 记录器。
@@ -182,29 +183,12 @@ test('契约：inspection-report 单 module 顶层注册且 10 处 onclick/oncha
     assert.match(scripts[0][1], /type="module"/);
     assert.ok(!/<script(?![^>]*type="module")/.test(html), '不应残留经典 script');
 
-    const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-    const registryUrl = toDataUrl(
-        fs.readFileSync(path.join(sharedDir, 'page-registry.js'), 'utf8') + '\n// nonce=' + (++nonce));
-    const feedbackUrl = toDataUrl(fs.readFileSync(path.join(sharedDir, 'feedback.js'), 'utf8'));
-    const sharedUrls = {
-        'cluster-context.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'cluster-context.js'), 'utf8')),
-        'http-request.js': toDataUrl(
-            fs.readFileSync(path.join(sharedDir, 'http-request.js'), 'utf8')
-                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
-        'dom-utils.js': toDataUrl(
-            fs.readFileSync(path.join(sharedDir, 'dom-utils.js'), 'utf8')
-                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
-        'feedback.js': feedbackUrl,
-        'table-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'table-utils.js'), 'utf8')),
-        'chart-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'chart-utils.js'), 'utf8')),
-        'page-registry.js': registryUrl
-    };
-    const moduleSrc = scripts[0][2]
-        .replace(/from '\/js\/shared\/([^']+)'/g, (_, name) => `from '${sharedUrls[name]}'`)
-        + '\n// nonce=' + (++nonce);
+    const sharedUrls = buildSharedUrls(sharedDir, { nonce: true });
+    const registryUrl = sharedUrls['page-registry.js'];
+    const moduleSrc = rewriteSharedImports(scripts[0][2], sharedUrls);
 
     freshGlobals();
-    await import(toDataUrl(moduleSrc));
+    await loadWithNonce(moduleSrc);
     const registry = await import(registryUrl);
     const init = registry.getPageInitializer('inspection-report');
     assert.equal(init instanceof Function, true);
@@ -231,29 +215,12 @@ test('契约：consumption-stat 单 module 顶层注册且 25 处内联 handler 
     assert.match(scripts[0][1], /type="module"/);
     assert.ok(!/<script(?![^>]*type="module")/.test(html), '不应残留经典 script');
 
-    const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-    const registryUrl = toDataUrl(
-        fs.readFileSync(path.join(sharedDir, 'page-registry.js'), 'utf8') + '\n// nonce=' + (++nonce));
-    const feedbackUrl = toDataUrl(fs.readFileSync(path.join(sharedDir, 'feedback.js'), 'utf8'));
-    const sharedUrls = {
-        'cluster-context.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'cluster-context.js'), 'utf8')),
-        'http-request.js': toDataUrl(
-            fs.readFileSync(path.join(sharedDir, 'http-request.js'), 'utf8')
-                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
-        'dom-utils.js': toDataUrl(
-            fs.readFileSync(path.join(sharedDir, 'dom-utils.js'), 'utf8')
-                .replace("'./feedback.js'", JSON.stringify(feedbackUrl))),
-        'feedback.js': feedbackUrl,
-        'table-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'table-utils.js'), 'utf8')),
-        'chart-utils.js': toDataUrl(fs.readFileSync(path.join(sharedDir, 'chart-utils.js'), 'utf8')),
-        'page-registry.js': registryUrl
-    };
-    const moduleSrc = scripts[0][2]
-        .replace(/from '\/js\/shared\/([^']+)'/g, (_, name) => `from '${sharedUrls[name]}'`)
-        + '\n// nonce=' + (++nonce);
+    const sharedUrls = buildSharedUrls(sharedDir, { nonce: true });
+    const registryUrl = sharedUrls['page-registry.js'];
+    const moduleSrc = rewriteSharedImports(scripts[0][2], sharedUrls);
 
     freshGlobals();
-    await import(toDataUrl(moduleSrc));
+    await loadWithNonce(moduleSrc);
     const registry = await import(registryUrl);
     const init = registry.getPageInitializer('consumption-stat');
     assert.equal(init instanceof Function, true);
@@ -283,18 +250,16 @@ test('契约：consumption-stat 单 module 顶层注册且 25 处内联 handler 
 test('契约：compat.js 挂载 dom-utils 且不覆盖 app.js 全局符号；app.js 旧工具函数仍保留', async () => {
     const compatPath = path.join(__dirname, '../../main/resources/static/js/shared/compat.js');
     const sharedDir = path.join(__dirname, '../../main/resources/static/js/shared');
-    const toDataUrl = src => 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
     const feedbackUrl = toDataUrl(fs.readFileSync(path.join(sharedDir, 'feedback.js'), 'utf8'));
     const compatSrc = fs.readFileSync(compatPath, 'utf8')
         .replace(/from '\.\/([^']+)'/g, (_, name) => {
             const src = fs.readFileSync(path.join(sharedDir, name), 'utf8')
                 .replace("'./feedback.js'", JSON.stringify(feedbackUrl));
             return `from '${toDataUrl(src)}'`;
-        })
-        + '\n// nonce=' + (++nonce);
+        });
 
     freshGlobals();
-    await import(toDataUrl(compatSrc));
+    await loadWithNonce(compatSrc);
     const ns = globalThis.window.kafkamonitor;
     for (const fn of ['showToast', 'escapeHtml', 'fmtTime', 'formatNumber', 'formatCompact',
         'fetchWithTimeout', 'confirmAction', 'state', 'showLoading', 'hideLoading', 'showDetailModal']) {

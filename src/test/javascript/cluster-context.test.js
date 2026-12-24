@@ -3,13 +3,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { loadSharedModule } = require('./helpers/esm-loader');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/cluster-context.js');
 
 function loadModule() {
-    const src = fs.readFileSync(MODULE_PATH, 'utf8');
-    return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+    return loadSharedModule(MODULE_PATH);
 }
 
 function makeStorageStub() {

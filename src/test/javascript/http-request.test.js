@@ -3,21 +3,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { toDataUrl, loadSharedModule } = require('./helpers/esm-loader');
 
 const MODULE_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/http-request.js');
 const FEEDBACK_PATH = path.join(
     __dirname, '../../main/resources/static/js/shared/feedback.js');
 
-function toDataUrl(src) {
-    return 'data:text/javascript;base64,' + Buffer.from(src).toString('base64');
-}
-
 // http-request.js 显式 import feedback.showToast：把相对路径重写为 data URL 供 Node 加载
 function loadModule() {
-    const src = fs.readFileSync(MODULE_PATH, 'utf8')
-        .replace("'./feedback.js'", JSON.stringify(toDataUrl(fs.readFileSync(FEEDBACK_PATH, 'utf8'))));
-    return import(toDataUrl(src));
+    return loadSharedModule(MODULE_PATH, {
+        transform: src => src.replace(
+            "'./feedback.js'", JSON.stringify(toDataUrl(fs.readFileSync(FEEDBACK_PATH, 'utf8'))))
+    });
 }
 
 function jsonResponse(payload, status = 200) {

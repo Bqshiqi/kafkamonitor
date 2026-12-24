@@ -331,6 +331,7 @@
       import { showToast } from '/js/shared/feedback.js';
       import { paginate, sortRows, renderState } from '/js/shared/table-utils.js';
       import { upsertChart } from '/js/shared/chart-utils.js';
+      import { lineChartConfig, lineDataset } from '/js/shared/chart-utils.js';
 
       // Chart 按需加载：UMD 作为副作用模块导入后挂到 globalThis.Chart；
       // 本页保持单 module 契约，故不另加经典脚本标签；Node 契约测试无此资源，容错忽略。
@@ -572,31 +573,22 @@
         // 双线图
         const canvas = document.getElementById('csChart');
         if (!canvas) return;
-        upsertChart(canvas, {
-          type: 'line',
-          data: {
-            labels: buckets,
-            datasets: [
-              {
-                label: '生产量', data: produceTotals,
-                borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)',
-                borderWidth: 2, tension: 0.25, spanGaps: false, pointRadius: 2, fill: false
-              },
-              {
-                label: '消费量', data: consumeTotals,
-                borderColor: '#667eea', backgroundColor: 'rgba(102,126,234,0.12)',
-                borderWidth: 2, tension: 0.25, spanGaps: false, pointRadius: 2, fill: false
-              }
-            ]
-          },
+        upsertChart(canvas, { ...lineChartConfig(buckets, [
+          lineDataset('生产量', produceTotals, '#10b981', {
+            backgroundColor: 'rgba(16,185,129,0.12)',
+            tension: 0.25, spanGaps: false, pointRadius: 2, fill: false
+          }),
+          lineDataset('消费量', consumeTotals, '#667eea', {
+            backgroundColor: 'rgba(102,126,234,0.12)',
+            tension: 0.25, spanGaps: false, pointRadius: 2, fill: false
+          })
+        ], {
           options: {
-            responsive: true,
-            maintainAspectRatio: false,
             interaction: { mode: 'index', intersect: false },
             plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
-            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+            scales: { y: { ticks: { precision: 0 } } }
           }
-        }, csChartInstances, 'csChart');
+        }) }, csChartInstances, 'csChart');
       }
 
       function renderConsumptionResult(r) {
@@ -697,28 +689,20 @@
         const palette = ['#667eea', '#10b981', '#f59e0b', '#ef4444', '#3b82f6', '#8b5cf6', '#14b8a6', '#f97316'];
         const datasets = series.slice(0, 12).map(function (s, i) {
           const color = palette[i % palette.length];
-          return {
-            label: s.name,
-            data: s.values,
-            borderColor: color,
+          return lineDataset(s.name, s.values, color, {
             backgroundColor: color,
-            borderWidth: 2,
             tension: 0.25,
             spanGaps: false,
             pointRadius: 2
-          };
+          });
         });
-        upsertChart(canvas, {
-          type: 'line',
-          data: { labels: r.buckets || [], datasets: datasets },
+        upsertChart(canvas, { ...lineChartConfig(r.buckets || [], datasets, {
           options: {
-            responsive: true,
-            maintainAspectRatio: false,
             interaction: { mode: 'index', intersect: false },
             plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
-            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+            scales: { y: { ticks: { precision: 0 } } }
           }
-        }, csChartInstances, 'csChart');
+        }) }, csChartInstances, 'csChart');
       }
 
       // ==================== 分区拆解 ====================

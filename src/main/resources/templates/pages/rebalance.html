@@ -75,7 +75,7 @@
               '<td>' + g.memberCount + '</td>' +
               '<td>' + g.assignmentCount + '</td>' +
               '<td class="' + (g.totalLag > 10000 ? 'lag-warning' : 'lag-ok') + '">' + formatNum(g.totalLag) + '</td>' +
-              '<td><button class="btn-info-action" data-action="selectGroup" data-group-id="' + escapeHtml(g.groupId) + '"><i class="bi bi-graph-up"></i> 趋势</button></td>' +
+              '<td><button class="btn-info-action" data-action="selectGroup" data-group-id="' + escapeAttr(g.groupId) + '"><i class="bi bi-graph-up"></i> 趋势</button></td>' +
               '</tr>';
           }).join('');
           sel.innerHTML = rebalanceGroups.map(function (g) { return '<option value="' + escapeHtml(g.groupId) + '">' + escapeHtml(g.groupId) + '</option>'; }).join('');
