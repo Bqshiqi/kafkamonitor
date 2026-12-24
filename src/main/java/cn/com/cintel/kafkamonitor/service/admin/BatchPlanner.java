@@ -187,7 +187,7 @@ public final class BatchPlanner {
         long totalSize = 0, totalMsg = 0;
         for (TopicInfo.PartitionInfo p : partitions) {
             totalSize += p.getSize();
-            totalMsg += (p.getLatestOffset() - p.getEarliestOffset());
+            totalMsg += Math.max(0L, p.getLatestOffset() - p.getEarliestOffset());
         }
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("name", t.getName());

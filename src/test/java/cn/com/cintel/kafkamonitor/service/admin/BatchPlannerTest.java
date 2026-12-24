@@ -214,6 +214,18 @@ class BatchPlannerTest {
         assertEquals(20L, topicRow.get("totalMessages"));
     }
 
+    @Test
+    void projectTopicClampsNegativePartitionMessageCountToZero() {
+        TopicInfo topic = TopicInfo.builder().name("t-inverted").internal(false)
+                .partitions(List.of(
+                        TopicInfo.PartitionInfo.builder().size(10).earliestOffset(20).latestOffset(10).build(),
+                        TopicInfo.PartitionInfo.builder().size(30).earliestOffset(5).latestOffset(13).build()))
+                .build();
+        Map<String, Object> row = BatchPlanner.projectTopic(topic);
+        assertEquals(40L, row.get("totalSize"));
+        assertEquals(8L, row.get("totalMessages"));
+    }
+
     private static TopicInfo topic(String name, int partitionCount) {
         List<TopicInfo.PartitionInfo> partitions = new ArrayList<>();
         for (int i = 0; i < partitionCount; i++) {

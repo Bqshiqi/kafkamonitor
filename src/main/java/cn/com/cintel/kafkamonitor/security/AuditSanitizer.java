@@ -37,6 +37,10 @@ public final class AuditSanitizer {
         return s.length() > 1500 ? s.substring(0, 1500) : s;
     }
 
+    /** 递归深度与 entry 上限，防止深层/超大 Map 拖慢审计切面 */
+    private static final int MAX_DEPTH = 4;
+    private static final int MAX_ENTRIES = 50;
+
     /** 汇总参数（脱敏 + 截断） */
     public static String summarize(String[] names, Object[] args) {
         StringBuilder sb = new StringBuilder();
@@ -49,12 +53,33 @@ public final class AuditSanitizer {
             if (isSensitive(name)) {
                 text = "***";
             } else {
-                text = truncateValue(String.valueOf(val));
+                text = truncateValue(renderValue(val, 0));
             }
             if (sb.length() > 0) sb.append(", ");
             sb.append(name).append('=').append(text);
         }
         return truncateSummary(sb.toString());
+    }
+
+    /** Map 值按 entry key 逐项脱敏；非 Map 值保持原字符串化语义。 */
+    private static String renderValue(Object val, int depth) {
+        if (!(val instanceof java.util.Map<?, ?> map)) return String.valueOf(val);
+        if (depth >= MAX_DEPTH) return "{...}";
+        StringBuilder sb = new StringBuilder("{");
+        int count = 0;
+        for (java.util.Map.Entry<?, ?> e : map.entrySet()) {
+            if (count >= MAX_ENTRIES) {
+                sb.append(", ...");
+                break;
+            }
+            Object v = e.getValue();
+            if (v == null || v instanceof byte[] || v instanceof java.io.InputStream) continue;
+            if (count > 0) sb.append(", ");
+            String key = String.valueOf(e.getKey());
+            sb.append(key).append('=').append(isSensitive(key) ? "***" : renderValue(v, depth + 1));
+            count++;
+        }
+        return sb.append('}').toString();
     }
 
     /** 按四头顺序取首个有效代理 IP，否则回退 remoteAddr */

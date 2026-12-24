@@ -85,6 +85,53 @@ class AuditSanitizerTest {
     }
 
     @Test
+    void summarizeMasksSensitiveEntriesInsideRequestBodyMap() {
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("bootstrapServers", "broker:9092");
+        body.put("saslJaasConfig", "org.apache.kafka.common.security.plain.PlainLoginModule required password=secret");
+        body.put("sslTruststorePassword", "topsecret");
+        body.put("replicationFactor", 3);
+        assertEquals("updates={bootstrapServers=broker:9092, saslJaasConfig=***, "
+                        + "sslTruststorePassword=***, replicationFactor=3}",
+                AuditSanitizer.summarize(new String[]{"updates"}, new Object[]{body}));
+    }
+
+    @Test
+    void summarizeMasksSensitiveEntriesInNestedMapAndRespectsSensitiveParamName() {
+        java.util.Map<String, Object> nested = new java.util.LinkedHashMap<>();
+        nested.put("url", "https://hooks.example.com");
+        nested.put("apiToken", "tok-123");
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("webhook", nested);
+        body.put("enabled", true);
+        assertEquals("body={webhook={url=https://hooks.example.com, apiToken=***}, enabled=true}",
+                AuditSanitizer.summarize(new String[]{"body"}, new Object[]{body}));
+        assertEquals("password=***",
+                AuditSanitizer.summarize(new String[]{"password"}, new Object[]{body}));
+    }
+
+    @Test
+    void summarizeCapsMapDepthEntryCountAndSkipsOpaqueValues() {
+        Object deep = java.util.Map.of("a", java.util.Map.of("b", java.util.Map.of(
+                "c", java.util.Map.of("d", java.util.Map.of("e", "x")))));
+        assertEquals("m={a={b={c={d={...}}}}}",
+                AuditSanitizer.summarize(new String[]{"m"}, new Object[]{deep}));
+
+        java.util.Map<String, Object> wide = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 60; i++) wide.put("k" + i, "v" + i);
+        String s = AuditSanitizer.summarize(new String[]{"m"}, new Object[]{wide});
+        assertTrue(s.contains("..."), s);
+        assertFalse(s.contains("k50="), s);
+
+        java.util.Map<String, Object> withOpaque = new java.util.LinkedHashMap<>();
+        withOpaque.put("skipNull", null);
+        withOpaque.put("skipBytes", new byte[]{1, 2});
+        withOpaque.put("keep", "ok");
+        assertEquals("m={keep=ok}",
+                AuditSanitizer.summarize(new String[]{"m"}, new Object[]{withOpaque}));
+    }
+
+    @Test
     void clientIpHonoursFourHeaderOrderAndIgnoresUnknown() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getHeader("X-Forwarded-For")).thenReturn("unknown");
