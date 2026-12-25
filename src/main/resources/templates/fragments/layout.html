@@ -189,6 +189,8 @@
         .btn-close:focus { box-shadow: none; }
         code { background: var(--brand-soft); padding: 2px 7px; border-radius: 6px; font-size: 12.5px; color: var(--brand-2); font-weight: 500; }
         .message-value { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; font-family: 'Monaco', 'Menlo', monospace; font-size: 12.5px; color: var(--text-muted); }
+        .message-value-expandable { cursor: pointer; }
+        .message-detail-content { max-height: 380px; overflow: auto; white-space: pre-wrap; word-break: break-all; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 14px; margin: 0; font-family: 'Monaco', 'Menlo', monospace; font-size: 12.5px; color: var(--text-body); }
         .toast-container { position: fixed; top: 22px; right: 22px; z-index: 1100; }
         .toast { position: relative; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(16,24,40,0.16); overflow: hidden; }
         .toast::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--brand-1); }
@@ -268,7 +270,7 @@
         .detail-inner .detail-meta-item .meta-label { font-size: 10.5px; color: var(--text-faint); font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; }
         .detail-inner .detail-meta-item .meta-value { font-size: 14px; font-weight: 600; color: var(--text-strong); margin-top: 3px; }
         .detail-inner table { margin-bottom: 0; }
-        .btn-toggle-detail { background: var(--brand-soft); color: var(--brand-1); border: none; padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 500; transition: var(--transition); }
+        .btn-toggle-detail { background: var(--brand-soft); color: var(--brand-1); border: none; padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 500; transition: var(--transition); flex-shrink: 0; }
         .btn-toggle-detail:hover { background: rgba(102,126,234,0.20); }
         .btn-toggle-detail .toggle-icon { display: inline-block; transition: transform 0.25s ease; font-size: 10px; margin-right: 4px; }
         .btn-toggle-detail.expanded .toggle-icon { transform: rotate(90deg); }

@@ -240,6 +240,25 @@ class ClusterConnectionConfigTest {
         }
     }
 
+    @Test
+    void semicolonSeparatedBootstrapServersAreNormalizedToCommas() {
+        KafkaCluster db = KafkaCluster.builder()
+                .clusterName("docker")
+                .bootstrapServers("192.168.2.227:9092;192.168.2.228:9092;192.168.2.229:9092")
+                .enabled(true).build();
+        when(clusterService.getClusterByName("docker")).thenReturn(Optional.of(db));
+
+        String expected = "192.168.2.227:9092,192.168.2.228:9092,192.168.2.229:9092";
+        assertEquals(expected, connectionConfig.adminProperties("docker").get(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG));
+        assertEquals(expected, connectionConfig.consumerProperties("docker").get(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG));
+        assertEquals(expected, connectionConfig.producerProperties("docker").get(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG));
+
+        when(clusterConfig.getClusters()).thenReturn(List.of(
+                fileCluster("file", " host1:9092； host2:9092 ; host1:9092 \n", "PLAINTEXT")));
+        assertEquals("host1:9092,host2:9092",
+                connectionConfig.adminProperties("file").get(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG));
+    }
+
     private static KafkaClusterConfig.Cluster fileCluster(String name, String bootstrap, String protocol) {
         KafkaClusterConfig.Cluster cluster = new KafkaClusterConfig.Cluster();
         cluster.setName(name);

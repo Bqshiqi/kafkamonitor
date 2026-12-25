@@ -10,9 +10,11 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -63,7 +65,7 @@ public class ClusterConnectionConfig {
             case CONSUMER -> ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG;
             case PRODUCER -> ProducerConfig.BOOTSTRAP_SERVERS_CONFIG;
         };
-        putIfPresent(props, bootstrapKey, values.bootstrapServers());
+        putIfPresent(props, bootstrapKey, normalizeBootstrapServers(values.bootstrapServers()));
 
         // 配置文件路径原本无条件写入 protocol，但其默认值为 PLAINTEXT；
         // 统一为「非 null/非空才写」，避免空串覆盖客户端默认机制。
@@ -167,6 +169,18 @@ public class ClusterConnectionConfig {
         props.putIfAbsent("reconnect.backoff.ms", "1000");
         props.putIfAbsent("reconnect.backoff.max.ms", "10000");
         props.putIfAbsent("connections.max.idle.ms", "300000");
+    }
+
+    /** Kafka 客户端只按逗号切分 bootstrap.servers，兼容分号/中文分号/换行输入。 */
+    static String normalizeBootstrapServers(String raw) {
+        if (!hasText(raw)) {
+            return raw;
+        }
+        return Arrays.stream(raw.split("[;；,\\r\\n]+"))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .collect(Collectors.joining(","));
     }
 
     private static boolean hasText(String value) {

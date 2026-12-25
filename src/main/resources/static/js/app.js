@@ -1761,7 +1761,54 @@ function formatCompact(n) {
     return window.kafkamonitor.formatCompact(n);
 }
 
-// 消费消息
+// 消费消息：当前批次完整消息，供展开详情时按需渲染，避免在表格属性中塞入大文本
+let currentConsumedMessages = [];
+
+function renderMessageDetail(msg) {
+    const headers = msg.headers || {};
+    const headerRows = Object.keys(headers).length
+        ? Object.entries(headers).map(([k, v]) =>
+            `<tr><td><code>${escapeHtml(k)}</code></td><td><code>${escapeHtml(v)}</code></td></tr>`).join('')
+        : '<tr><td colspan="2" class="text-muted">无</td></tr>';
+    return `
+        <div class="detail-meta">
+            <div class="detail-meta-item"><div class="meta-label">Partition</div><div class="meta-value">${msg.partition}</div></div>
+            <div class="detail-meta-item"><div class="meta-label">Offset</div><div class="meta-value">${msg.offset}</div></div>
+            <div class="detail-meta-item"><div class="meta-label">Timestamp</div><div class="meta-value" style="font-size:12.5px;">${escapeHtml(msg.timestamp || '-')}</div></div>
+        </div>
+        <div class="mb-3">
+            <div class="meta-label mb-1">Key</div>
+            <pre class="message-detail-content">${escapeHtml(msg.key || '-')}</pre>
+        </div>
+        <div class="mb-3">
+            <div class="d-flex align-items-center justify-content-between mb-1">
+                <span class="meta-label">Value（完整消息）</span>
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-action="copyMessageValue"><i class="bi bi-clipboard me-1"></i>复制内容</button>
+            </div>
+            <pre class="message-detail-content">${escapeHtml(msg.value || '-')}</pre>
+        </div>
+        <div>
+            <div class="meta-label mb-1">Headers</div>
+            <table class="table table-sm"><tbody>${headerRows}</tbody></table>
+        </div>
+    `;
+}
+
+function toggleMessageDetail(btn) {
+    const idx = Number(btn.dataset.msgIndex);
+    const detailRow = document.getElementById('message-detail-' + idx);
+    const msg = currentConsumedMessages[idx];
+    if (!detailRow || !msg) return;
+    const expanded = detailRow.classList.toggle('expanded');
+    btn.classList.toggle('expanded', expanded);
+    btn.querySelector('.toggle-icon').textContent = expanded ? '▼' : '▶';
+    btn.querySelector('.toggle-label').textContent = expanded ? '收起' : '展开';
+    if (expanded && !detailRow.dataset.rendered) {
+        detailRow.querySelector('.detail-inner').innerHTML = renderMessageDetail(msg);
+        detailRow.dataset.rendered = '1';
+    }
+}
+
 async function consumeMessages() {
     const topic = document.getElementById('consumeTopic').value.trim();
     const maxMessages = parseInt(document.getElementById('maxMessages').value) || 100;
@@ -1791,8 +1838,9 @@ async function consumeMessages() {
         if (data.success) {
             const tbody = document.querySelector('#messagesTable tbody');
             tbody.innerHTML = '';
+            currentConsumedMessages = data.data || [];
 
-            if (!data.data || data.data.length === 0) {
+            if (!currentConsumedMessages.length) {
                 tbody.innerHTML = `
                     <tr>
                         <td colspan="6" class="text-center py-5">
@@ -1805,20 +1853,51 @@ async function consumeMessages() {
                     </tr>
                 `;
             } else {
-                data.data.forEach(msg => {
+                currentConsumedMessages.forEach((msg, idx) => {
                     const row = tbody.insertRow();
                     row.innerHTML = `
                         <td>${msg.partition}</td>
                         <td><span class="broker-id">${msg.offset}</span></td>
                         <td><code>${escapeHtml(msg.key || '-')}</code></td>
-                        <td><span class="message-value" title="${escapeHtml(msg.value)}">${escapeHtml(truncateString(msg.value, 100))}</span></td>
-                        <td>${msg.timestamp}</td>
-                        <td><code class="small">${JSON.stringify(msg.headers || {})}</code></td>
+                        <td>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="message-value message-value-expandable" title="点击展开完整消息">${escapeHtml(truncateString(msg.value, 100))}</span>
+                                <button type="button" class="btn-toggle-detail" data-action="toggleMessageDetail" data-msg-index="${idx}"><span class="toggle-icon">▶</span> <span class="toggle-label">展开</span></button>
+                            </div>
+                        </td>
+                        <td>${escapeHtml(msg.timestamp || '')}</td>
+                        <td><code class="small">${escapeHtml(JSON.stringify(msg.headers || {}))}</code></td>
                     `;
+                    const detailRow = tbody.insertRow();
+                    detailRow.className = 'detail-row';
+                    detailRow.id = 'message-detail-' + idx;
+                    detailRow.dataset.msgIndex = String(idx);
+                    detailRow.innerHTML = '<td colspan="6" class="detail-cell"><div class="detail-inner"></div></td>';
                 });
+                tbody.onclick = function (e) {
+                    const toggleBtn = e.target.closest('[data-action="toggleMessageDetail"]');
+                    if (toggleBtn) {
+                        toggleMessageDetail(toggleBtn);
+                        return;
+                    }
+                    const valueEl = e.target.closest('.message-value-expandable');
+                    if (valueEl) {
+                        const btn = valueEl.closest('tr').querySelector('[data-action="toggleMessageDetail"]');
+                        if (btn) toggleMessageDetail(btn);
+                        return;
+                    }
+                    const copyBtn = e.target.closest('[data-action="copyMessageValue"]');
+                    if (copyBtn) {
+                        const row = copyBtn.closest('.detail-row');
+                        const msg = currentConsumedMessages[Number(row.dataset.msgIndex)];
+                        if (msg && navigator.clipboard) {
+                            navigator.clipboard.writeText(msg.value || '').then(() => showToast('已复制消息内容', 'success'));
+                        }
+                    }
+                };
             }
 
-            showToast(`成功消费 ${data.data.length} 条消息`, 'success');
+            showToast(`成功消费 ${currentConsumedMessages.length} 条消息`, 'success');
         } else {
             showToast('消费失败: ' + data.error, 'error');
         }
