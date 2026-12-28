@@ -313,10 +313,13 @@
         }).join('');
       }
 
+      let eventsCache = [];
+
       function renderEvents(events) {
         const body = document.getElementById('eventsBody');
         const empty = document.getElementById('eventsEmpty');
         if (!body) return;
+        eventsCache = events || [];
         if (events.length === 0) {
           body.innerHTML = '';
           if (empty) {
@@ -329,6 +332,10 @@
           return;
         }
         if (empty) empty.style.display = 'none';
+        body.onclick = function (e) {
+          const trigger = e.target.closest ? e.target.closest('[data-event-detail-id]') : null;
+          if (trigger) openEventDetail(trigger.dataset.eventDetailId);
+        };
         body.innerHTML = events.map(function (ev) {
           const unread = !ev.readFlag;
           const rowStyle = unread ? ' style="background:rgba(239,68,68,0.05);"' : '';
@@ -346,7 +353,8 @@
             '<td>' + escapeHtml(ev.ruleName || '-') + '</td>' +
             '<td>' + escapeHtml(ev.clusterName || '-') + target + '</td>' +
             '<td>' + (ev.metricValue != null ? ev.metricValue : '-') + ' / ' + (ev.threshold != null ? ev.threshold : '-') + aggInfo + '</td>' +
-            '<td style="max-width:280px;"><span class="message-value" style="max-width:280px;">' + escapeHtml(ev.message || '') + '</span></td>' +
+            '<td style="max-width:280px;"><button type="button" class="btn-toggle-detail" title="查看完整告警详情" data-event-detail-id="' + escapeAttr(ev.id) + '"><span class="toggle-icon">▶</span> 详情</button>'
+              + ' <span class="message-value" style="max-width:180px;display:inline-block;cursor:pointer;" title="点击查看完整告警详情" data-event-detail-id="' + escapeAttr(ev.id) + '">' + escapeHtml(ev.message || '') + '</span></td>' +
             '<td>' + fmtTime(ev.firstFiredAt) + '</td>' +
             '<td>' + fmtTime(ev.lastFiredAt) + '</td>' +
             '<td>' + (ev.status === 'FIRING' ? '<span class="badge badge-danger">触发中</span>' : '<span class="badge badge-success">已恢复</span>') + '</td>' +
@@ -358,6 +366,47 @@
             '</div></td>' +
             '</tr>';
         }).join('');
+      }
+
+      function showEventDetail(ev) {
+        const info = [
+          ['级别', '<span class="badge ' + severityBadge(ev.severity) + '">' + escapeHtml(ev.severity || '-') + '</span>'],
+          ['规则', escapeHtml(ev.ruleName || '-')],
+          ['集群', escapeHtml(ev.clusterName || '-')],
+          ['监控指标', escapeHtml(metricLabel(ev.metricType || '-'))],
+          ['条件 / 阈值', escapeHtml(condText(ev.conditionOp)) + ' ' + escapeHtml(ev.threshold != null ? String(ev.threshold) : '-')],
+          ['指标值', escapeHtml(ev.metricValue != null ? String(ev.metricValue) : '-')],
+          ['Topic / 消费组', escapeHtml((ev.topicName || '-') + (ev.groupId ? ' / ' + ev.groupId : ''))],
+          ['状态', ev.status === 'FIRING' ? '<span class="badge badge-danger">触发中</span>' : '<span class="badge badge-success">已恢复</span>'],
+          ['已读', ev.readFlag ? '已读' : '未读'],
+          ['聚合次数', escapeHtml(String(ev.occurrenceCount || 1))],
+          ['抑制状态', ev.suppressed ? '已抑制（累计 ' + (ev.suppressedCount || 0) + ' 次）' : '否'],
+          ['通知渠道', escapeHtml(ev.notifiedChannels || '-')],
+          ['首次触发', fmtTime(ev.firstFiredAt)],
+          ['最近触发', fmtTime(ev.lastFiredAt)],
+          ['恢复时间', fmtTime(ev.resolvedAt)]
+        ];
+        const rows = info.map(([k, v]) => '<tr><th style="width:130px;">' + k + '</th><td>' + v + '</td></tr>').join('');
+        const html = '<div class="table-responsive"><table class="table table-sm mb-3"><tbody>' + rows + '</tbody></table></div>'
+          + '<div class="meta-label mb-1">告警详情</div>'
+          + '<pre class="message-detail-content" style="max-height:320px;">' + escapeHtml(ev.message || '-') + '</pre>';
+        showDetailModal('告警事件详情', html);
+      }
+
+      function openEventDetail(rawId) {
+        const findEvent = list => (list || []).find(x => x.id != null && String(x.id) === String(rawId));
+        const ev = findEvent(eventsCache);
+        if (ev) { showEventDetail(ev); return; }
+        // 缓存未命中时按当前集群重新拉取，避免缓存过期或 id 类型不一致
+        const url = '/api/alerts/events' + (currentCluster ? '?cluster=' + encodeURIComponent(currentCluster) : '');
+        window.kafkamonitor.httpGet(url).then(r => {
+          if (r.raw === null) throw new Error(r.error);
+          const list = r.raw.events || [];
+          const found = findEvent(list);
+          if (!found) { showToast('未找到该告警事件，请刷新后重试', 'error'); return; }
+          eventsCache = list;
+          showEventDetail(found);
+        }).catch(e => showToast('加载告警详情失败: ' + e.message, 'error'));
       }
 
       // ===== 规则模态 =====
