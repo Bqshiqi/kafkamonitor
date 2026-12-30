@@ -2,14 +2,6 @@
 
 一个功能完整的Kafka监控和管理系统，基于Spring Boot开发，提供Web界面进行Kafka集群的全面管理。
 
-## 近期变更
-
-- **架构重构与认证修复（ADR-0001~0007）**：`ClusterConnectionConfig` 统一连接配置解析并按 admin/consumer/producer 派生 Properties；`KafkaAdminService` 返回并缓存 Kafka 自带 `Admin` 接口、事件驱动失效；`AdminCall` 窄 seam + 三个读 module + `KafkaClusterManager` facade；`MetricsCatalog`/`MetricsSnapshotStore` 收口指标；`ApiResult` + `GlobalExceptionHandler` 统一响应与异常映射（业务错误 HTTP 200 + `success:false`）；前端 `static/js/shared/` 共享 ES module + `node --test` 测试；`TopologyAssembler` 纯函数聚合。修复凭据脱敏清空、已删除 topic 残留、统计配置唯一键冲突、集群不可达离线与退避放大、SASL/SCRAM 全链路等缺陷。详见 `docs/adr/0001~0007`
-- **巡检项 23 → 29 项**：新增连接数 / 重分配中分区 / unclean 选举 / 近 6h 重平衡 / IO 等待 / 连接创建速率 6 项；`CLUSTER_DISK_USAGE` 改为 `describeLogDirs` 读取**真实磁盘使用率**（原误用在线 Broker 比例）
-- **性能优化**：Topic 位点采集合并为单次 `listOffsets`；巡检配置检查改为批量 `describeConfigs`（百级 Topic 由多次 RPC 降为 1 次）；监控 WebSocket 推送改为单例 `ObjectMapper` + 按订阅裁剪 + 周期 15s→30s；告警事件列表分页；巡检报告与明细同事务落库；定时巡检游标推进到当前时刻 + 单飞保护；清理 `offsetCache` 失效基线
-- **缺陷修复**：指标快照清理此前因缺 `@Modifying` 静默失败（已改批量删除 + 日志）；告警事件清理接口补 `@Modifying`（修 500）；告警列表改为分页；集群总览「集群 ID」卡重启后最长 5 分钟不显示（前端空值隐藏导致栅格重排），已改为懒加载 + 占位
-- **迁移脚本**：`V26`（巡检项种子）、`V27`（查询索引 `alert_event(status,last_fired_at)` / `metrics_snapshot(recorded_at)`）
-
 ## 功能特性
 
 ### 集群接入
