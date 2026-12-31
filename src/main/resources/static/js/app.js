@@ -1764,12 +1764,54 @@ function formatCompact(n) {
 // 消费消息：当前批次完整消息，供展开详情时按需渲染，避免在表格属性中塞入大文本
 let currentConsumedMessages = [];
 
+// 上游常把中文以 JSON \uXXXX 转义发送；展示时解码，合法 JSON 顺带格式化便于阅读
+function decodeMessageValue(raw) {
+    if (raw == null) return '';
+    const text = String(raw);
+    const trimmed = text.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}') || trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        try {
+            return JSON.stringify(JSON.parse(trimmed), null, 2);
+        } catch (e) {
+            // 非合法 JSON，退回下面的 Unicode 转义解码
+        }
+    }
+    return text.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+async function copyMessageText(text, label) {
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (!ok) throw new Error('execCommand 返回 false');
+        }
+        showToast('已复制' + (label || '消息内容'), 'success');
+    } catch (e) {
+        showToast('复制失败，请手动选中文本复制', 'error');
+    }
+}
+
 function renderMessageDetail(msg) {
     const headers = msg.headers || {};
     const headerRows = Object.keys(headers).length
         ? Object.entries(headers).map(([k, v]) =>
-            `<tr><td><code>${escapeHtml(k)}</code></td><td><code>${escapeHtml(v)}</code></td></tr>`).join('')
+            `<tr><td><code>${escapeHtml(decodeMessageValue(k))}</code></td><td><code>${escapeHtml(decodeMessageValue(v))}</code></td></tr>`).join('')
         : '<tr><td colspan="2" class="text-muted">无</td></tr>';
+    const rawValue = msg.value || '';
+    const decodedValue = decodeMessageValue(rawValue);
+    const copyButtons = `
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-action="copyMessageValue" data-copy-mode="decoded"><i class="bi bi-clipboard me-1"></i>复制内容</button>
+        ${decodedValue !== rawValue ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-action="copyMessageValue" data-copy-mode="raw"><i class="bi bi-code-slash me-1"></i>复制原文</button>' : ''}
+    `;
     return `
         <div class="detail-meta">
             <div class="detail-meta-item"><div class="meta-label">Partition</div><div class="meta-value">${msg.partition}</div></div>
@@ -1778,14 +1820,14 @@ function renderMessageDetail(msg) {
         </div>
         <div class="mb-3">
             <div class="meta-label mb-1">Key</div>
-            <pre class="message-detail-content">${escapeHtml(msg.key || '-')}</pre>
+            <pre class="message-detail-content">${escapeHtml(decodeMessageValue(msg.key || '-'))}</pre>
         </div>
         <div class="mb-3">
             <div class="d-flex align-items-center justify-content-between mb-1">
                 <span class="meta-label">Value（完整消息）</span>
-                <button type="button" class="btn btn-outline-secondary btn-sm" data-action="copyMessageValue"><i class="bi bi-clipboard me-1"></i>复制内容</button>
+                <div class="d-flex gap-2">${copyButtons}</div>
             </div>
-            <pre class="message-detail-content">${escapeHtml(msg.value || '-')}</pre>
+            <pre class="message-detail-content">${escapeHtml(decodedValue || '-')}</pre>
         </div>
         <div>
             <div class="meta-label mb-1">Headers</div>
@@ -1858,10 +1900,10 @@ async function consumeMessages() {
                     row.innerHTML = `
                         <td>${msg.partition}</td>
                         <td><span class="broker-id">${msg.offset}</span></td>
-                        <td><code>${escapeHtml(msg.key || '-')}</code></td>
+                        <td><code>${escapeHtml(decodeMessageValue(msg.key || '-'))}</code></td>
                         <td>
                             <div class="d-flex align-items-center gap-2">
-                                <span class="message-value message-value-expandable" title="点击展开完整消息">${escapeHtml(truncateString(msg.value, 100))}</span>
+                                <span class="message-value message-value-expandable" title="点击展开完整消息">${escapeHtml(truncateString(decodeMessageValue(msg.value), 100))}</span>
                                 <button type="button" class="btn-toggle-detail" data-action="toggleMessageDetail" data-msg-index="${idx}"><span class="toggle-icon">▶</span> <span class="toggle-label">展开</span></button>
                             </div>
                         </td>
@@ -1890,8 +1932,10 @@ async function consumeMessages() {
                     if (copyBtn) {
                         const row = copyBtn.closest('.detail-row');
                         const msg = currentConsumedMessages[Number(row.dataset.msgIndex)];
-                        if (msg && navigator.clipboard) {
-                            navigator.clipboard.writeText(msg.value || '').then(() => showToast('已复制消息内容', 'success'));
+                        if (msg) {
+                            const raw = msg.value || '';
+                            const text = copyBtn.dataset.copyMode === 'raw' ? raw : decodeMessageValue(raw);
+                            copyMessageText(text, copyBtn.dataset.copyMode === 'raw' ? '原文' : '消息内容');
                         }
                     }
                 };
